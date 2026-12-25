@@ -1,0 +1,497 @@
+import type {
+  ArrowSpec,
+  Difficulty,
+  GreaterSign,
+  KillerCage,
+  KropkiDot,
+  PuzzleConstraints,
+  PuzzleData,
+  VariantId,
+} from './types.ts';
+import { createRng, type Rng } from './prng.ts';
+import { VARIANT_MAP } from './variants.ts';
+import {
+  compileContext,
+  solveWithContext,
+  type CompiledContext,
+} from './solver.ts';
+import {
+  ANTIKNIGHT_SEEDS,
+  DIAGONAL_SEEDS,
+  JIGSAW_SEEDS,
+  WINDOKU_SEEDS,
+} from './seedPools.ts';
+
+/** Target minimum remaining givens by variant & difficulty */
+const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
+  classic:    { beginner: 42, intermediate: 34, expert: 28, master: 24 },
+  mini6:      { beginner: 20, intermediate: 16, expert: 13, master: 10 },
+  diagonal:   { beginner: 38, intermediate: 30, expert: 24, master: 20 },
+  killer:     { beginner: 28, intermediate: 18, expert: 8,  master: 0  },
+  jigsaw:     { beginner: 40, intermediate: 32, expert: 26, master: 22 },
+  windoku:    { beginner: 36, intermediate: 28, expert: 22, master: 18 },
+  oddeven:    { beginner: 38, intermediate: 30, expert: 24, master: 19 },
+  kropki:     { beginner: 36, intermediate: 28, expert: 22, master: 17 },
+  thermo:     { beginner: 36, intermediate: 28, expert: 22, master: 16 },
+  arrow:      { beginner: 36, intermediate: 28, expert: 22, master: 16 },
+  greater:    { beginner: 36, intermediate: 28, expert: 22, master: 16 },
+  antiknight: { beginner: 34, intermediate: 26, expert: 20, master: 16 },
+};
+
+/** Apply one of 8 D4 dihedral symmetries to a size x size grid */
+function applyD4(grid: readonly number[], size: number, sym: number): number[] {
+  const rot = sym & 3;
+  const flip = (sym & 4) !== 0;
+  const out = new Array<number>(size * size);
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      let nr = r;
+      let nc = flip ? size - 1 - c : c;
+      for (let k = 0; k < rot; k++) {
+        const tmp = nr;
+        nr = nc;
+        nc = size - 1 - tmp;
+      }
+      out[nr * size + nc] = grid[r * size + c];
+    }
+  }
+  return out;
+}
+
+/** Relabel digits 1..size by a random permutation */
+function permuteDigits(grid: readonly number[], size: number, rng: Rng): number[] {
+  const map = Array.from({ length: size }, (_, i) => i + 1);
+  rng.shuffle(map);
+  return grid.map((v) => (v === 0 ? 0 : map[v - 1]));
+}
+
+/** Generate a fresh random completed classic 9x9 or mini 6x6 board in < 1ms */
+function generateBaseLatinBoard(size: 6 | 9, rng: Rng): number[] {
+  const variant: VariantId = size === 6 ? 'mini6' : 'classic';
+  const ctx = compileContext(variant, size, {});
+  const empty = new Array<number>(size * size).fill(0);
+  // Seed first row randomly for instant diversity
+  const row0 = Array.from({ length: size }, (_, i) => i + 1);
+  rng.shuffle(row0);
+  for (let c = 0; c < size; c++) empty[c] = row0[c];
+  const res = solveWithContext(ctx, empty, {
+    limit: 1,
+    maxNodes: 50000,
+    rng,
+    captureSolution: true,
+  });
+  if (res.solution) return res.solution;
+  // Deterministic fallback
+  const fallback = solveWithContext(ctx, new Array<number>(size * size).fill(0), {
+    limit: 1,
+    maxNodes: 50000,
+    captureSolution: true,
+  });
+  return fallback.solution!;
+}
+
+/** Partition a completed 9x9 board into connected 2..4 cell killer cages with unique digits per cage */
+function extractKillerCages(solution: readonly number[], rng: Rng): KillerCage[] {
+  const assigned = new Int8Array(81).fill(-1);
+  const cages: KillerCage[] = [];
+  const order = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(order);
+
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  for (const start of order) {
+    if (assigned[start] !== -1) continue;
+    const cageId = cages.length;
+    const desiredSize = rng.pick([2, 2, 3, 3, 3, 4]);
+    const cells = [start];
+    const usedDigits = new Set<number>([solution[start]]);
+    assigned[start] = cageId;
+
+    while (cells.length < desiredSize) {
+      const frontier: number[] = [];
+      for (const cur of cells) {
+        const r = Math.floor(cur / 9);
+        const c = cur % 9;
+        for (const [dr, dc] of dirs) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+          const ni = nr * 9 + nc;
+          if (assigned[ni] === -1 && !usedDigits.has(solution[ni]) && !frontier.includes(ni)) {
+            frontier.push(ni);
+          }
+        }
+      }
+      if (frontier.length === 0) break;
+      const pick = rng.pick(frontier);
+      cells.push(pick);
+      usedDigits.add(solution[pick]);
+      assigned[pick] = cageId;
+    }
+
+    cells.sort((a, b) => a - b);
+    const sum = cells.reduce((acc, idx) => acc + solution[idx], 0);
+    cages.push({ id: cageId, cells, sum });
+  }
+
+  // Merge isolated 1-cell cages into an adjacent small cage (<= 3 cells) if digit doesn't collide
+  for (let i = cages.length - 1; i >= 0; i--) {
+    const cage = cages[i];
+    if (cage.cells.length !== 1) continue;
+    const cell = cage.cells[0];
+    const val = solution[cell];
+    const r = Math.floor(cell / 9);
+    const c = cell % 9;
+    let merged = false;
+    for (const [dr, dc] of dirs) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+      const ni = nr * 9 + nc;
+      const otherId = assigned[ni];
+      if (otherId === i || otherId < 0) continue;
+      const target = cages[otherId];
+      if (target.cells.length <= 3 && !target.cells.some((x) => solution[x] === val)) {
+        target.cells.push(cell);
+        target.cells.sort((a, b) => a - b);
+        target.sum += val;
+        assigned[cell] = otherId;
+        cages[i] = { id: -1, cells: [], sum: 0 };
+        merged = true;
+        break;
+      }
+    }
+    if (merged) {
+      // Cleaned up below
+    }
+  }
+
+  // Re-index non-empty cages cleanly
+  const finalCages: KillerCage[] = [];
+  for (const c of cages) {
+    if (c.cells.length > 0) {
+      finalCages.push({
+        id: finalCages.length,
+        cells: c.cells,
+        sum: c.sum,
+      });
+    }
+  }
+  return finalCages;
+}
+
+/** Extract Odd-Even parity markers (approx 46% of cells) */
+function extractOddEven(solution: readonly number[], rng: Rng): number[] {
+  const marks = new Array<number>(81).fill(0);
+  const indices = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(indices);
+  const count = 36 + rng.int(0, 8); // 36..43 marked cells
+  for (let i = 0; i < count; i++) {
+    const cell = indices[i];
+    marks[cell] = solution[cell] % 2 === 1 ? 1 : 2;
+  }
+  return marks;
+}
+
+/** Extract balanced White (diff=1) & Black (2x ratio) Kropki dots */
+function extractKropkiDots(solution: readonly number[], rng: Rng): KropkiDot[] {
+  const whites: KropkiDot[] = [];
+  const blacks: KropkiDot[] = [];
+
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const a = r * 9 + c;
+      const va = solution[a];
+      const neighbors: number[] = [];
+      if (c + 1 < 9) neighbors.push(r * 9 + (c + 1));
+      if (r + 1 < 9) neighbors.push((r + 1) * 9 + c);
+
+      for (const b of neighbors) {
+        const vb = solution[b];
+        const isBlack = va === vb * 2 || vb === va * 2;
+        const isWhite = Math.abs(va - vb) === 1;
+        if (isBlack && isWhite) {
+          // 1-2 pair: prefer black slightly so black dots are abundant
+          if (rng.next() < 0.65) blacks.push({ a, b, kind: 'black' });
+          else whites.push({ a, b, kind: 'white' });
+        } else if (isBlack) {
+          blacks.push({ a, b, kind: 'black' });
+        } else if (isWhite) {
+          whites.push({ a, b, kind: 'white' });
+        }
+      }
+    }
+  }
+
+  rng.shuffle(blacks);
+  rng.shuffle(whites);
+  const selectedBlacks = blacks.slice(0, Math.min(blacks.length, 14));
+  const selectedWhites = whites.slice(0, Math.min(whites.length, 18));
+  return [...selectedBlacks, ...selectedWhites];
+}
+
+/** Extract non-overlapping strictly-increasing thermometers (length 3..5) */
+function extractThermos(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const thermos: number[][] = [];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  // Candidate bulb cells sorted slightly preferring low digits (1..4)
+  const starts = Array.from({ length: 81 }, (_, i) => i).filter((i) => solution[i] <= 5);
+  rng.shuffle(starts);
+  starts.sort((a, b) => solution[a] - solution[b] + (rng.next() - 0.5) * 2);
+
+  for (const start of starts) {
+    if (thermos.length >= 9) break;
+    if (used[start]) continue;
+
+    const targetLen = rng.pick([3, 4, 4, 5]);
+    const path = [start];
+    const inPath = new Set<number>([start]);
+
+    while (path.length < targetLen) {
+      const cur = path[path.length - 1];
+      const curVal = solution[cur];
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const nexts: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (!used[ni] && !inPath.has(ni) && solution[ni] > curVal) {
+          nexts.push(ni);
+        }
+      }
+      if (nexts.length === 0) break;
+      // Prefer smallest strictly larger step so we can keep extending
+      nexts.sort((a, b) => solution[a] - solution[b]);
+      const pick = nexts.length > 1 && rng.next() < 0.35 ? nexts[1] : nexts[0];
+      path.push(pick);
+      inPath.add(pick);
+    }
+
+    if (path.length >= 3) {
+      for (const cell of path) used[cell] = 1;
+      thermos.push(path);
+    }
+  }
+
+  return thermos;
+}
+
+/** Extract non-overlapping arrows where bulb === sum(stem) and stem length is 2..4 */
+function extractArrows(solution: readonly number[], rng: Rng): ArrowSpec[] {
+  const used = new Uint8Array(81);
+  const arrows: ArrowSpec[] = [];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  // Bulbs should be >= 4 (so 2..4 positive digits can sum to them)
+  const bulbs = Array.from({ length: 81 }, (_, i) => i).filter((i) => solution[i] >= 4);
+  rng.shuffle(bulbs);
+  bulbs.sort((a, b) => solution[b] - solution[a] + (rng.next() - 0.5) * 3);
+
+  for (const bulb of bulbs) {
+    if (arrows.length >= 8) break;
+    if (used[bulb]) continue;
+    const target = solution[bulb];
+
+    // Bounded DFS from bulb for orthogonal stem path of length 2..4 summing to target
+    const visited = new Set<number>([bulb]);
+    const stem: number[] = [];
+
+    const dfs = (cur: number, sumSoFar: number): number[] | null => {
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const nbrs: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (!used[ni] && !visited.has(ni)) nbrs.push(ni);
+      }
+      rng.shuffle(nbrs);
+
+      for (const ni of nbrs) {
+        const nextSum = sumSoFar + solution[ni];
+        if (nextSum > target) continue;
+        visited.add(ni);
+        stem.push(ni);
+        if (nextSum === target && stem.length >= 2) {
+          return stem.slice();
+        }
+        if (nextSum < target && stem.length < 4) {
+          const hit = dfs(ni, nextSum);
+          if (hit) return hit;
+        }
+        stem.pop();
+        visited.delete(ni);
+      }
+      return null;
+    };
+
+    const foundStem = dfs(bulb, 0);
+
+    if (foundStem) {
+      used[bulb] = 1;
+      for (const sc of foundStem) used[sc] = 1;
+      arrows.push({ bulb, stem: foundStem });
+    }
+  }
+
+  return arrows;
+}
+
+/** Extract well-distributed > / < inequality signs */
+function extractGreaterSigns(solution: readonly number[], rng: Rng): GreaterSign[] {
+  const allEdges: GreaterSign[] = [];
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const a = r * 9 + c;
+      if (c + 1 < 9) {
+        const b = r * 9 + (c + 1);
+        allEdges.push({ a, b, rel: solution[a] > solution[b] ? 'gt' : 'lt' });
+      }
+      if (r + 1 < 9) {
+        const b = (r + 1) * 9 + c;
+        allEdges.push({ a, b, rel: solution[a] > solution[b] ? 'gt' : 'lt' });
+      }
+    }
+  }
+  rng.shuffle(allEdges);
+  // Pick ~38 edges while limiting any single cell to at most 2 signs for clean readability
+  const degree = new Uint8Array(81);
+  const picked: GreaterSign[] = [];
+  for (const edge of allEdges) {
+    if (picked.length >= 38) break;
+    if (degree[edge.a] >= 2 || degree[edge.b] >= 2) continue;
+    picked.push(edge);
+    degree[edge.a]++;
+    degree[edge.b]++;
+  }
+  return picked;
+}
+
+function carveClues(
+  ctx: CompiledContext,
+  solution: readonly number[],
+  targetGivens: number,
+  rng: Rng,
+  timeBudgetMs: number = 85
+): number[] {
+  const puzzle = solution.slice();
+  const cellCount = ctx.cellCount;
+  const order = Array.from({ length: cellCount }, (_, i) => i);
+  rng.shuffle(order);
+
+  let remaining = cellCount;
+  const startTime = performance.now();
+
+  for (let i = 0; i < order.length; i++) {
+    if (remaining <= targetGivens) break;
+    if (i > 0 && (i & 3) === 0 && performance.now() - startTime > timeBudgetMs) {
+      break;
+    }
+
+    const idx = order[i];
+    const saved = puzzle[idx];
+    puzzle[idx] = 0;
+
+    // Fast node budget per removal check so generation never stalls
+    const res = solveWithContext(ctx, puzzle, {
+      limit: 2,
+      maxNodes: 6000,
+    });
+
+    if (!res.aborted && res.count === 1) {
+      remaining--;
+    } else {
+      puzzle[idx] = saved;
+    }
+  }
+
+  return puzzle;
+}
+
+export function generatePuzzle(
+  variant: VariantId,
+  difficulty: Difficulty,
+  options?: { seed?: string | number; dailyDate?: string }
+): PuzzleData {
+  const meta = VARIANT_MAP[variant];
+  const size = meta.size;
+  const rng = createRng(options?.seed);
+
+  let solution: number[];
+  const constraints: PuzzleConstraints = {};
+
+  if (variant === 'jigsaw') {
+    const seed = rng.pick(JIGSAW_SEEDS);
+    const sym = rng.int(0, 8);
+    constraints.jigsawRegions = applyD4(seed.regions, 9, sym);
+    solution = permuteDigits(applyD4(seed.solution, 9, sym), 9, rng);
+  } else if (variant === 'diagonal') {
+    const base = rng.pick(DIAGONAL_SEEDS);
+    const sym = rng.int(0, 8);
+    solution = permuteDigits(applyD4(base, 9, sym), 9, rng);
+  } else if (variant === 'windoku') {
+    const base = rng.pick(WINDOKU_SEEDS);
+    const sym = rng.int(0, 8);
+    solution = permuteDigits(applyD4(base, 9, sym), 9, rng);
+  } else if (variant === 'antiknight') {
+    const base = rng.pick(ANTIKNIGHT_SEEDS);
+    const sym = rng.int(0, 8);
+    solution = permuteDigits(applyD4(base, 9, sym), 9, rng);
+  } else {
+    solution = generateBaseLatinBoard(size, rng);
+    if (variant === 'killer') {
+      constraints.killerCages = extractKillerCages(solution, rng);
+    } else if (variant === 'oddeven') {
+      constraints.oddEven = extractOddEven(solution, rng);
+    } else if (variant === 'kropki') {
+      constraints.kropkiDots = extractKropkiDots(solution, rng);
+    } else if (variant === 'thermo') {
+      constraints.thermos = extractThermos(solution, rng);
+    } else if (variant === 'arrow') {
+      constraints.arrows = extractArrows(solution, rng);
+    } else if (variant === 'greater') {
+      constraints.greaterSigns = extractGreaterSigns(solution, rng);
+    }
+  }
+
+  const ctx = compileContext(variant, size, constraints);
+  const targetGivens = TARGET_GIVENS[variant][difficulty];
+  const givens = carveClues(ctx, solution, targetGivens, rng, 85);
+
+  const idSuffix = Math.floor(rng.next() * 1e9).toString(36);
+  return {
+    id: `${variant}-${difficulty}-${idSuffix}`,
+    variant,
+    difficulty,
+    size,
+    boxRows: meta.boxRows,
+    boxCols: meta.boxCols,
+    givens,
+    solution,
+    constraints,
+    dailyDate: options?.dailyDate,
+    createdAt: Date.now(),
+  };
+}

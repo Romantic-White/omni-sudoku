@@ -1,0 +1,207 @@
+export type VariantId =
+  | 'classic'
+  | 'mini6'
+  | 'diagonal'
+  | 'killer'
+  | 'jigsaw'
+  | 'windoku'
+  | 'oddeven'
+  | 'kropki'
+  | 'thermo'
+  | 'arrow'
+  | 'greater'
+  | 'antiknight';
+
+export type Difficulty = 'beginner' | 'intermediate' | 'expert' | 'master';
+
+export type ThemeId = 'paper' | 'bamboo' | 'night';
+
+export type ErrorCheckMode = 'off' | 'conflict' | 'solution';
+
+export type InputDirection = 'cell-first' | 'digit-first';
+
+export type EntryMode = 'value' | 'center' | 'corner' | 'color';
+
+export interface KillerCage {
+  id: number;
+  cells: number[];
+  sum: number;
+}
+
+export interface KropkiDot {
+  /** First cell index (smaller index) */
+  a: number;
+  /** Second cell index (adjacent orthogonally, larger index) */
+  b: number;
+  /** 'white' = |a-b| == 1, 'black' = 2x ratio */
+  kind: 'white' | 'black';
+}
+
+export interface GreaterSign {
+  /** First cell index (smaller index) */
+  a: number;
+  /** Second cell index (adjacent orthogonally, larger index) */
+  b: number;
+  /** Relation from a to b: 'gt' means val[a] > val[b], 'lt' means val[a] < val[b] */
+  rel: 'gt' | 'lt';
+}
+
+export interface ArrowSpec {
+  /** Bulb cell whose digit equals the sum of stem cells */
+  bulb: number;
+  /** Ordered stem cells starting adjacent to bulb */
+  stem: number[];
+}
+
+export interface PuzzleConstraints {
+  /** Jigsaw region id (0..8) for each cell (length 81) */
+  jigsawRegions?: number[];
+  /** Killer cages partitioning all cells */
+  killerCages?: KillerCage[];
+  /** Odd/Even marks: 0 = none, 1 = odd (circle), 2 = even (square) */
+  oddEven?: number[];
+  /** Kropki dots between adjacent cells */
+  kropkiDots?: KropkiDot[];
+  /** Thermometers: ordered arrays of cell indices from bulb to tip (strictly increasing) */
+  thermos?: number[][];
+  /** Arrows: bulb + stem cells */
+  arrows?: ArrowSpec[];
+  /** Greater/Less inequality signs between adjacent cells */
+  greaterSigns?: GreaterSign[];
+}
+
+export interface PuzzleData {
+  id: string;
+  variant: VariantId;
+  difficulty: Difficulty;
+  size: 6 | 9;
+  boxRows: 2 | 3;
+  boxCols: 3;
+  /** 0 = empty cell, 1..size = given clue */
+  givens: number[];
+  /** Complete unique solution */
+  solution: number[];
+  constraints: PuzzleConstraints;
+  /** Optional daily date key YYYY-MM-DD */
+  dailyDate?: string;
+  createdAt: number;
+}
+
+export interface BoardSnapshot {
+  values: number[];
+  /** Bitmask per cell: bit d (1 << d) indicates candidate d */
+  centerNotes: number[];
+  /** Bitmask per cell: bit d (1 << d) indicates Snyder corner note d */
+  cornerNotes: number[];
+  /** 0 = none, 1..6 = pastel color index */
+  colors: number[];
+  /** Killer combo strikethrough state: cageId -> array of combo key strings e.g. "1+2+4" */
+  killerEliminated?: Record<number, string[]>;
+}
+
+export interface BookmarkSnapshot {
+  snapshot: BoardSnapshot;
+  savedAt: number;
+  stepCount: number;
+}
+
+export interface GameSession {
+  puzzle: PuzzleData;
+  values: number[];
+  centerNotes: number[];
+  cornerNotes: number[];
+  colors: number[];
+  killerEliminated: Record<number, string[]>;
+  undoStack: BoardSnapshot[];
+  redoStack: BoardSnapshot[];
+  bookmark: BookmarkSnapshot | null;
+  elapsedSeconds: number;
+  mistakes: number;
+  hintsUsed: number;
+  autoCandidatesUsed: boolean;
+  completed: boolean;
+  completedAt?: number;
+  updatedAt: number;
+}
+
+export interface RecordEntry {
+  id: string;
+  variant: VariantId;
+  difficulty: Difficulty;
+  elapsedSeconds: number;
+  mistakes: number;
+  hintsUsed: number;
+  errorCheckMode: ErrorCheckMode;
+  dailyDate?: string;
+  completedAt: number;
+}
+
+export interface DailyRecord {
+  date: string;
+  variant: VariantId;
+  difficulty: Difficulty;
+  elapsedSeconds: number;
+  mistakes: number;
+  hintsUsed: number;
+  completedAt: number;
+}
+
+export interface UserPreferences {
+  theme: ThemeId;
+  largeFont: boolean;
+  soundEnabled: boolean;
+  errorCheckMode: ErrorCheckMode;
+  inputDirection: InputDirection;
+  autoCleanNotes: boolean;
+  highlightPeers: boolean;
+  highlightSameDigit: boolean;
+  lastVariant: VariantId;
+  lastDifficulty: Difficulty;
+}
+
+export interface PersistedStore {
+  app: 'omni-sudoku';
+  schemaVersion: 1;
+  appVersion: string;
+  exportedAt?: number;
+  preferences: UserPreferences;
+  /** Independent saved game session per variant (plus optional 'daily' key or keyed by variant) */
+  sessions: Partial<Record<VariantId, GameSession>>;
+  /** Dedicated daily session if currently playing today's challenge */
+  dailySession: GameSession | null;
+  /** Fastest records (up to 50 per variant/difficulty bucket, displayed as Top 50) */
+  records: RecordEntry[];
+  /** Daily challenge completion history keyed by YYYY-MM-DD */
+  dailyCompleted: Record<string, DailyRecord>;
+}
+
+export interface HintResult {
+  cell: number;
+  digit: number;
+  technique: string;
+  title: string;
+  explanation: string;
+  /** Cells that form the logical basis / evidence for this deduction */
+  evidenceCells: number[];
+}
+
+export interface VariantMeta {
+  id: VariantId;
+  name: string;
+  shortName: string;
+  enName: string;
+  size: 6 | 9;
+  boxRows: 2 | 3;
+  boxCols: 3;
+  tag: string;
+  ruleSummary: string;
+  ruleDetail: string;
+  accentIcon: string;
+}
+
+export interface DifficultyMeta {
+  id: Difficulty;
+  name: string;
+  enName: string;
+  badgeColor: string;
+}
