@@ -1,4 +1,4 @@
-import type { ErrorCheckMode, GameSession, ThemeId } from '../core/types.ts';
+import type { ErrorCheckMode, GameSession, RecordEntry, ThemeId } from '../core/types.ts';
 import { APP_AUTHOR, APP_VERSION, DIFFICULTY_MAP, VARIANT_MAP } from '../core/variants.ts';
 import { getWindokuWindowIndex } from '../core/solver.ts';
 
@@ -375,6 +375,213 @@ export function renderVictoryPosterDataUrl(
     ctx.fillStyle = isGiven ? p.givenInk : p.userInk;
     ctx.font = `${isGiven ? 700 : 600} ${fontSize}px "JetBrains Mono", "Segoe UI", sans-serif`;
     ctx.fillText(String(val), boardX + (c + 0.5) * cellPx, boardY + (r + 0.5) * cellPx + 1);
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+/**
+ * Renders a 1080×720 themed victory poster directly from a Top 50 Leaderboard RecordEntry.
+ */
+export function renderRecordPosterDataUrl(record: RecordEntry, theme: ThemeId): string {
+  const W = 1080;
+  const H = 720;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  const p = PALETTES[theme];
+  const vMeta = VARIANT_MAP[record.variant];
+  const dMeta = DIFFICULTY_MAP[record.difficulty];
+
+  ctx.fillStyle = p.bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = p.bgAccent;
+  ctx.fillRect(0, 0, W, 14);
+  ctx.fillRect(0, H - 14, W, 14);
+
+  drawRoundedRect(ctx, 40, 40, W - 80, H - 80, 24);
+  ctx.fillStyle = p.card;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = p.border;
+  ctx.stroke();
+
+  const leftX = 88;
+  ctx.fillStyle = p.accent;
+  ctx.font = '600 18px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText('OMNI SUDOKU · 极速战绩卡片', leftX, 110);
+
+  ctx.fillStyle = p.ink;
+  ctx.font = '700 44px "Songti SC", "Noto Serif SC", "Microsoft YaHei", serif';
+  ctx.fillText('万象数独', leftX, 166);
+
+  const pillY = 196;
+  drawRoundedRect(ctx, leftX, pillY, 176, 40, 20);
+  ctx.fillStyle = p.accent;
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 19px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(vMeta.name, leftX + 88, pillY + 27);
+
+  drawRoundedRect(ctx, leftX + 190, pillY, 108, 40, 20);
+  ctx.fillStyle = p.accentSoft;
+  ctx.fill();
+  ctx.strokeStyle = p.accent;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = p.accent;
+  ctx.fillText(`${dMeta.name}级`, leftX + 190 + 54, pillY + 27);
+  ctx.textAlign = 'left';
+
+  const metricY = 270;
+  drawRoundedRect(ctx, leftX, metricY, 396, 132, 18);
+  ctx.fillStyle = p.bg;
+  ctx.fill();
+  ctx.strokeStyle = p.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = p.muted;
+  ctx.font = '500 16px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText('通关用时', leftX + 26, metricY + 38);
+
+  ctx.fillStyle = p.ink;
+  ctx.font = '700 54px "JetBrains Mono", "Consolas", monospace';
+  ctx.fillText(formatDuration(record.elapsedSeconds), leftX + 26, metricY + 104);
+
+  ctx.fillStyle = p.muted;
+  ctx.font = '500 17px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(
+    `提示次数：${record.hintsUsed}   ·   标错记录：${record.mistakes}`,
+    leftX,
+    metricY + 168
+  );
+
+  const badges: string[] = [];
+  if (record.mistakes === 0) badges.push('✦ 零错通关');
+  if (record.hintsUsed === 0) badges.push('✦ 零提示纯推理');
+  if (record.errorCheckMode === 'off') badges.push('✦ 纯硬核模式');
+  if (record.dailyDate) badges.push(`✦ 每日精选 ${record.dailyDate}`);
+  if (badges.length === 0) badges.push('✦ 全盘完解');
+
+  let bx = leftX;
+  let by = 466;
+  ctx.font = '600 16px "PingFang SC", "Microsoft YaHei", sans-serif';
+  for (const label of badges.slice(0, 4)) {
+    const tw = ctx.measureText(label).width + 28;
+    if (bx + tw > leftX + 410) {
+      bx = leftX;
+      by += 44;
+    }
+    drawRoundedRect(ctx, bx, by, tw, 34, 17);
+    ctx.fillStyle = p.accentSoft;
+    ctx.fill();
+    ctx.fillStyle = p.accent;
+    ctx.fillText(label, bx + 14, by + 23);
+    bx += tw + 10;
+  }
+
+  const dateObj = new Date(record.completedAt);
+  const dateText = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(
+    dateObj.getDate()
+  ).padStart(2, '0')} ${String(dateObj.getHours()).padStart(2, '0')}:${String(
+    dateObj.getMinutes()
+  ).padStart(2, '0')}`;
+  ctx.fillStyle = p.muted;
+  ctx.font = '500 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(`完成于 ${dateText}`, leftX, 608);
+  ctx.fillStyle = p.ink;
+  ctx.font = '600 16px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(`万象数独 ${APP_VERSION}  ·  ${APP_AUTHOR}`, leftX, 638);
+
+  // Right column: Miniature solved board (if boardSnap present) or refined seal emblem
+  const boardSize = 468;
+  const boardX = W - 86 - boardSize;
+  const boardY = Math.round((H - boardSize) / 2);
+
+  drawRoundedRect(ctx, boardX - 10, boardY - 10, boardSize + 20, boardSize + 20, 16);
+  ctx.fillStyle = p.boardBg;
+  ctx.fill();
+  ctx.strokeStyle = p.border;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  if (
+    record.boardSnap &&
+    record.boardSnap.solution.length === record.boardSnap.size * record.boardSnap.size
+  ) {
+    const n = record.boardSnap.size;
+    const cellPx = boardSize / n;
+    const boxRows = n === 6 ? 2 : 3;
+    const boxCols = 3;
+
+    ctx.strokeStyle = p.gridThin;
+    ctx.lineWidth = 1;
+    for (let k = 1; k < n; k++) {
+      ctx.beginPath();
+      ctx.moveTo(boardX + k * cellPx, boardY);
+      ctx.lineTo(boardX + k * cellPx, boardY + boardSize);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(boardX, boardY + k * cellPx);
+      ctx.lineTo(boardX + boardSize, boardY + k * cellPx);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = p.gridThick;
+    ctx.lineWidth = 2.6;
+    ctx.strokeRect(boardX, boardY, boardSize, boardSize);
+    for (let c = boxCols; c < n; c += boxCols) {
+      ctx.beginPath();
+      ctx.moveTo(boardX + c * cellPx, boardY);
+      ctx.lineTo(boardX + c * cellPx, boardY + boardSize);
+      ctx.stroke();
+    }
+    for (let r = boxRows; r < n; r += boxRows) {
+      ctx.beginPath();
+      ctx.moveTo(boardX, boardY + r * cellPx);
+      ctx.lineTo(boardX + boardSize, boardY + r * cellPx);
+      ctx.stroke();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = n === 6 ? 34 : 24;
+    for (let i = 0; i < n * n; i++) {
+      const ch = record.boardSnap.solution[i];
+      const isGiven = record.boardSnap.givens[i] !== '0';
+      const r = Math.floor(i / n);
+      const c = i % n;
+      ctx.fillStyle = isGiven ? p.givenInk : p.userInk;
+      ctx.font = `${isGiven ? 700 : 600} ${fontSize}px "JetBrains Mono", "Segoe UI", sans-serif`;
+      ctx.fillText(ch, boardX + (c + 0.5) * cellPx, boardY + (r + 0.5) * cellPx + 1);
+    }
+  } else {
+    // Clean minimalist seal crest for legacy records without board snapshot
+    const cx = boardX + boardSize / 2;
+    const cy = boardY + boardSize / 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 136, 0, Math.PI * 2);
+    ctx.fillStyle = p.accentSoft;
+    ctx.fill();
+    ctx.strokeStyle = p.accent;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = p.accent;
+    ctx.font = '700 84px "Songti SC", "Noto Serif SC", serif';
+    ctx.fillText(vMeta.accentIcon, cx, cy - 22);
+    ctx.fillStyle = p.ink;
+    ctx.font = '700 28px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(vMeta.name, cx, cy + 56);
+    ctx.fillStyle = p.muted;
+    ctx.font = '500 18px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(vMeta.enName, cx, cy + 92);
   }
 
   return canvas.toDataURL('image/png');

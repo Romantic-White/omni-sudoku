@@ -147,6 +147,12 @@ export interface RecordEntry {
   errorCheckMode: ErrorCheckMode;
   dailyDate?: string;
   completedAt: number;
+  /** Compact optional board snapshot (digits joined) for rendering mini-board in leaderboard poster */
+  boardSnap?: {
+    size: 6 | 9;
+    givens: string;
+    solution: string;
+  };
 }
 
 export interface DailyRecord {

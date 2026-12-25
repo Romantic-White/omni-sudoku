@@ -7,6 +7,7 @@ import type {
   HintResult,
   LineScratchNote,
   PersistedStore,
+  RecordEntry,
   ThemeId,
   VariantId,
 } from '../core/types.ts';
@@ -45,7 +46,7 @@ import {
   type ParseSaveResult,
 } from '../data/transfer.ts';
 import { soundEngine } from '../utils/audio.ts';
-import { formatDuration, renderVictoryPosterDataUrl } from '../utils/poster.ts';
+import { formatDuration, renderRecordPosterDataUrl } from '../utils/poster.ts';
 import { BoardRenderer } from './boardRenderer.ts';
 import { ModalManager } from './modals.ts';
 
@@ -1344,6 +1345,11 @@ export class OmniSudokuApp {
       errorCheckMode: this.store.preferences.errorCheckMode,
       dailyDate: puzzle.dailyDate,
       completedAt: this.session.completedAt,
+      boardSnap: {
+        size: puzzle.size,
+        givens: puzzle.givens.join(''),
+        solution: this.session.values.join(''),
+      },
     });
 
     if (puzzle.dailyDate) {
@@ -2774,6 +2780,7 @@ export class OmniSudokuApp {
                       <th>用时</th>
                       <th>辅助 / 错</th>
                       <th>日期</th>
+                      <th class="rk-act-col">战报</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2788,6 +2795,7 @@ export class OmniSudokuApp {
                           <td class="rk-time">${formatDuration(r.elapsedSeconds)}</td>
                           <td class="rk-meta">提${r.hintsUsed} · 错${r.mistakes}</td>
                           <td class="rk-date">${ds}</td>
+                          <td class="rk-act-col"><button type="button" class="rk-poster-btn" data-rec-id="${r.id}">存图</button></td>
                         </tr>`;
                       })
                       .join('')}
@@ -2807,6 +2815,13 @@ export class OmniSudokuApp {
         btn.addEventListener('click', () => {
           variantFilter = (btn as HTMLElement).dataset.var as VariantId | 'all';
           renderRank();
+        });
+      });
+      body.querySelectorAll('.rk-poster-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const recId = (btn as HTMLElement).dataset.recId;
+          const rec = list.find((item) => item.id === recId);
+          if (rec) this.openRecordPosterPreviewModal(rec);
         });
       });
     };
@@ -2940,15 +2955,60 @@ export class OmniSudokuApp {
     });
   }
 
+  private openRecordPosterPreviewModal(record: RecordEntry): void {
+    const vMeta = VARIANT_MAP[record.variant];
+    const diffLabel = safeDiffName(record.difficulty);
+    const posterUrl = renderRecordPosterDataUrl(record, this.store.preferences.theme);
+
+    const body = document.createElement('div');
+    body.className = 'victory-modal-body';
+    body.innerHTML = `
+      <div class="poster-preview-wrap">
+        <img class="poster-preview-img" src="${posterUrl}" alt="万象数独战绩卡片" />
+      </div>
+    `;
+
+    const footer = document.createElement('div');
+    footer.className = 'omni-modal-actions';
+    footer.innerHTML = `
+      <button type="button" class="omni-btn ghost sm" id="rp-back">返回极速榜</button>
+      <button type="button" class="omni-btn primary sm" id="rp-dl">保存战绩图 PNG</button>
+    `;
+
+    this.modals.openCustom({
+      title: `${vMeta.name} · ${diffLabel}级 战绩图`,
+      subtitle: `用时 ${formatDuration(record.elapsedSeconds)} · 1080×720 主题海报`,
+      wide: true,
+      body,
+      footer,
+    });
+
+    footer.querySelector('#rp-back')?.addEventListener('click', () => {
+      this.openLeaderboardModal();
+    });
+    footer.querySelector('#rp-dl')?.addEventListener('click', () => {
+      const d = new Date(record.completedAt);
+      const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const a = document.createElement('a');
+      a.href = posterUrl;
+      a.download = `omni-sudoku-${record.variant}-${record.difficulty}-${ds}.png`;
+      a.click();
+      this.modals.toast('已保存 1080×720 战绩图 PNG', 'success', 2000);
+    });
+  }
+
   private openVictoryModal(): void {
     const { puzzle } = this.session;
     const vMeta = VARIANT_MAP[puzzle.variant];
     const diffLabel = safeDiffName(puzzle.difficulty);
-    const posterUrl = renderVictoryPosterDataUrl(
-      this.session,
-      this.store.preferences.theme,
-      this.store.preferences.errorCheckMode
-    );
+
+    const badges: string[] = [];
+    if (this.session.mistakes === 0) badges.push('✦ 零错通关');
+    if (this.session.hintsUsed === 0) badges.push('✦ 零提示纯推理');
+    if (this.store.preferences.errorCheckMode === 'off') badges.push('✦ 纯硬核模式');
+    if (puzzle.dailyDate) badges.push(`✦ 每日精选 ${puzzle.dailyDate}`);
+    if (!this.session.autoCandidatesUsed) badges.push('✦ 手动草稿');
+    if (badges.length === 0) badges.push('✦ 唯一解完解');
 
     const body = document.createElement('div');
     body.className = 'victory-modal-body';
@@ -2959,40 +3019,32 @@ export class OmniSudokuApp {
         <div class="vs-item"><small>用时</small><strong>${formatDuration(this.session.elapsedSeconds)}</strong></div>
         <div class="vs-item"><small>提示 / 错</small><strong>${this.session.hintsUsed} / ${this.session.mistakes}</strong></div>
       </div>
-      <div class="poster-preview-wrap">
-        <img class="poster-preview-img" src="${posterUrl}" alt="万象数独通关战报海报" />
+      <div class="victory-badges-row">
+        ${badges.map((b) => `<span class="victory-badge">${b}</span>`).join('')}
       </div>
+      <p class="victory-note">本局成绩已记入「极速榜 Top 50」，如需导出战绩图可在极速榜对应记录中点击「存图」。</p>
     `;
 
     const footer = document.createElement('div');
     footer.className = 'omni-modal-actions victory-actions';
     footer.innerHTML = `
-      <button type="button" class="omni-btn ghost" id="vic-rank">极速榜</button>
-      <button type="button" class="omni-btn ghost" id="vic-dl">下载战报 PNG</button>
-      <button type="button" class="omni-btn primary" id="vic-next">再来一局</button>
+      <button type="button" class="omni-btn ghost" id="vic-close">关闭</button>
+      <button type="button" class="omni-btn ghost" id="vic-rank">查看极速榜</button>
+      <button type="button" class="omni-btn primary" id="vic-next">新开一局</button>
     `;
 
     const close = this.modals.openCustom({
       title: '✦ 恭喜通关！',
       subtitle: `${vMeta.name} · ${diffLabel}级 唯一解完美达成`,
-      wide: true,
       body,
       footer,
     });
 
-    footer.querySelector('#vic-dl')?.addEventListener('click', () => {
-      const a = document.createElement('a');
-      a.href = posterUrl;
-      a.download = `omni-sudoku-${puzzle.variant}-${puzzle.difficulty}-${getTodayDateString()}.png`;
-      a.click();
-      this.modals.toast('已保存 1080×720 通关战报海报 PNG', 'success', 2000);
-    });
-
+    footer.querySelector('#vic-close')?.addEventListener('click', () => close());
     footer.querySelector('#vic-rank')?.addEventListener('click', () => {
       close();
       this.openLeaderboardModal();
     });
-
     footer.querySelector('#vic-next')?.addEventListener('click', () => {
       close();
       this.loadOrStartVariant(puzzle.variant, puzzle.difficulty, true);
