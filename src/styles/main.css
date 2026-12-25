@@ -656,7 +656,7 @@ button:disabled {
 /* Board + Coordinate Rulers Container */
 .board-with-rulers {
   --ruler-size: 24px;
-  --board-dim: min(100%, 616px, calc(100dvh - 156px));
+  --board-dim: min(calc(100vw - 440px), 616px, calc(100dvh - 156px));
   display: grid;
   grid-template-columns: var(--ruler-size) var(--board-dim);
   grid-template-rows: var(--ruler-size) var(--board-dim);
