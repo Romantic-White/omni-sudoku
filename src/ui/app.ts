@@ -56,6 +56,35 @@ const COLOR_SWATCHES = [
   { id: 6, name: '杏桃暖橘' },
 ] as const;
 
+const SHIFT_SYMBOL_TO_DIGIT: Record<string, number> = {
+  '!': 1,
+  '@': 2,
+  '#': 3,
+  '$': 4,
+  '%': 5,
+  '^': 6,
+  '&': 7,
+  '*': 8,
+  '(': 9,
+};
+
+function parseDigitFromKeyboardEvent(e: KeyboardEvent): number {
+  const code = e.code || '';
+  const m = /^(?:Digit|Numpad)([1-9])$/.exec(code);
+  if (m) return Number(m[1]);
+  if (e.key >= '1' && e.key <= '9') return Number(e.key);
+  if (e.key in SHIFT_SYMBOL_TO_DIGIT) return SHIFT_SYMBOL_TO_DIGIT[e.key];
+  return 0;
+}
+
+function isZeroKey(e: KeyboardEvent): boolean {
+  return e.code === 'Digit0' || e.code === 'Numpad0' || e.key === '0';
+}
+
+function safeDiffName(diff: Difficulty): string {
+  return DIFFICULTY_MAP[diff]?.name ?? '进阶';
+}
+
 function cloneKillerEliminated(
   src: Record<number, string[]>
 ): Record<number, string[]> {
@@ -107,6 +136,7 @@ export class OmniSudokuApp {
   private isDailyMode = false;
   private session!: GameSession;
   private selectedCell = -1;
+  private selectedCells = new Set<number>();
   private lockedDigit = 1;
   private entryMode: EntryMode = 'value';
   private activeColor = 1;
@@ -114,16 +144,22 @@ export class OmniSudokuApp {
   private paused = false;
   private timerHandle: number | null = null;
 
+  /** Custom desktop variant dropdown open state */
+  private variantMenuOpen = false;
+  /** Collapsible assist tools drawer (collapsed by default!) */
+  private assistOpen = false;
+  /** Drag paint target state for color / fast-note painting */
+  private dragPaintValue: number | null = null;
+
   // Cached DOM references
-  private variantListEl!: HTMLElement;
-  private diffRowEl!: HTMLElement;
-  private dailyCardEl!: HTMLElement;
-  private statusTitleEl!: HTMLElement;
-  private statusBadgeEl!: HTMLElement;
+  private dropdownWrapEl!: HTMLElement;
+  private dropdownTriggerEl!: HTMLButtonElement;
+  private dropdownPanelEl!: HTMLElement;
   private statusTimerEl!: HTMLElement;
   private mobileTimerEl!: HTMLElement;
-  private mobileVariantBtnEl!: HTMLElement;
+  private mobileVariantBtnEl!: HTMLButtonElement;
   private ruleStripEl!: HTMLElement;
+  private multiSelectBadgeEl!: HTMLElement;
   private numpadDesktopEl!: HTMLElement;
   private numpadMobileEl!: HTMLElement;
   private modeSwitchDesktopEl!: HTMLElement;
@@ -132,7 +168,9 @@ export class OmniSudokuApp {
   private directionBtnMobileEl!: HTMLButtonElement;
   private colorBarDesktopEl!: HTMLElement;
   private colorBarMobileEl!: HTMLElement;
-  private toolGridDesktopEl!: HTMLElement;
+  private manualToolsDesktopEl!: HTMLElement;
+  private assistToggleBtnEl!: HTMLButtonElement;
+  private assistBodyEl!: HTMLElement;
   private toolRowMobileEl!: HTMLElement;
   private contextPanelDesktopEl!: HTMLElement;
   private contextStripMobileEl!: HTMLElement;
@@ -153,6 +191,7 @@ export class OmniSudokuApp {
       false
     );
     this.bindKeyboard();
+    this.bindGlobalClickClose();
     this.startTimer();
   }
 
@@ -160,9 +199,9 @@ export class OmniSudokuApp {
     document.documentElement.dataset.theme = this.store.preferences.theme;
     document.documentElement.classList.toggle('large-font', this.store.preferences.largeFont);
     const themeColorMap: Record<ThemeId, string> = {
-      paper: '#F6F1E6',
-      bamboo: '#EAF2EB',
-      night: '#161A1E',
+      paper: '#F3ECE0',
+      bamboo: '#E7F0E9',
+      night: '#14181C',
     };
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', themeColorMap[this.store.preferences.theme]);
@@ -171,6 +210,44 @@ export class OmniSudokuApp {
   private buildShell(): void {
     this.root.innerHTML = `
       <div class="omni-shell">
+        <!-- Unified Desktop Studio Top Bar (>= 960px) -->
+        <header class="desktop-topbar">
+          <div class="topbar-left">
+            <div class="brand-inline">
+              <span class="brand-seal sm">象</span>
+              <div class="brand-text-col">
+                <span class="brand-title sm">万象数独</span>
+                <span class="brand-sub sm">${APP_VERSION} · ${APP_AUTHOR}</span>
+              </div>
+            </div>
+
+            <div class="variant-dropdown-wrap" id="variant-dropdown-wrap">
+              <button type="button" class="variant-dropdown-trigger" id="variant-dropdown-trigger" aria-haspopup="true" aria-expanded="false">
+                <span class="vdt-icon">⊞</span>
+                <span class="vdt-name">经典数独</span>
+                <span class="vdt-diff">进阶级</span>
+                <span class="vdt-caret">切换数独 ▾</span>
+              </button>
+              <div class="variant-dropdown-panel" id="variant-dropdown-panel" role="menu"></div>
+            </div>
+
+            <button type="button" class="omni-pill-btn subtle" id="stage-rule-btn">规则</button>
+          </div>
+
+          <div class="topbar-right">
+            <div class="timer-pill">
+              <span class="timer-display" id="desktop-timer">00:00</span>
+              <button type="button" class="omni-icon-btn xs" id="desktop-pause-btn" aria-label="暂停或继续">⏸</button>
+            </div>
+            <button type="button" class="omni-pill-btn" id="desktop-new-btn">新开</button>
+            <button type="button" class="omni-pill-btn" id="desktop-restart-btn">重开</button>
+            <button type="button" class="omni-pill-btn" id="desktop-theme-btn">主题</button>
+            <button type="button" class="omni-pill-btn" id="desktop-rank-btn">极速榜</button>
+            <button type="button" class="omni-pill-btn" id="desktop-save-btn">存档</button>
+            <button type="button" class="omni-pill-btn" id="desktop-settings-btn">设置</button>
+          </div>
+        </header>
+
         <!-- Mobile Top Bar (< 960px) -->
         <header class="mobile-topbar">
           <button type="button" class="mobile-variant-trigger" id="mobile-variant-btn">
@@ -189,70 +266,24 @@ export class OmniSudokuApp {
           </div>
         </header>
 
+        <!-- Focused 2-Column Desktop Studio (Center Giant Board + Right Pure Console) -->
         <div class="workspace-layout">
-          <!-- Desktop Left Rail -->
-          <aside class="left-rail">
-            <div class="brand-block">
-              <div class="brand-row">
-                <div class="brand-seal">象</div>
-                <div>
-                  <h1 class="brand-title">万象数独</h1>
-                  <div class="brand-sub">Omni Sudoku · ${APP_VERSION}</div>
-                </div>
-              </div>
-              <div class="brand-author">${APP_AUTHOR}</div>
-            </div>
-
-            <div class="daily-card" id="desktop-daily-card"></div>
-
-            <div class="rail-section-label">
-              <span>12 种数独变体</span>
-              <span class="rail-hint">独立自动存残局</span>
-            </div>
-            <div class="variant-grid" id="desktop-variant-list"></div>
-
-            <div class="rail-section-label">
-              <span>难度与开局</span>
-            </div>
-            <div class="diff-row" id="desktop-diff-row"></div>
-            <div class="rail-game-actions">
-              <button type="button" class="omni-btn primary flex-1" id="desktop-new-btn">新开一局</button>
-              <button type="button" class="omni-btn ghost flex-1" id="desktop-restart-btn">重开本盘</button>
-            </div>
-          </aside>
-
-          <!-- Center Stage -->
           <main class="center-stage">
-            <div class="stage-topbar">
-              <div class="stage-identity">
-                <span class="stage-variant-title" id="stage-title">经典数独</span>
-                <span class="stage-diff-badge" id="stage-badge">进阶</span>
-                <button type="button" class="omni-pill-btn subtle" id="stage-rule-btn">规则说明</button>
-              </div>
-              <div class="stage-controls">
-                <div class="timer-pill">
-                  <span class="timer-display" id="desktop-timer">00:00</span>
-                  <button type="button" class="omni-icon-btn xs" id="desktop-pause-btn" aria-label="暂停或继续">⏸</button>
-                </div>
-                <button type="button" class="omni-pill-btn" id="desktop-theme-btn">主题</button>
-                <button type="button" class="omni-pill-btn" id="desktop-rank-btn">极速榜</button>
-                <button type="button" class="omni-pill-btn" id="desktop-save-btn">存档</button>
-                <button type="button" class="omni-pill-btn" id="desktop-settings-btn">设置</button>
-              </div>
-            </div>
-
             <div class="board-frame-wrap">
               <div id="board-mount"></div>
             </div>
 
-            <div class="stage-rule-strip" id="stage-rule-strip"></div>
+            <div class="stage-footer-row">
+              <div class="stage-rule-strip" id="stage-rule-strip"></div>
+              <div class="multi-select-badge" id="multi-select-badge"></div>
+            </div>
 
             <!-- Mobile Contextual Strip (Hint / Killer Combos / Color Swatches) -->
             <div class="mobile-context-strip" id="mobile-context-strip"></div>
             <div class="mobile-color-bar" id="mobile-color-bar"></div>
           </main>
 
-          <!-- Desktop Right Control Panel -->
+          <!-- Desktop Right Pure Solving Console -->
           <aside class="right-panel">
             <div class="panel-card">
               <div class="input-header-row">
@@ -261,12 +292,19 @@ export class OmniSudokuApp {
               </div>
               <div class="color-palette-bar" id="desktop-color-bar"></div>
               <div class="numpad-grid" id="desktop-numpad"></div>
+              <div class="manual-tool-row" id="desktop-manual-tools"></div>
             </div>
 
-            <div class="panel-card">
-              <div class="tool-grid" id="desktop-tool-grid"></div>
+            <!-- Collapsible Assist Drawer (Collapsed by default to preserve pure manual solving!) -->
+            <div class="panel-card assist-drawer-card">
+              <button type="button" class="assist-drawer-trigger" id="desktop-assist-toggle" aria-expanded="false">
+                <span class="adt-left">🧰 辅助工具</span>
+                <span class="adt-right"><span class="adt-hint">按需展开</span> <span class="adt-caret">▾</span></span>
+              </button>
+              <div class="assist-drawer-body" id="desktop-assist-body"></div>
             </div>
 
+            <!-- Contextual Panel (Active Teaching Hint / Killer Sum Helper / Shortcut Legend) -->
             <div class="panel-card context-card" id="desktop-context-panel"></div>
           </aside>
         </div>
@@ -284,15 +322,14 @@ export class OmniSudokuApp {
     `;
 
     // Bind DOM refs
-    this.variantListEl = this.q('#desktop-variant-list');
-    this.diffRowEl = this.q('#desktop-diff-row');
-    this.dailyCardEl = this.q('#desktop-daily-card');
-    this.statusTitleEl = this.q('#stage-title');
-    this.statusBadgeEl = this.q('#stage-badge');
+    this.dropdownWrapEl = this.q('#variant-dropdown-wrap');
+    this.dropdownTriggerEl = this.q('#variant-dropdown-trigger') as HTMLButtonElement;
+    this.dropdownPanelEl = this.q('#variant-dropdown-panel');
     this.statusTimerEl = this.q('#desktop-timer');
     this.mobileTimerEl = this.q('#mobile-timer');
-    this.mobileVariantBtnEl = this.q('#mobile-variant-btn');
+    this.mobileVariantBtnEl = this.q('#mobile-variant-btn') as HTMLButtonElement;
     this.ruleStripEl = this.q('#stage-rule-strip');
+    this.multiSelectBadgeEl = this.q('#multi-select-badge');
     this.numpadDesktopEl = this.q('#desktop-numpad');
     this.numpadMobileEl = this.q('#mobile-numpad');
     this.modeSwitchDesktopEl = this.q('#desktop-entry-modes');
@@ -301,7 +338,9 @@ export class OmniSudokuApp {
     this.directionBtnMobileEl = this.q('#mobile-dir-btn') as HTMLButtonElement;
     this.colorBarDesktopEl = this.q('#desktop-color-bar');
     this.colorBarMobileEl = this.q('#mobile-color-bar');
-    this.toolGridDesktopEl = this.q('#desktop-tool-grid');
+    this.manualToolsDesktopEl = this.q('#desktop-manual-tools');
+    this.assistToggleBtnEl = this.q('#desktop-assist-toggle') as HTMLButtonElement;
+    this.assistBodyEl = this.q('#desktop-assist-body');
     this.toolRowMobileEl = this.q('#mobile-tool-row');
     this.contextPanelDesktopEl = this.q('#desktop-context-panel');
     this.contextStripMobileEl = this.q('#mobile-context-strip');
@@ -309,12 +348,29 @@ export class OmniSudokuApp {
     this.pauseBtnMobileEl = this.q('#mobile-pause-btn') as HTMLButtonElement;
 
     const boardMount = this.q('#board-mount');
-    this.boardRenderer = new BoardRenderer(boardMount, (cellIdx) => this.handleCellClick(cellIdx));
+    this.boardRenderer = new BoardRenderer(boardMount, {
+      onCellPointerDown: (cellIdx, ev) => this.handleCellPointerDown(cellIdx, ev),
+      onCellPointerEnter: (cellIdx) => this.handleCellPointerEnter(cellIdx),
+      onRowRulerClick: (r) => this.selectWholeRow(r),
+      onColRulerClick: (c) => this.selectWholeCol(c),
+      onCornerRulerClick: () => this.clearMultiSelection(),
+    });
     this.boardRenderer.onResumeClick(() => this.togglePause(false));
 
-    // Wire static button events
+    // Wire topbar & drawer events
+    this.dropdownTriggerEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleVariantMenu();
+    });
+
+    this.assistToggleBtnEl.addEventListener('click', () => {
+      this.assistOpen = !this.assistOpen;
+      soundEngine.tap();
+      this.renderAssistDrawer();
+    });
+
     this.q('#desktop-new-btn').addEventListener('click', () => {
-      void this.promptNewGame(this.session.puzzle.variant, this.store.preferences.lastDifficulty);
+      void this.promptNewGame(this.session.puzzle.variant, this.session.puzzle.difficulty);
     });
     this.q('#desktop-restart-btn').addEventListener('click', () => void this.promptRestartCurrent());
     this.q('#stage-rule-btn').addEventListener('click', () => this.openRuleModal());
@@ -335,6 +391,28 @@ export class OmniSudokuApp {
     this.directionBtnMobileEl.addEventListener('click', () => this.toggleInputDirection());
   }
 
+  private bindGlobalClickClose(): void {
+    window.addEventListener('pointerdown', (e) => {
+      if (this.variantMenuOpen && !this.dropdownWrapEl.contains(e.target as Node)) {
+        this.toggleVariantMenu(false);
+      }
+    });
+    window.addEventListener('pointerup', () => {
+      this.dragPaintValue = null;
+    });
+  }
+
+  private toggleVariantMenu(force?: boolean): void {
+    const next = force !== undefined ? force : !this.variantMenuOpen;
+    this.variantMenuOpen = next;
+    this.dropdownPanelEl.classList.toggle('open', next);
+    this.dropdownTriggerEl.classList.toggle('open', next);
+    this.dropdownTriggerEl.setAttribute('aria-expanded', String(next));
+    if (next) {
+      this.renderVariantDropdownPanel();
+    }
+  }
+
   private q(selector: string): HTMLElement {
     const el = this.root.querySelector(selector);
     if (!el) throw new Error(`Missing DOM element: ${selector}`);
@@ -349,6 +427,49 @@ export class OmniSudokuApp {
       this.store.sessions[this.session.puzzle.variant] = this.session;
     }
     saveStore(this.store);
+  }
+
+  private setSingleSelection(cellIdx: number): void {
+    this.selectedCell = cellIdx;
+    this.selectedCells.clear();
+    if (cellIdx >= 0) this.selectedCells.add(cellIdx);
+  }
+
+  private clearMultiSelection(): void {
+    if (this.selectedCells.size <= 1) return;
+    const anchor = this.selectedCell >= 0 ? this.selectedCell : 0;
+    this.setSingleSelection(anchor);
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderMultiSelectBadge();
+  }
+
+  private selectWholeRow(r: number): void {
+    if (this.paused) return;
+    const n = this.session.puzzle.size;
+    this.selectedCells.clear();
+    for (let c = 0; c < n; c++) {
+      this.selectedCells.add(r * n + c);
+    }
+    this.selectedCell = r * n;
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderMultiSelectBadge();
+    this.renderContextPanels();
+  }
+
+  private selectWholeCol(c: number): void {
+    if (this.paused) return;
+    const n = this.session.puzzle.size;
+    this.selectedCells.clear();
+    for (let r = 0; r < n; r++) {
+      this.selectedCells.add(r * n + c);
+    }
+    this.selectedCell = c;
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderMultiSelectBadge();
+    this.renderContextPanels();
   }
 
   private loadOrStartVariant(
@@ -373,7 +494,7 @@ export class OmniSudokuApp {
       this.store.preferences.lastDifficulty = difficulty;
     }
 
-    this.selectedCell = this.findFirstEditableCell();
+    this.setSingleSelection(this.findFirstEditableCell());
     if (this.lockedDigit > this.session.puzzle.size) this.lockedDigit = 1;
     this.persist();
     this.renderAll();
@@ -396,12 +517,12 @@ export class OmniSudokuApp {
       this.store.dailySession = this.session;
     }
 
-    this.selectedCell = this.findFirstEditableCell();
+    this.setSingleSelection(this.findFirstEditableCell());
     if (this.lockedDigit > this.session.puzzle.size) this.lockedDigit = 1;
     this.persist();
     this.renderAll();
     this.modals.toast(
-      `已进入每日精选 ${spec.date} · ${VARIANT_MAP[spec.variant].name}（${DIFFICULTY_MAP[spec.difficulty].name}）`,
+      `已进入每日精选 ${spec.date} · ${VARIANT_MAP[spec.variant].name}（${safeDiffName(spec.difficulty)}）`,
       'info'
     );
   }
@@ -419,7 +540,7 @@ export class OmniSudokuApp {
     ) {
       const ok = await this.modals.askConfirm({
         title: '新开一局',
-        message: `当前「${VARIANT_MAP[variant].name}」仍有未完成的残局进度，确定放弃本盘并生成全新唯一解题目吗？`,
+        message: `当前「${VARIANT_MAP[variant].name} · ${safeDiffName(this.session.puzzle.difficulty)}级」仍有未完成的残局进度，确定放弃本盘并生成全新唯一解题目吗？`,
         confirmText: '确认新开',
         cancelText: '继续本盘',
       });
@@ -428,7 +549,7 @@ export class OmniSudokuApp {
     this.loadOrStartVariant(variant, difficulty, true);
     soundEngine.chime();
     this.modals.toast(
-      `已新开 ${VARIANT_MAP[variant].name} · ${DIFFICULTY_MAP[difficulty].name}`,
+      `已新开 ${VARIANT_MAP[variant].name} · ${safeDiffName(difficulty)}级`,
       'success',
       1800
     );
@@ -445,11 +566,10 @@ export class OmniSudokuApp {
       });
       if (!ok) return;
     }
-    const fresh = createFreshSession(this.session.puzzle);
-    this.session = fresh;
+    this.session = createFreshSession(this.session.puzzle);
     this.activeHint = null;
     this.paused = false;
-    this.selectedCell = this.findFirstEditableCell();
+    this.setSingleSelection(this.findFirstEditableCell());
     this.persist();
     this.renderAll();
     soundEngine.erase();
@@ -457,12 +577,14 @@ export class OmniSudokuApp {
   }
 
   private switchVariant(variant: VariantId): void {
+    this.toggleVariantMenu(false);
     if (!this.isDailyMode && this.session.puzzle.variant === variant) return;
     this.persist();
     const existing = this.store.sessions[variant];
-    const diff = existing && !existing.completed
-      ? existing.puzzle.difficulty
-      : this.store.preferences.lastDifficulty;
+    const diff =
+      existing && !existing.completed
+        ? existing.puzzle.difficulty
+        : this.store.preferences.lastDifficulty;
     this.loadOrStartVariant(variant, diff, false);
     soundEngine.tap();
     if (existing && !existing.completed && hasSessionProgress(existing)) {
@@ -471,12 +593,13 @@ export class OmniSudokuApp {
   }
 
   private async selectDifficulty(diff: Difficulty): Promise<void> {
+    this.toggleVariantMenu(false);
     this.store.preferences.lastDifficulty = diff;
     saveStore(this.store);
     if (this.isDailyMode || this.session.puzzle.difficulty !== diff) {
       await this.promptNewGame(this.session.puzzle.variant, diff);
     } else {
-      this.renderDifficultyBar();
+      this.renderHeaderAndMeta();
     }
   }
 
@@ -517,9 +640,11 @@ export class OmniSudokuApp {
     this.renderBoard();
     const isFast = this.store.preferences.inputDirection === 'digit-first';
     this.modals.toast(
-      isFast ? '快填锁定模式：点数字锁定，连续点格直填' : '选格填数模式：先点格子，再点数字填入',
+      isFast
+        ? '快填锁定：点数字锁定，连点格子直填数字或批量记候选'
+        : '选格填数：支持单选、拖拽或 Shift+点多选后再按数字',
       'info',
-      1800
+      2100
     );
   }
 
@@ -537,43 +662,160 @@ export class OmniSudokuApp {
     this.session.redoStack = [];
   }
 
-  private handleCellClick(cellIdx: number): void {
-    if (this.paused) return;
-    this.selectedCell = cellIdx;
+  // ==================== POINTER & MULTI-SELECTION ====================
 
-    if (this.entryMode === 'color') {
-      this.applyColorToCell(cellIdx, this.activeColor);
+  private handleCellPointerDown(cellIdx: number, ev: PointerEvent): void {
+    if (this.paused) return;
+    if (this.variantMenuOpen) this.toggleVariantMenu(false);
+
+    // 1. Shift / Ctrl / Meta + Click toggles multi-selection!
+    if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+      if (this.selectedCells.has(cellIdx) && this.selectedCells.size > 1) {
+        this.selectedCells.delete(cellIdx);
+        if (this.selectedCell === cellIdx) {
+          this.selectedCell = Array.from(this.selectedCells)[0] ?? -1;
+        }
+      } else {
+        this.selectedCells.add(cellIdx);
+        this.selectedCell = cellIdx;
+      }
+      soundEngine.tap();
+      this.renderBoard();
+      this.renderMultiSelectBadge();
+      this.renderContextPanels();
       return;
     }
 
-    if (this.store.preferences.inputDirection === 'digit-first' && !this.session.completed) {
-      if (this.session.puzzle.givens[cellIdx] === 0) {
-        this.applyDigitToCell(cellIdx, this.lockedDigit);
-        return;
-      } else {
-        // Clicking a given digit in fast mode locks onto that digit!
-        const givenVal = this.session.values[cellIdx];
-        if (givenVal > 0) {
-          this.lockedDigit = givenVal;
-        }
-      }
+    // 2. Coloring mode: click or drag paints with activeColor
+    if (this.entryMode === 'color') {
+      this.setSingleSelection(cellIdx);
+      const nextColor = this.session.colors[cellIdx] === this.activeColor ? 0 : this.activeColor;
+      this.dragPaintValue = nextColor;
+      this.pushUndo();
+      this.session.colors[cellIdx] = nextColor;
+      soundEngine.note();
+      this.persist();
+      this.renderBoard();
+      this.renderTools();
+      this.renderMultiSelectBadge();
+      this.renderContextPanels();
+      return;
     }
 
+    // 3. Fast Digit-First mode: click immediately applies lockedDigit (works for value, center note, and corner note!)
+    if (this.store.preferences.inputDirection === 'digit-first' && !this.session.completed) {
+      this.setSingleSelection(cellIdx);
+      if (this.session.puzzle.givens[cellIdx] === 0) {
+        if (this.entryMode === 'center' || this.entryMode === 'corner') {
+          if (this.session.values[cellIdx] === 0) {
+            const notesArr =
+              this.entryMode === 'center' ? this.session.centerNotes : this.session.cornerNotes;
+            const bit = 1 << this.lockedDigit;
+            const willAdd = (notesArr[cellIdx] & bit) === 0;
+            this.dragPaintValue = willAdd ? 1 : 0;
+            this.applyDigitToCell(cellIdx, this.lockedDigit, this.entryMode);
+            return;
+          }
+        } else {
+          this.applyDigitToCell(cellIdx, this.lockedDigit, 'value');
+          return;
+        }
+      } else {
+        // Clicking a given digit locks onto it
+        const givenVal = this.session.values[cellIdx];
+        if (givenVal > 0) this.lockedDigit = givenVal;
+      }
+      soundEngine.tap();
+      this.renderBoard();
+      this.renderInputControls();
+      this.renderMultiSelectBadge();
+      this.renderContextPanels();
+      return;
+    }
+
+    // 4. Cell-First mode: start a fresh selection (and drag expands into multi-selection!)
+    this.setSingleSelection(cellIdx);
     soundEngine.tap();
     this.renderBoard();
     this.renderInputControls();
+    this.renderMultiSelectBadge();
     this.renderContextPanels();
   }
 
-  private handleDigitClick(digit: number): void {
+  private handleCellPointerEnter(cellIdx: number): void {
+    if (this.paused) return;
+
+    // Color drag painting
+    if (this.entryMode === 'color' && this.dragPaintValue !== null) {
+      if (this.session.colors[cellIdx] !== this.dragPaintValue) {
+        this.session.colors[cellIdx] = this.dragPaintValue;
+        this.selectedCell = cellIdx;
+        this.persist();
+        this.renderBoard();
+      }
+      return;
+    }
+
+    // Fast-mode candidate drag painting (center/corner notes)
+    if (
+      this.store.preferences.inputDirection === 'digit-first' &&
+      (this.entryMode === 'center' || this.entryMode === 'corner') &&
+      this.dragPaintValue !== null &&
+      !this.session.completed
+    ) {
+      if (this.session.puzzle.givens[cellIdx] === 0 && this.session.values[cellIdx] === 0) {
+        const notesArr =
+          this.entryMode === 'center' ? this.session.centerNotes : this.session.cornerNotes;
+        const bit = 1 << this.lockedDigit;
+        const has = (notesArr[cellIdx] & bit) !== 0;
+        if (this.dragPaintValue === 1 && !has) {
+          notesArr[cellIdx] |= bit;
+          soundEngine.note();
+          this.persist();
+          this.renderBoard();
+        } else if (this.dragPaintValue === 0 && has) {
+          notesArr[cellIdx] &= ~bit;
+          soundEngine.note();
+          this.persist();
+          this.renderBoard();
+        }
+      }
+      return;
+    }
+
+    // Standard Cell-First drag multi-cell selection!
+    if (this.store.preferences.inputDirection === 'cell-first') {
+      this.selectedCells.add(cellIdx);
+      this.selectedCell = cellIdx;
+      this.renderBoard();
+      this.renderMultiSelectBadge();
+      this.renderContextPanels();
+    }
+  }
+
+  // ==================== INPUT & BATCH LOGIC ====================
+
+  private handleDigitAction(digit: number, forcedMode?: EntryMode): void {
     if (this.paused || this.session.completed) return;
     if (digit < 1 || digit > this.session.puzzle.size) return;
 
-    if (this.entryMode === 'color') {
-      this.entryMode = 'value';
+    const mode = forcedMode ?? this.entryMode;
+
+    // In color mode, digits 1..6 select color & paint current selection!
+    if (mode === 'color') {
+      if (digit >= 1 && digit <= 6) {
+        this.activeColor = digit;
+        const targets = this.getTargetCells();
+        if (targets.length > 0) {
+          this.applyBatchColor(targets, digit);
+        }
+        this.renderInputControls();
+      }
+      return;
     }
 
-    if (this.store.preferences.inputDirection === 'digit-first') {
+    // In digit-first mode without forced modifier, clicking a numpad/digit locks it
+    if (this.store.preferences.inputDirection === 'digit-first' && !forcedMode) {
       this.lockedDigit = digit;
       soundEngine.tap();
       this.renderBoard();
@@ -581,13 +823,56 @@ export class OmniSudokuApp {
       return;
     }
 
-    if (this.selectedCell < 0) return;
-    this.applyDigitToCell(this.selectedCell, digit);
+    const targets = this.getTargetCells();
+    if (targets.length === 0) return;
+
+    // Multi-cell batch input: batch-toggle center/corner candidates cleanly in 1 Undo step!
+    if (targets.length > 1) {
+      const batchNoteMode: 'center' | 'corner' = mode === 'corner' ? 'corner' : 'center';
+      this.applyBatchNote(targets, digit, batchNoteMode);
+      return;
+    }
+
+    this.applyDigitToCell(targets[0], digit, mode);
   }
 
-  private applyColorToCell(cellIdx: number, colorId: number): void {
+  private getTargetCells(): number[] {
+    if (this.selectedCells.size > 0) {
+      return Array.from(this.selectedCells);
+    }
+    return this.selectedCell >= 0 ? [this.selectedCell] : [];
+  }
+
+  private applyBatchColor(cells: number[], colorId: number): void {
     this.pushUndo();
-    this.session.colors[cellIdx] = this.session.colors[cellIdx] === colorId ? 0 : colorId;
+    const allSame = cells.every((idx) => this.session.colors[idx] === colorId);
+    const nextColor = allSame ? 0 : colorId;
+    for (const idx of cells) {
+      this.session.colors[idx] = nextColor;
+    }
+    soundEngine.note();
+    this.persist();
+    this.renderBoard();
+    this.renderTools();
+  }
+
+  private applyBatchNote(cells: number[], digit: number, noteKind: 'center' | 'corner'): void {
+    const editableEmpties = cells.filter(
+      (idx) => this.session.puzzle.givens[idx] === 0 && this.session.values[idx] === 0
+    );
+    if (editableEmpties.length === 0) return;
+
+    const bit = 1 << digit;
+    const notesArr =
+      noteKind === 'center' ? this.session.centerNotes : this.session.cornerNotes;
+    const allHave = editableEmpties.every((idx) => (notesArr[idx] & bit) !== 0);
+
+    this.activeHint = null;
+    this.pushUndo();
+    for (const idx of editableEmpties) {
+      if (allHave) notesArr[idx] &= ~bit;
+      else notesArr[idx] |= bit;
+    }
     soundEngine.note();
     this.persist();
     this.renderBoard();
@@ -606,7 +891,7 @@ export class OmniSudokuApp {
     this.modals.toast('已清除全盘单元格染色', 'info', 1500);
   }
 
-  private applyDigitToCell(cellIdx: number, digit: number): void {
+  private applyDigitToCell(cellIdx: number, digit: number, mode: EntryMode): void {
     const { puzzle } = this.session;
     if (puzzle.givens[cellIdx] !== 0) {
       soundEngine.tap();
@@ -615,30 +900,18 @@ export class OmniSudokuApp {
 
     this.activeHint = null;
 
-    if (this.entryMode === 'center') {
+    if (mode === 'center' || mode === 'corner') {
       if (this.session.values[cellIdx] !== 0) {
         this.renderBoard();
         this.renderContextPanels();
         return;
       }
       this.pushUndo();
-      this.session.centerNotes[cellIdx] ^= 1 << digit;
-      soundEngine.note();
-      this.persist();
-      this.renderBoard();
-      this.renderTools();
-      this.renderContextPanels();
-      return;
-    }
-
-    if (this.entryMode === 'corner') {
-      if (this.session.values[cellIdx] !== 0) {
-        this.renderBoard();
-        this.renderContextPanels();
-        return;
+      if (mode === 'center') {
+        this.session.centerNotes[cellIdx] ^= 1 << digit;
+      } else {
+        this.session.cornerNotes[cellIdx] ^= 1 << digit;
       }
-      this.pushUndo();
-      this.session.cornerNotes[cellIdx] ^= 1 << digit;
       soundEngine.note();
       this.persist();
       this.renderBoard();
@@ -651,18 +924,18 @@ export class OmniSudokuApp {
     const prev = this.session.values[cellIdx];
     this.pushUndo();
 
+    let placedFresh = false;
     if (prev === digit) {
-      // Toggle off on same digit
       this.session.values[cellIdx] = 0;
       soundEngine.erase();
     } else {
+      placedFresh = true;
       this.session.values[cellIdx] = digit;
       this.session.centerNotes[cellIdx] = 0;
       this.session.cornerNotes[cellIdx] = 0;
 
-      // Auto-clean conflicting notes in all variant-aware peers!
+      const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
       if (this.store.preferences.autoCleanNotes) {
-        const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
         const bit = ~(1 << digit);
         for (const p of ctx.peers[cellIdx]) {
           this.session.centerNotes[p] &= bit;
@@ -670,13 +943,11 @@ export class OmniSudokuApp {
         }
       }
 
-      // Check error sound & mistake tracking
-      const mode = this.store.preferences.errorCheckMode;
+      const errMode = this.store.preferences.errorCheckMode;
       let isErr = false;
-      if (mode === 'solution') {
+      if (errMode === 'solution') {
         isErr = digit !== puzzle.solution[cellIdx];
-      } else if (mode === 'conflict') {
-        const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
+      } else if (errMode === 'conflict') {
         isErr = findRuleConflicts(ctx, this.session.values).has(cellIdx);
       }
 
@@ -684,7 +955,14 @@ export class OmniSudokuApp {
         this.session.mistakes++;
         soundEngine.conflict();
       } else {
-        soundEngine.place();
+        // Check if this placement completed any Row, Column, or Region cleanly!
+        const completedCells = this.detectNewlyCompletedUnitCells(cellIdx);
+        if (completedCells.length > 0) {
+          soundEngine.unitComplete();
+          this.boardRenderer.triggerUnitCompletionRipple(completedCells);
+        } else {
+          soundEngine.place();
+        }
       }
     }
 
@@ -693,40 +971,76 @@ export class OmniSudokuApp {
     this.renderInputControls();
     this.renderTools();
     this.renderContextPanels();
-    this.checkVictory();
+    if (placedFresh) {
+      this.checkVictory();
+    }
+  }
+
+  /** Detects if the row, column, or box/jigsaw region containing `cellIdx` is now completely & validly filled */
+  private detectNewlyCompletedUnitCells(cellIdx: number): number[] {
+    const { puzzle, values } = this.session;
+    const n = puzzle.size;
+    const ctx = compileContext(puzzle.variant, n, puzzle.constraints);
+    const conflicts = findRuleConflicts(ctx, values);
+
+    const r = Math.floor(cellIdx / n);
+    const c = cellIdx % n;
+    const rowCells = Array.from({ length: n }, (_, k) => r * n + k);
+    const colCells = Array.from({ length: n }, (_, k) => k * n + c);
+    const regCells = ctx.regions[ctx.regionOf[cellIdx]];
+
+    const isUnitComplete = (unit: number[]): boolean => {
+      let seen = 0;
+      for (const idx of unit) {
+        const v = values[idx];
+        if (v < 1 || v > n || conflicts.has(idx)) return false;
+        const bit = 1 << v;
+        if (seen & bit) return false;
+        seen |= bit;
+      }
+      return seen === ctx.fullMask;
+    };
+
+    const flash: number[] = [];
+    if (isUnitComplete(rowCells)) flash.push(...rowCells);
+    if (isUnitComplete(colCells)) flash.push(...colCells);
+    if (isUnitComplete(regCells)) flash.push(...regCells);
+    return flash;
   }
 
   private eraseSelected(): void {
-    if (this.paused || this.session.completed || this.selectedCell < 0) return;
-    const idx = this.selectedCell;
-    if (this.session.puzzle.givens[idx] !== 0) {
-      if (this.session.colors[idx] !== 0) {
-        this.pushUndo();
-        this.session.colors[idx] = 0;
-        soundEngine.erase();
-        this.persist();
-        this.renderBoard();
-        this.renderTools();
+    if (this.paused || this.session.completed) return;
+    const targets = this.getTargetCells();
+    if (targets.length === 0) return;
+
+    const editable = targets.filter((idx) => {
+      if (this.session.puzzle.givens[idx] !== 0) {
+        return this.session.colors[idx] !== 0;
       }
-      return;
-    }
-    const hasAnything =
-      this.session.values[idx] !== 0 ||
-      this.session.centerNotes[idx] !== 0 ||
-      this.session.cornerNotes[idx] !== 0 ||
-      this.session.colors[idx] !== 0;
-    if (!hasAnything) return;
+      return (
+        this.session.values[idx] !== 0 ||
+        this.session.centerNotes[idx] !== 0 ||
+        this.session.cornerNotes[idx] !== 0 ||
+        this.session.colors[idx] !== 0
+      );
+    });
+    if (editable.length === 0) return;
 
     this.activeHint = null;
     this.pushUndo();
-    if (this.session.values[idx] !== 0) {
-      this.session.values[idx] = 0;
-    } else if (this.session.centerNotes[idx] !== 0 || this.session.cornerNotes[idx] !== 0) {
-      this.session.centerNotes[idx] = 0;
-      this.session.cornerNotes[idx] = 0;
-    } else {
-      this.session.colors[idx] = 0;
+    for (const idx of editable) {
+      if (this.session.puzzle.givens[idx] !== 0) {
+        this.session.colors[idx] = 0;
+      } else if (this.session.values[idx] !== 0) {
+        this.session.values[idx] = 0;
+      } else if (this.session.centerNotes[idx] !== 0 || this.session.cornerNotes[idx] !== 0) {
+        this.session.centerNotes[idx] = 0;
+        this.session.cornerNotes[idx] = 0;
+      } else {
+        this.session.colors[idx] = 0;
+      }
     }
+
     soundEngine.erase();
     this.persist();
     this.renderBoard();
@@ -780,7 +1094,11 @@ export class OmniSudokuApp {
     this.persist();
     this.renderBoard();
     this.renderTools();
-    this.modals.toast(`已按「${VARIANT_MAP[puzzle.variant].name}」全规则为 ${filledCount} 个空格生成候选数`, 'success', 2200);
+    this.modals.toast(
+      `已按「${VARIANT_MAP[puzzle.variant].name}」全规则为 ${filledCount} 个空格生成候选数`,
+      'success',
+      2200
+    );
   }
 
   private handleBookmarkSet(): void {
@@ -793,7 +1111,7 @@ export class OmniSudokuApp {
     soundEngine.chime();
     this.persist();
     this.renderTools();
-    this.renderContextPanels();
+    this.renderAssistDrawer();
     this.modals.toast('已立下分支假设标记点，可随时一键回溯至此快照', 'success', 2000);
   }
 
@@ -807,6 +1125,7 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderInputControls();
     this.renderTools();
+    this.renderAssistDrawer();
     this.renderContextPanels();
     this.modals.toast('已回到分支标记点快照（支持撤回）', 'info', 2000);
   }
@@ -817,17 +1136,16 @@ export class OmniSudokuApp {
     soundEngine.erase();
     this.persist();
     this.renderTools();
-    this.renderContextPanels();
+    this.renderAssistDrawer();
     this.modals.toast('已清除当前分支标记点', 'info', 1600);
   }
 
   private handleHintAction(): void {
     if (this.paused || this.session.completed) return;
 
-    // 2nd click: apply the currently highlighted teaching hint!
     if (this.activeHint) {
       const { cell, digit } = this.activeHint;
-      this.selectedCell = cell;
+      this.setSingleSelection(cell);
       this.entryMode = 'value';
       this.pushUndo();
       this.session.values[cell] = digit;
@@ -847,27 +1165,34 @@ export class OmniSudokuApp {
       }
       this.session.hintsUsed++;
       this.activeHint = null;
-      soundEngine.place();
+      const completedCells = this.detectNewlyCompletedUnitCells(cell);
+      if (completedCells.length > 0) {
+        soundEngine.unitComplete();
+        this.boardRenderer.triggerUnitCompletionRipple(completedCells);
+      } else {
+        soundEngine.place();
+      }
       this.persist();
       this.renderBoard();
       this.renderInputControls();
       this.renderTools();
+      this.renderAssistDrawer();
       this.renderContextPanels();
       this.checkVictory();
       return;
     }
 
-    // 1st click: analyze & teach without directly filling!
     const hint = findTeachingHint(this.session.puzzle, this.session.values);
     if (!hint) {
       this.modals.toast('盘面已全部填满', 'info', 1600);
       return;
     }
     this.activeHint = hint;
-    this.selectedCell = hint.cell;
+    this.setSingleSelection(hint.cell);
     soundEngine.chime();
     this.renderBoard();
     this.renderTools();
+    this.renderAssistDrawer();
     this.renderContextPanels();
   }
 
@@ -938,73 +1263,125 @@ export class OmniSudokuApp {
     this.modals.toast(`已切换至「${names[this.store.preferences.theme]}」护眼主题`, 'info', 1600);
   }
 
+  // ==================== PRO KEYBOARD HANDLING (ev.code) ====================
+
   private bindKeyboard(): void {
     window.addEventListener('keydown', (e) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         return;
       }
       if (document.querySelector('.omni-modal-backdrop.open')) return;
 
-      const key = e.key;
-      const n = this.session.puzzle.size;
+      if (e.key === 'Escape') {
+        if (this.variantMenuOpen) {
+          this.toggleVariantMenu(false);
+          return;
+        }
+        if (this.selectedCells.size > 1) {
+          this.clearMultiSelection();
+          return;
+        }
+        if (this.activeHint) {
+          this.activeHint = null;
+          this.renderBoard();
+          this.renderAssistDrawer();
+          this.renderContextPanels();
+          return;
+        }
+      }
 
-      if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === 'z') {
+      const code = e.code || '';
+      const lowerKey = e.key.toLowerCase();
+
+      // Undo / Redo (Ctrl/Cmd + Z/Y or bare Z/Y)
+      if ((e.ctrlKey || e.metaKey) && (code === 'KeyZ' || lowerKey === 'z')) {
         e.preventDefault();
         if (e.shiftKey) this.redo();
         else this.undo();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === 'y') {
+      if ((e.ctrlKey || e.metaKey) && (code === 'KeyY' || lowerKey === 'y')) {
         e.preventDefault();
         this.redo();
         return;
       }
 
-      if (key >= '1' && key <= String(n)) {
+      // Digits 1..9 via ev.code (fixes Shift+1 => '!' bug cleanly!)
+      const digit = parseDigitFromKeyboardEvent(e);
+      const n = this.session.puzzle.size;
+      if (digit >= 1 && digit <= n) {
         e.preventDefault();
-        this.handleDigitClick(Number(key));
+        if (e.shiftKey || e.altKey) {
+          // Instant center candidate note without switching mode!
+          this.handleDigitAction(digit, 'center');
+        } else if (e.ctrlKey || e.metaKey) {
+          // Instant corner Snyder mark without switching mode!
+          this.handleDigitAction(digit, 'corner');
+        } else {
+          this.handleDigitAction(digit);
+        }
         return;
       }
-      if (key === 'Backspace' || key === 'Delete' || key === '0') {
+
+      // Erase: Backspace / Delete / 0
+      if (e.key === 'Backspace' || e.key === 'Delete' || isZeroKey(e)) {
         e.preventDefault();
         this.eraseSelected();
         return;
       }
 
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) {
+      // Space or N: seamlessly toggle Value <-> Center Notes
+      if ((code === 'Space' || code === 'KeyN') && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        if (this.selectedCell < 0) this.selectedCell = 0;
-        let r = Math.floor(this.selectedCell / n);
-        let c = this.selectedCell % n;
-        if (key === 'ArrowUp') r = (r + n - 1) % n;
-        if (key === 'ArrowDown') r = (r + 1) % n;
-        if (key === 'ArrowLeft') c = (c + n - 1) % n;
-        if (key === 'ArrowRight') c = (c + 1) % n;
-        this.selectedCell = r * n + c;
+        this.setEntryMode(this.entryMode === 'center' ? 'value' : 'center');
+        return;
+      }
+
+      // Arrow keys & WASD: smooth cursor movement (Shift+Arrow extends multi-selection!)
+      let dr = 0;
+      let dc = 0;
+      if (e.key === 'ArrowUp' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyW')) dr = -1;
+      else if (e.key === 'ArrowDown' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyS')) dr = 1;
+      else if (e.key === 'ArrowLeft' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyA')) dc = -1;
+      else if (e.key === 'ArrowRight' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyD')) dc = 1;
+
+      if (dr !== 0 || dc !== 0) {
+        e.preventDefault();
+        if (this.selectedCell < 0) this.setSingleSelection(0);
+        const r = (Math.floor(this.selectedCell / n) + dr + n) % n;
+        const c = ((this.selectedCell % n) + dc + n) % n;
+        const nextIdx = r * n + c;
+        if (e.shiftKey) {
+          this.selectedCells.add(nextIdx);
+          this.selectedCell = nextIdx;
+        } else {
+          this.setSingleSelection(nextIdx);
+        }
         soundEngine.tap();
         this.renderBoard();
+        this.renderMultiSelectBadge();
         this.renderContextPanels();
         return;
       }
 
-      const lower = key.toLowerCase();
-      if (lower === 'n') {
-        this.setEntryMode(this.entryMode === 'center' ? 'value' : 'center');
-      } else if (lower === 's') {
-        this.setEntryMode(this.entryMode === 'corner' ? 'value' : 'corner');
-      } else if (lower === 'c') {
-        this.setEntryMode(this.entryMode === 'color' ? 'value' : 'color');
-      } else if (lower === 'v') {
-        this.setEntryMode('value');
-      } else if (lower === 'z') {
-        this.undo();
-      } else if (lower === 'y') {
-        this.redo();
-      } else if (lower === 'h') {
-        this.handleHintAction();
-      } else if (lower === 'p') {
-        this.togglePause();
+      // Secondary shortcuts (no modifiers)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (code === 'KeyQ') {
+          this.setEntryMode(this.entryMode === 'corner' ? 'value' : 'corner');
+        } else if (code === 'KeyC') {
+          this.setEntryMode(this.entryMode === 'color' ? 'value' : 'color');
+        } else if (code === 'KeyV') {
+          this.setEntryMode('value');
+        } else if (code === 'KeyZ') {
+          this.undo();
+        } else if (code === 'KeyY') {
+          this.redo();
+        } else if (code === 'KeyH') {
+          this.handleHintAction();
+        } else if (code === 'KeyP') {
+          this.togglePause();
+        }
       }
     });
   }
@@ -1012,16 +1389,50 @@ export class OmniSudokuApp {
   // ==================== RENDERING ====================
 
   private renderAll(): void {
-    this.renderLeftRail();
     this.renderHeaderAndMeta();
     this.renderBoard();
     this.renderInputControls();
     this.renderTools();
+    this.renderAssistDrawer();
     this.renderContextPanels();
+    this.renderMultiSelectBadge();
     this.updatePauseButtons();
   }
 
-  private renderLeftRail(): void {
+  private renderHeaderAndMeta(): void {
+    const { puzzle } = this.session;
+    const vMeta = VARIANT_MAP[puzzle.variant];
+    const diffLabel = safeDiffName(puzzle.difficulty);
+    const timeText = formatDuration(this.session.elapsedSeconds);
+
+    // Desktop Dropdown Trigger (ONLY shows the currently active Sudoku!)
+    const iconEl = this.dropdownTriggerEl.querySelector('.vdt-icon');
+    const nameEl = this.dropdownTriggerEl.querySelector('.vdt-name');
+    const diffEl = this.dropdownTriggerEl.querySelector('.vdt-diff');
+    if (iconEl) iconEl.textContent = this.isDailyMode ? '✦' : vMeta.accentIcon;
+    if (nameEl) nameEl.textContent = this.isDailyMode ? `每日精选 · ${vMeta.name}` : vMeta.name;
+    if (diffEl) diffEl.textContent = `${diffLabel}级`;
+
+    // Mobile trigger
+    const mName = this.mobileVariantBtnEl.querySelector('.mvt-name');
+    const mDiff = this.mobileVariantBtnEl.querySelector('.mvt-diff');
+    if (mName) mName.textContent = this.isDailyMode ? `每日·${vMeta.shortName}` : vMeta.name;
+    if (mDiff) mDiff.textContent = diffLabel;
+
+    this.statusTimerEl.textContent = timeText;
+    this.mobileTimerEl.textContent = timeText;
+
+    this.ruleStripEl.innerHTML = `
+      <span class="rule-badge">${vMeta.tag}</span>
+      <span class="rule-text">${vMeta.ruleSummary}</span>
+    `;
+
+    if (this.variantMenuOpen) {
+      this.renderVariantDropdownPanel();
+    }
+  }
+
+  private renderVariantDropdownPanel(): void {
     const today = getTodayDateString();
     const spec = getDailyChallengeSpec(today);
     const dailyDone = Boolean(this.store.dailyCompleted[today]);
@@ -1031,24 +1442,41 @@ export class OmniSudokuApp {
         !this.store.dailySession.completed &&
         hasSessionProgress(this.store.dailySession)
     );
+    const curDiff = this.session.puzzle.difficulty;
 
-    this.dailyCardEl.className = `daily-card${this.isDailyMode ? ' active' : ''}`;
-    this.dailyCardEl.innerHTML = `
-      <div class="daily-card-top">
-        <span class="daily-pill">✦ 每日精选</span>
-        <span class="daily-date">${today}</span>
+    this.dropdownPanelEl.innerHTML = `
+      <button type="button" class="daily-card dropdown-daily${this.isDailyMode ? ' active' : ''}" id="dd-daily">
+        <div class="daily-card-top">
+          <span class="daily-pill">✦ 每日精选</span>
+          <span class="daily-date">${today}</span>
+        </div>
+        <div class="daily-card-main">
+          <span class="daily-vname">${VARIANT_MAP[spec.variant].name} · ${safeDiffName(spec.difficulty)}级</span>
+          <span class="daily-status ${dailyDone ? 'done' : ''}">
+            ${dailyDone ? '✓ 已打卡' : dailyInProg ? '续战残局' : '立即挑战'}
+          </span>
+        </div>
+      </button>
+
+      <div class="dd-section-label">
+        <span>选择数独变体（共 12 种）</span>
+        <span class="rail-hint">带圆点 = 有未完残局，切回秒续</span>
       </div>
-      <div class="daily-card-main">
-        <span class="daily-vname">${VARIANT_MAP[spec.variant].name} · ${DIFFICULTY_MAP[spec.difficulty].name}</span>
-        <span class="daily-status ${dailyDone ? 'done' : ''}">
-          ${dailyDone ? '✓ 已打卡' : dailyInProg ? '续战残局' : '立即挑战'}
-        </span>
+      <div class="dd-variant-grid" id="dd-variant-grid"></div>
+
+      <div class="dd-section-label">
+        <span>选择难度</span>
+        <span class="rail-hint">当前：${safeDiffName(curDiff)}级</span>
       </div>
+      <div class="diff-row" id="dd-diff-row"></div>
     `;
-    this.dailyCardEl.onclick = () => this.startOrResumeDaily();
 
-    // 12 Variants grid
-    this.variantListEl.innerHTML = '';
+    this.dropdownPanelEl.querySelector('#dd-daily')?.addEventListener('click', () => {
+      this.toggleVariantMenu(false);
+      this.startOrResumeDaily();
+    });
+
+    const grid = this.dropdownPanelEl.querySelector('#dd-variant-grid')!;
     for (const v of VARIANTS) {
       const active = !this.isDailyMode && this.session.puzzle.variant === v.id;
       const saved = this.store.sessions[v.id];
@@ -1059,50 +1487,42 @@ export class OmniSudokuApp {
       btn.className = `variant-chip${active ? ' active' : ''}`;
       btn.innerHTML = `
         <span class="vc-icon">${v.accentIcon}</span>
-        <span class="vc-name">${v.shortName}</span>
+        <div class="vc-info">
+          <span class="vc-name">${v.name}</span>
+          <span class="vc-tag">${v.tag}</span>
+        </div>
         ${hasSaved ? '<span class="vc-dot" aria-label="有未完残局"></span>' : ''}
       `;
       btn.addEventListener('click', () => this.switchVariant(v.id));
-      this.variantListEl.appendChild(btn);
+      grid.appendChild(btn);
     }
 
-    this.renderDifficultyBar();
-  }
-
-  private renderDifficultyBar(): void {
-    const curDiff = this.session.puzzle.difficulty;
-    this.diffRowEl.innerHTML = '';
+    const diffRow = this.dropdownPanelEl.querySelector('#dd-diff-row')!;
     for (const d of DIFFICULTIES) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `diff-chip${!this.isDailyMode && curDiff === d.id ? ' active' : ''}`;
       btn.textContent = d.name;
       btn.addEventListener('click', () => void this.selectDifficulty(d.id));
-      this.diffRowEl.appendChild(btn);
+      diffRow.appendChild(btn);
     }
   }
 
-  private renderHeaderAndMeta(): void {
-    const { puzzle } = this.session;
-    const vMeta = VARIANT_MAP[puzzle.variant];
-    const dMeta = DIFFICULTY_MAP[puzzle.difficulty];
-    const timeText = formatDuration(this.session.elapsedSeconds);
-
-    this.statusTitleEl.textContent = this.isDailyMode ? `每日精选 · ${vMeta.name}` : vMeta.name;
-    this.statusBadgeEl.textContent = `${dMeta.name}级`;
-    this.statusBadgeEl.style.setProperty('--diff-color', dMeta.badgeColor);
-    this.statusTimerEl.textContent = timeText;
-    this.mobileTimerEl.textContent = timeText;
-
-    const mName = this.mobileVariantBtnEl.querySelector('.mvt-name');
-    const mDiff = this.mobileVariantBtnEl.querySelector('.mvt-diff');
-    if (mName) mName.textContent = this.isDailyMode ? `每日·${vMeta.shortName}` : vMeta.name;
-    if (mDiff) mDiff.textContent = dMeta.name;
-
-    this.ruleStripEl.innerHTML = `
-      <span class="rule-badge">${vMeta.tag}</span>
-      <span class="rule-text">${vMeta.ruleSummary}</span>
-    `;
+  private renderMultiSelectBadge(): void {
+    const cnt = this.selectedCells.size;
+    if (cnt > 1) {
+      this.multiSelectBadgeEl.classList.add('visible');
+      this.multiSelectBadgeEl.innerHTML = `
+        <span>已框选 <strong>${cnt}</strong> 格 · 按数字批量记候选</span>
+        <button type="button" class="msb-clear" id="msb-clear-btn">取消多选</button>
+      `;
+      this.multiSelectBadgeEl
+        .querySelector('#msb-clear-btn')
+        ?.addEventListener('click', () => this.clearMultiSelection());
+    } else {
+      this.multiSelectBadgeEl.classList.remove('visible');
+      this.multiSelectBadgeEl.innerHTML = '';
+    }
   }
 
   private renderBoard(): void {
@@ -1110,6 +1530,7 @@ export class OmniSudokuApp {
     this.boardRenderer.render({
       session: this.session,
       selectedCell: this.selectedCell,
+      selectedCells: this.selectedCells,
       highlightDigit: isFast ? this.lockedDigit : 0,
       highlightPeers: this.store.preferences.highlightPeers,
       highlightSameDigit: this.store.preferences.highlightSameDigit,
@@ -1121,8 +1542,7 @@ export class OmniSudokuApp {
 
   private renderInputControls(): void {
     const isFast = this.store.preferences.inputDirection === 'digit-first';
-    const dirLabel = isFast ? '⚡ 快填锁定' : '👆 选格填数';
-    this.directionBtnDesktopEl.textContent = dirLabel;
+    this.directionBtnDesktopEl.textContent = isFast ? '⚡ 快填锁定（连点直填）' : '👆 选格填数（支持多选）';
     this.directionBtnDesktopEl.classList.toggle('is-fast', isFast);
     this.directionBtnMobileEl.textContent = isFast ? '⚡ 快填' : '👆 选格';
     this.directionBtnMobileEl.classList.toggle('is-fast', isFast);
@@ -1165,6 +1585,9 @@ export class OmniSudokuApp {
         btn.addEventListener('click', () => {
           this.activeColor = sw.id;
           soundEngine.tap();
+          if (this.selectedCells.size > 1) {
+            this.applyBatchColor(Array.from(this.selectedCells), sw.id);
+          }
           this.renderInputControls();
         });
         container.appendChild(btn);
@@ -1179,7 +1602,7 @@ export class OmniSudokuApp {
     buildColorBar(this.colorBarDesktopEl);
     buildColorBar(this.colorBarMobileEl);
 
-    // Digit counts (remaining to place)
+    // Number keyboard with remaining counts (never displays '0', shows '✓' when exhausted!)
     const n = this.session.puzzle.size;
     const placed = new Array<number>(n + 1).fill(0);
     for (const v of this.session.values) {
@@ -1198,9 +1621,9 @@ export class OmniSudokuApp {
         btn.className = `num-key${isDone ? ' exhausted' : ''}${isLocked ? ' locked' : ''}`;
         btn.innerHTML = `
           <span class="nk-digit">${d}</span>
-          <span class="nk-rem">${isDone ? '✓' : isMobile ? rem : `剩${rem}`}</span>
+          <span class="nk-rem">${isDone ? '✓' : isMobile ? rem : `剩 ${rem}`}</span>
         `;
-        btn.addEventListener('click', () => this.handleDigitClick(d));
+        btn.addEventListener('click', () => this.handleDigitAction(d));
         container.appendChild(btn);
       }
     };
@@ -1208,66 +1631,36 @@ export class OmniSudokuApp {
     buildNumpad(this.numpadMobileEl, true);
   }
 
+  /** Renders ONLY pure manual tools in primary console + mobile manual bar */
   private renderTools(): void {
     const canUndo = this.session.undoStack.length > 0;
     const canRedo = this.session.redoStack.length > 0;
     const hasBm = this.session.bookmark !== null;
     const hintPending = this.activeHint !== null;
 
-    // Desktop Tool Grid
-    this.toolGridDesktopEl.innerHTML = '';
-    const desktopTools: Array<{
+    // Desktop primary pure manual tools: Undo / Redo / Erase
+    this.manualToolsDesktopEl.innerHTML = '';
+    const manualActions: Array<{
       label: string;
       icon: string;
       disabled?: boolean;
-      highlight?: boolean;
       onClick: () => void;
     }> = [
       { label: '撤回', icon: '↶', disabled: !canUndo, onClick: () => this.undo() },
       { label: '重做', icon: '↷', disabled: !canRedo, onClick: () => this.redo() },
       { label: '擦除', icon: '⌫', onClick: () => this.eraseSelected() },
-      { label: '自动候选', icon: '✦', onClick: () => this.fillAutoCandidates() },
-      {
-        label: hintPending ? '确认填入' : '教学提示',
-        icon: hintPending ? '✓' : '💡',
-        highlight: hintPending,
-        onClick: () => this.handleHintAction(),
-      },
-      {
-        label: hasBm ? '回到标记' : '立标快照',
-        icon: hasBm ? '⚑' : '⚐',
-        highlight: hasBm,
-        onClick: () => (hasBm ? this.handleBookmarkRestore() : this.handleBookmarkSet()),
-      },
     ];
-
-    for (const t of desktopTools) {
+    for (const t of manualActions) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `tool-btn${t.highlight ? ' active' : ''}`;
+      btn.className = 'manual-tool-btn';
       if (t.disabled) btn.disabled = true;
-      btn.innerHTML = `<span class="tb-icon">${t.icon}</span><span class="tb-label">${t.label}</span>`;
+      btn.innerHTML = `<span class="mtb-icon">${t.icon}</span><span>${t.label}</span>`;
       btn.addEventListener('click', t.onClick);
-      this.toolGridDesktopEl.appendChild(btn);
+      this.manualToolsDesktopEl.appendChild(btn);
     }
 
-    // If bookmark exists, show a sleek sub-row for re-marking / clearing bookmark
-    if (hasBm) {
-      const bmBar = document.createElement('div');
-      bmBar.className = 'bookmark-subbar';
-      bmBar.innerHTML = `
-        <span class="bm-info">⚑ 已立分支标记点</span>
-        <div class="bm-actions">
-          <button type="button" class="bm-mini-btn" data-act="reset">重立</button>
-          <button type="button" class="bm-mini-btn danger" data-act="clear">清除</button>
-        </div>
-      `;
-      bmBar.querySelector('[data-act="reset"]')?.addEventListener('click', () => this.handleBookmarkSet());
-      bmBar.querySelector('[data-act="clear"]')?.addEventListener('click', () => this.handleBookmarkClear());
-      this.toolGridDesktopEl.appendChild(bmBar);
-    }
-
-    // Mobile compact tool row
+    // Mobile pure manual bar + folded Assist modal trigger
     this.toolRowMobileEl.innerHTML = '';
     const mobileTools: Array<{
       label: string;
@@ -1279,24 +1672,11 @@ export class OmniSudokuApp {
       { label: '撤回', icon: '↶', disabled: !canUndo, onClick: () => this.undo() },
       { label: '重做', icon: '↷', disabled: !canRedo, onClick: () => this.redo() },
       { label: '擦除', icon: '⌫', onClick: () => this.eraseSelected() },
-      { label: '候选', icon: '✦', onClick: () => this.fillAutoCandidates() },
       {
-        label: hintPending ? '填入' : '提示',
-        icon: hintPending ? '✓' : '💡',
-        highlight: hintPending,
-        onClick: () => this.handleHintAction(),
-      },
-      {
-        label: hasBm ? '回标' : '立标',
-        icon: hasBm ? '⚑' : '⚐',
-        highlight: hasBm,
-        onClick: () => {
-          if (!hasBm) {
-            this.handleBookmarkSet();
-          } else {
-            this.openBookmarkQuickModal();
-          }
-        },
+        label: hintPending ? '填入提示' : '辅助工具',
+        icon: hintPending ? '✓' : '🧰',
+        highlight: hintPending || hasBm,
+        onClick: () => (hintPending ? this.handleHintAction() : this.openMobileAssistModal()),
       },
     ];
     for (const t of mobileTools) {
@@ -1308,6 +1688,112 @@ export class OmniSudokuApp {
       btn.addEventListener('click', t.onClick);
       this.toolRowMobileEl.appendChild(btn);
     }
+  }
+
+  /** Collapsible Assist Drawer (folded by default to keep main console pure!) */
+  private renderAssistDrawer(): void {
+    const hasBm = this.session.bookmark !== null;
+    const hintPending = this.activeHint !== null;
+    const prefs = this.store.preferences;
+
+    this.assistToggleBtnEl.classList.toggle('open', this.assistOpen);
+    this.assistToggleBtnEl.setAttribute('aria-expanded', String(this.assistOpen));
+    const hintText = this.assistToggleBtnEl.querySelector('.adt-hint');
+    const caret = this.assistToggleBtnEl.querySelector('.adt-caret');
+    if (hintText) {
+      hintText.textContent = this.assistOpen
+        ? '点击收起'
+        : hasBm
+          ? '已立标'
+          : hintPending
+            ? '提示中'
+            : '按需展开';
+    }
+    if (caret) caret.textContent = this.assistOpen ? '▴' : '▾';
+
+    this.assistBodyEl.classList.toggle('open', this.assistOpen);
+    if (!this.assistOpen) {
+      this.assistBodyEl.innerHTML = '';
+      return;
+    }
+
+    this.assistBodyEl.innerHTML = `
+      <div class="assist-btn-grid">
+        <button type="button" class="tool-btn" id="as-auto-cand">
+          <span class="tb-icon">✦</span>
+          <span class="tb-label">自动候选</span>
+        </button>
+        <button type="button" class="tool-btn${hintPending ? ' active' : ''}" id="as-hint">
+          <span class="tb-icon">${hintPending ? '✓' : '💡'}</span>
+          <span class="tb-label">${hintPending ? '确认填入' : '教学提示'}</span>
+        </button>
+        <button type="button" class="tool-btn${hasBm ? ' active' : ''}" id="as-bm">
+          <span class="tb-icon">${hasBm ? '⚑' : '⚐'}</span>
+          <span class="tb-label">${hasBm ? '回到标记' : '立标快照'}</span>
+        </button>
+      </div>
+      ${
+        hasBm
+          ? `<div class="bookmark-subbar">
+              <span>⚑ 已保存分支快照</span>
+              <div class="bm-actions">
+                <button type="button" class="bm-mini-btn" id="as-bm-reset">重立</button>
+                <button type="button" class="bm-mini-btn danger" id="as-bm-clear">清除</button>
+              </div>
+            </div>`
+          : ''
+      }
+      <div class="assist-sub-label">实时查错档位</div>
+      <div class="qp-seg" id="as-err-seg">
+        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">纯硬核</button>
+        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">标冲突</button>
+        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">比终盘</button>
+      </div>
+      <div class="qp-toggles">
+        <button type="button" class="qp-toggle-chip${prefs.largeFont ? ' active' : ''}" id="as-large-font">
+          <span>大字护眼</span>
+          <strong>${prefs.largeFont ? '开' : '关'}</strong>
+        </button>
+        <button type="button" class="qp-toggle-chip${prefs.soundEnabled ? ' active' : ''}" id="as-sound">
+          <span>木石音效</span>
+          <strong>${prefs.soundEnabled ? '开' : '关'}</strong>
+        </button>
+      </div>
+    `;
+
+    this.assistBodyEl.querySelector('#as-auto-cand')?.addEventListener('click', () => this.fillAutoCandidates());
+    this.assistBodyEl.querySelector('#as-hint')?.addEventListener('click', () => this.handleHintAction());
+    this.assistBodyEl.querySelector('#as-bm')?.addEventListener('click', () =>
+      hasBm ? this.handleBookmarkRestore() : this.handleBookmarkSet()
+    );
+    this.assistBodyEl.querySelector('#as-bm-reset')?.addEventListener('click', () => this.handleBookmarkSet());
+    this.assistBodyEl.querySelector('#as-bm-clear')?.addEventListener('click', () => this.handleBookmarkClear());
+
+    this.assistBodyEl.querySelectorAll('#as-err-seg .qp-seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.store.preferences.errorCheckMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+        saveStore(this.store);
+        soundEngine.tap();
+        this.renderBoard();
+        this.renderAssistDrawer();
+      });
+    });
+
+    this.assistBodyEl.querySelector('#as-large-font')?.addEventListener('click', () => {
+      this.store.preferences.largeFont = !this.store.preferences.largeFont;
+      saveStore(this.store);
+      this.applyAppearance();
+      soundEngine.tap();
+      this.renderAssistDrawer();
+    });
+
+    this.assistBodyEl.querySelector('#as-sound')?.addEventListener('click', () => {
+      this.store.preferences.soundEnabled = !this.store.preferences.soundEnabled;
+      soundEngine.setEnabled(this.store.preferences.soundEnabled);
+      saveStore(this.store);
+      if (this.store.preferences.soundEnabled) soundEngine.tap();
+      this.renderAssistDrawer();
+    });
   }
 
   private renderContextPanels(): void {
@@ -1340,6 +1826,7 @@ export class OmniSudokuApp {
         this.activeHint = null;
         this.renderBoard();
         this.renderTools();
+        this.renderAssistDrawer();
         this.renderContextPanels();
       };
       el.querySelector('#hint-dismiss-d')?.addEventListener('click', dismiss);
@@ -1357,6 +1844,10 @@ export class OmniSudokuApp {
         const remCells = cage.cells.length - filled.length;
         const combos = getKillerComboListForCage(cage.cells.length, cage.sum, filled);
         const elim = new Set(this.session.killerEliminated[cage.id] ?? []);
+        const remText =
+          remCells === 0 && remSum === 0
+            ? '<strong class="ok">✓ 已凑齐</strong>'
+            : `<strong class="${remSum < 0 ? 'warn' : ''}">${remSum}</strong>（余 ${remCells} 格）`;
 
         const wrap = document.createElement('div');
         wrap.className = 'killer-helper';
@@ -1367,7 +1858,7 @@ export class OmniSudokuApp {
           </div>
           <div class="kh-stats">
             <span>已填之和 <strong>${filledSum}</strong></span>
-            <span>剩余差值 <strong class="${remSum < 0 ? 'warn' : ''}">${remSum}</strong>（余 ${remCells} 格）</span>
+            <span>剩余差值 ${remText}</span>
           </div>
           <div class="kh-combos"></div>
           <div class="kh-tip">点击任意组合可划掉/恢复排除标记</div>
@@ -1387,56 +1878,21 @@ export class OmniSudokuApp {
       }
     }
 
-    // Default: Quick Ergonomic Preferences Card (Error check 3-tier + Large Font + Sound)
-    const prefs = this.store.preferences;
+    // Default: Clean Keyboard & Pro Shortcut Quick Reference Card
     el.innerHTML = `
-      <div class="quick-pref-panel">
-        <div class="qp-title">实时查错与护眼</div>
-        <div class="qp-seg" id="qp-err-seg">
-          <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">纯硬核</button>
-          <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">标冲突</button>
-          <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">比终盘</button>
+      <div class="shortcut-card">
+        <div class="sc-title">⌨ 键鼠快捷操控</div>
+        <div class="sc-grid">
+          <div class="sc-item"><kbd>1-9</kbd><span>按当前模式输入</span></div>
+          <div class="sc-item"><kbd>Shift+1-9</kbd><span>瞬时记候选</span></div>
+          <div class="sc-item"><kbd>Ctrl+1-9</kbd><span>瞬时记角落</span></div>
+          <div class="sc-item"><kbd>Space</kbd><span>填数 ⇄ 候选</span></div>
+          <div class="sc-item"><kbd>WASD / ↑↓←→</kbd><span>移动选框</span></div>
+          <div class="sc-item"><kbd>拖拽 / Shift+点</kbd><span>多格批量候选</span></div>
         </div>
-        <div class="qp-toggles">
-          <button type="button" class="qp-toggle-chip${prefs.largeFont ? ' active' : ''}" id="qp-large-font">
-            <span>大字护眼</span>
-            <strong>${prefs.largeFont ? '开' : '关'}</strong>
-          </button>
-          <button type="button" class="qp-toggle-chip${prefs.soundEnabled ? ' active' : ''}" id="qp-sound">
-            <span>木石音效</span>
-            <strong>${prefs.soundEnabled ? '开' : '关'}</strong>
-          </button>
-        </div>
-        <div class="qp-shortcuts">快捷键：1~9 填数 · N 候选 · S 角落 · C 染色 · H 提示 · Z 撤回</div>
+        <div class="sc-tip">点击棋盘外侧 <strong>A~I / 1~9</strong> 坐标标尺可一键选中整行或整列排查。</div>
       </div>
     `;
-
-    el.querySelectorAll('#qp-err-seg .qp-seg-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
-        this.store.preferences.errorCheckMode = mode;
-        saveStore(this.store);
-        soundEngine.tap();
-        this.renderBoard();
-        this.renderContextPanels();
-      });
-    });
-
-    el.querySelector('#qp-large-font')?.addEventListener('click', () => {
-      this.store.preferences.largeFont = !this.store.preferences.largeFont;
-      saveStore(this.store);
-      this.applyAppearance();
-      soundEngine.tap();
-      this.renderContextPanels();
-    });
-
-    el.querySelector('#qp-sound')?.addEventListener('click', () => {
-      this.store.preferences.soundEnabled = !this.store.preferences.soundEnabled;
-      soundEngine.setEnabled(this.store.preferences.soundEnabled);
-      saveStore(this.store);
-      if (this.store.preferences.soundEnabled) soundEngine.tap();
-      this.renderContextPanels();
-    });
   }
 
   private renderMobileContextStrip(): void {
@@ -1474,13 +1930,14 @@ export class OmniSudokuApp {
         const filled = cage.cells.map((c) => this.session.values[c]).filter((v) => v > 0);
         const filledSum = filled.reduce((a, b) => a + b, 0);
         const remSum = cage.sum - filledSum;
+        const remCells = cage.cells.length - filled.length;
         const combos = getKillerComboListForCage(cage.cells.length, cage.sum, filled);
         const elim = new Set(this.session.killerEliminated[cage.id] ?? []);
 
         const strip = document.createElement('div');
         strip.className = 'mobile-killer-strip';
         strip.innerHTML = `
-          <div class="mks-meta">笼和 ${cage.sum}（剩 ${remSum}）</div>
+          <div class="mks-meta">笼和 ${cage.sum}（${remCells === 0 && remSum === 0 ? '已凑齐' : `剩 ${remSum}`}）</div>
           <div class="mks-scroll"></div>
         `;
         const scroll = strip.querySelector('.mks-scroll')!;
@@ -1525,30 +1982,86 @@ export class OmniSudokuApp {
 
   // ==================== MODALS ====================
 
-  private openBookmarkQuickModal(): void {
+  private openMobileAssistModal(): void {
+    const hasBm = this.session.bookmark !== null;
+    const prefs = this.store.preferences;
     const body = document.createElement('div');
-    body.className = 'bm-modal-body';
-    body.innerHTML = `
-      <p class="omni-confirm-msg">当前已存在一个分支假设标记点快照，请选择操作：</p>
-      <div class="bm-modal-btns">
-        <button type="button" class="omni-btn primary" data-act="restore">⚑ 回到标记点快照</button>
-        <button type="button" class="omni-btn ghost" data-act="reset">⚐ 用当前盘面重立标记点</button>
-        <button type="button" class="omni-btn danger" data-act="clear">清除标记点</button>
-      </div>
-    `;
-    const close = this.modals.openCustom({ title: '分支假设标记点', body });
-    body.querySelector('[data-act="restore"]')?.addEventListener('click', () => {
-      close();
-      this.handleBookmarkRestore();
+    body.className = 'mobile-assist-modal';
+
+    const renderBody = (): void => {
+      const curHasBm = this.session.bookmark !== null;
+      body.innerHTML = `
+        <div class="assist-btn-grid">
+          <button type="button" class="tool-btn" id="ma-auto-cand">
+            <span class="tb-icon">✦</span>
+            <span class="tb-label">自动候选</span>
+          </button>
+          <button type="button" class="tool-btn" id="ma-hint">
+            <span class="tb-icon">💡</span>
+            <span class="tb-label">教学提示</span>
+          </button>
+          <button type="button" class="tool-btn${curHasBm ? ' active' : ''}" id="ma-bm">
+            <span class="tb-icon">${curHasBm ? '⚑' : '⚐'}</span>
+            <span class="tb-label">${curHasBm ? '回到标记' : '立标快照'}</span>
+          </button>
+        </div>
+        ${
+          curHasBm
+            ? `<div class="bookmark-subbar">
+                <span>⚑ 已保存分支快照</span>
+                <div class="bm-actions">
+                  <button type="button" class="bm-mini-btn" id="ma-bm-reset">重立</button>
+                  <button type="button" class="bm-mini-btn danger" id="ma-bm-clear">清除</button>
+                </div>
+              </div>`
+            : ''
+        }
+        <div class="assist-sub-label">实时查错档位</div>
+        <div class="qp-seg" id="ma-err-seg">
+          <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">纯硬核</button>
+          <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">标冲突</button>
+          <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">比终盘</button>
+        </div>
+      `;
+
+      body.querySelector('#ma-auto-cand')?.addEventListener('click', () => {
+        close();
+        this.fillAutoCandidates();
+      });
+      body.querySelector('#ma-hint')?.addEventListener('click', () => {
+        close();
+        this.handleHintAction();
+      });
+      body.querySelector('#ma-bm')?.addEventListener('click', () => {
+        close();
+        if (hasBm) this.handleBookmarkRestore();
+        else this.handleBookmarkSet();
+      });
+      body.querySelector('#ma-bm-reset')?.addEventListener('click', () => {
+        this.handleBookmarkSet();
+        renderBody();
+      });
+      body.querySelector('#ma-bm-clear')?.addEventListener('click', () => {
+        this.handleBookmarkClear();
+        renderBody();
+      });
+      body.querySelectorAll('#ma-err-seg .qp-seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.store.preferences.errorCheckMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+          saveStore(this.store);
+          soundEngine.tap();
+          this.renderBoard();
+          renderBody();
+        });
+      });
+    };
+
+    const close = this.modals.openCustom({
+      title: '辅助工具箱',
+      subtitle: '默认收起，卡壳时按需使用',
+      body,
     });
-    body.querySelector('[data-act="reset"]')?.addEventListener('click', () => {
-      close();
-      this.handleBookmarkSet();
-    });
-    body.querySelector('[data-act="clear"]')?.addEventListener('click', () => {
-      close();
-      this.handleBookmarkClear();
-    });
+    renderBody();
   }
 
   private openRuleModal(): void {
@@ -1565,15 +2078,16 @@ export class OmniSudokuApp {
       </div>
       <p class="rule-detail-p">${v.ruleDetail}</p>
       <div class="rule-tips-box">
-        <div><strong>工作台贴士：</strong></div>
+        <div><strong>工作台操控贴士：</strong></div>
         <ul>
           <li>每一种变体的残局都会独立自动保存，随时切换不怕丢进度。</li>
-          <li>点击「教学提示」第 1 次先展示推理依据与讲解，第 2 次才填入答案。</li>
-          <li>遇到困难分支可点「立标快照」，试错走不通时一键回退。</li>
+          <li>键盘 <strong>1~9</strong> 填数、<strong>Shift+1~9</strong> 瞬时记候选、<strong>Ctrl+1~9</strong> 记角落、<strong>Space</strong> 丝滑切换填数/候选。</li>
+          <li>支持鼠标拖拽或 <strong>Shift+点击</strong> 多格批量记候选，点击外侧 <strong>A~I / 1~9</strong> 标尺可一键选中整行整列排查。</li>
+          <li>「自动候选」「教学提示」与「立标快照」收纳于右侧默认折叠的 <strong>辅助工具</strong> 抽屉内。</li>
         </ul>
       </div>
     `;
-    this.modals.openCustom({ title: '规则与玩法说明', body });
+    this.modals.openCustom({ title: '规则与操控说明', body });
   }
 
   private openVariantDrawerModal(): void {
@@ -1595,15 +2109,15 @@ export class OmniSudokuApp {
             <span class="daily-date">${today}</span>
           </div>
           <div class="daily-card-main">
-            <span class="daily-vname">${VARIANT_MAP[spec.variant].name} · ${DIFFICULTY_MAP[spec.difficulty].name}</span>
+            <span class="daily-vname">${VARIANT_MAP[spec.variant].name} · ${safeDiffName(spec.difficulty)}级</span>
             <span class="daily-status ${dailyDone ? 'done' : ''}">${dailyDone ? '✓ 已打卡' : '立即挑战'}</span>
           </div>
         </button>
 
-        <div class="drawer-label">选择变体（带红点表示有未完残局，点击直接续玩）</div>
+        <div class="drawer-label">选择变体（带圆点表示有未完残局，点击直接续玩）</div>
         <div class="drawer-variant-grid" id="dr-variants"></div>
 
-        <div class="drawer-label">选择难度并开新局</div>
+        <div class="drawer-label">选择难度并开新局（当前：${safeDiffName(selectedDiff)}级）</div>
         <div class="diff-row drawer-diff" id="dr-diffs"></div>
 
         <div class="drawer-actions">
@@ -1712,7 +2226,7 @@ export class OmniSudokuApp {
             <input type="checkbox" id="st-autoclean" ${p.autoCleanNotes ? 'checked' : ''} />
           </label>
           <label class="switch-row">
-            <span>智能高亮同行 / 列 / 宫与变体关联格</span>
+            <span>横竖行列定位框架与变体关联高亮</span>
             <input type="checkbox" id="st-peers" ${p.highlightPeers ? 'checked' : ''} />
           </label>
           <label class="switch-row">
@@ -1742,7 +2256,7 @@ export class OmniSudokuApp {
           saveStore(this.store);
           soundEngine.tap();
           this.renderBoard();
-          this.renderContextPanels();
+          this.renderAssistDrawer();
           renderSettings();
         });
       });
@@ -1754,7 +2268,7 @@ export class OmniSudokuApp {
           saveStore(this.store);
           extra?.();
           this.renderBoard();
-          this.renderContextPanels();
+          this.renderAssistDrawer();
         });
       };
 
@@ -1785,16 +2299,24 @@ export class OmniSudokuApp {
           <span>累计通关 <strong>${this.store.records.length}</strong> 局</span>
           <span>每日精选打卡 <strong>${dailyDates.length}</strong> 天</span>
         </div>
-        <div class="rank-filters">
-          <select class="omni-select" id="rk-variant">
-            <option value="all">全部 12 种变体</option>
-            ${VARIANTS.map((v) => `<option value="${v.id}" ${variantFilter === v.id ? 'selected' : ''}>${v.name}</option>`).join('')}
-          </select>
-          <select class="omni-select" id="rk-diff">
-            <option value="all">全部难度</option>
-            ${DIFFICULTIES.map((d) => `<option value="${d.id}" ${diffFilter === d.id ? 'selected' : ''}>${d.name}级</option>`).join('')}
-          </select>
+
+        <div class="rank-filter-section">
+          <div class="rf-pills" id="rk-diff-pills">
+            <button type="button" class="rf-pill${diffFilter === 'all' ? ' active' : ''}" data-diff="all">全部难度</button>
+            ${DIFFICULTIES.map(
+              (d) =>
+                `<button type="button" class="rf-pill${diffFilter === d.id ? ' active' : ''}" data-diff="${d.id}">${d.name}级</button>`
+            ).join('')}
+          </div>
+          <div class="rf-pills variant-scroll" id="rk-var-pills">
+            <button type="button" class="rf-pill${variantFilter === 'all' ? ' active' : ''}" data-var="all">全部变体</button>
+            ${VARIANTS.map(
+              (v) =>
+                `<button type="button" class="rf-pill${variantFilter === v.id ? ' active' : ''}" data-var="${v.id}">${v.shortName}</button>`
+            ).join('')}
+          </div>
         </div>
+
         <div class="rank-table-wrap">
           ${
             list.length === 0
@@ -1818,7 +2340,7 @@ export class OmniSudokuApp {
                         return `<tr>
                           <td class="rk-num">${i + 1}</td>
                           <td>${VARIANT_MAP[r.variant].shortName}${r.dailyDate ? ' ✦' : ''}</td>
-                          <td><span class="rk-diff">${DIFFICULTY_MAP[r.difficulty].name}</span></td>
+                          <td><span class="rk-diff">${safeDiffName(r.difficulty)}</span></td>
                           <td class="rk-time">${formatDuration(r.elapsedSeconds)}</td>
                           <td class="rk-meta">提${r.hintsUsed} · 错${r.mistakes}</td>
                           <td class="rk-date">${ds}</td>
@@ -1831,13 +2353,17 @@ export class OmniSudokuApp {
         </div>
       `;
 
-      body.querySelector('#rk-variant')?.addEventListener('change', (e) => {
-        variantFilter = (e.target as HTMLSelectElement).value as VariantId | 'all';
-        renderRank();
+      body.querySelectorAll('#rk-diff-pills .rf-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          diffFilter = (btn as HTMLElement).dataset.diff as Difficulty | 'all';
+          renderRank();
+        });
       });
-      body.querySelector('#rk-diff')?.addEventListener('change', (e) => {
-        diffFilter = (e.target as HTMLSelectElement).value as Difficulty | 'all';
-        renderRank();
+      body.querySelectorAll('#rk-var-pills .rf-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          variantFilter = (btn as HTMLElement).dataset.var as VariantId | 'all';
+          renderRank();
+        });
       });
     };
 
@@ -1973,7 +2499,7 @@ export class OmniSudokuApp {
   private openVictoryModal(): void {
     const { puzzle } = this.session;
     const vMeta = VARIANT_MAP[puzzle.variant];
-    const dMeta = DIFFICULTY_MAP[puzzle.difficulty];
+    const diffLabel = safeDiffName(puzzle.difficulty);
     const posterUrl = renderVictoryPosterDataUrl(
       this.session,
       this.store.preferences.theme,
@@ -1985,7 +2511,7 @@ export class OmniSudokuApp {
     body.innerHTML = `
       <div class="victory-stats-strip">
         <div class="vs-item"><small>变体</small><strong>${vMeta.name}</strong></div>
-        <div class="vs-item"><small>难度</small><strong>${dMeta.name}级</strong></div>
+        <div class="vs-item"><small>难度</small><strong>${diffLabel}级</strong></div>
         <div class="vs-item"><small>用时</small><strong>${formatDuration(this.session.elapsedSeconds)}</strong></div>
         <div class="vs-item"><small>提示 / 错</small><strong>${this.session.hintsUsed} / ${this.session.mistakes}</strong></div>
       </div>
@@ -2004,7 +2530,7 @@ export class OmniSudokuApp {
 
     const close = this.modals.openCustom({
       title: '✦ 恭喜通关！',
-      subtitle: `${vMeta.name} · ${dMeta.name}级 唯一解完美达成`,
+      subtitle: `${vMeta.name} · ${diffLabel}级 唯一解完美达成`,
       wide: true,
       body,
       footer,

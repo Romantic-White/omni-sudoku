@@ -216,8 +216,9 @@ for (const file of filesToScan) {
   const content = readFileSync(file, 'utf8');
   assert(!/\b(alert|confirm|prompt)\s*\(/.test(content), `Forbidden native dialog call in ${file}`);
   assert(!/\btitle\s*=\s*["']/.test(content), `Forbidden HTML title attribute in ${file}`);
+  assert(!/<select\b/i.test(content), `Forbidden native <select> element in ${file}`);
 }
-console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native alert/confirm/prompt/title`);
+console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native alert/confirm/prompt/title/<select>`);
 
 console.log(`\n========================================`);
 console.log(`TOTAL ASSERTIONS: ${passed} passed, ${failed} failed`);

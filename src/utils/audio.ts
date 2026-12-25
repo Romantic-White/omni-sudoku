@@ -87,6 +87,14 @@ class SoundEngine {
     this.playTone(880, 880, 0.2, 0.055, 'sine', 0.065);
   }
 
+  /** Crisp jade/wood ascending flourish when completing a row, column, or box */
+  unitComplete(): void {
+    const notes = [587.33, 739.99, 880];
+    notes.forEach((n, idx) => {
+      this.playTone(n, n, 0.22, 0.065, 'triangle', idx * 0.055);
+    });
+  }
+
   /** Warm pentatonic marimba arpeggio on victory */
   victory(): void {
     const notes = [523.25, 659.25, 783.99, 1046.5];
