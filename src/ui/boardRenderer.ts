@@ -35,6 +35,8 @@ export interface BoardRenderParams {
   errorCheckMode: ErrorCheckMode;
   activeHint: HintResult | null;
   paused: boolean;
+  rowHasScratch?: readonly boolean[];
+  colHasScratch?: readonly boolean[];
 }
 
 export interface BoardInteractionHandlers {
@@ -790,6 +792,8 @@ export class BoardRenderer {
       errorCheckMode,
       activeHint,
       paused,
+      rowHasScratch,
+      colHasScratch,
     } = params;
 
     if (session.puzzle.id !== this.currentPuzzleId || !this.ctx) {
@@ -815,8 +819,14 @@ export class BoardRenderer {
         activeCols.add(selectedCell % n);
       }
     }
-    this.rowLabelEls.forEach((btn, r) => btn.classList.toggle('active', activeRows.has(r)));
-    this.colLabelEls.forEach((btn, c) => btn.classList.toggle('active', activeCols.has(c)));
+    this.rowLabelEls.forEach((btn, r) => {
+      btn.classList.toggle('active', activeRows.has(r));
+      btn.classList.toggle('has-scratch', Boolean(rowHasScratch?.[r]));
+    });
+    this.colLabelEls.forEach((btn, c) => {
+      btn.classList.toggle('active', activeCols.has(c));
+      btn.classList.toggle('has-scratch', Boolean(colHasScratch?.[c]));
+    });
     this.cornerBtnEl.classList.toggle('has-multi', selectedCells.size > 1);
 
     // Dynamic SVG Crosshair Frame

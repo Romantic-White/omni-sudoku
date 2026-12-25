@@ -105,6 +105,18 @@ export interface BookmarkSnapshot {
   stepCount: number;
 }
 
+export interface LineScratchNote {
+  /** Bitmask of player-selected digits (bit d = 1 << d) */
+  digitsMask: number;
+  /** Lightweight free memo e.g. "B4+E4=11" */
+  memo: string;
+}
+
+export interface ScratchpadData {
+  rows: LineScratchNote[];
+  cols: LineScratchNote[];
+}
+
 export interface GameSession {
   puzzle: PuzzleData;
   values: number[];
@@ -112,6 +124,7 @@ export interface GameSession {
   cornerNotes: number[];
   colors: number[];
   killerEliminated: Record<number, string[]>;
+  scratchpad: ScratchpadData;
   undoStack: BoardSnapshot[];
   redoStack: BoardSnapshot[];
   bookmark: BookmarkSnapshot | null;

@@ -2,9 +2,11 @@ import type {
   DailyRecord,
   Difficulty,
   GameSession,
+  LineScratchNote,
   PersistedStore,
   PuzzleData,
   RecordEntry,
+  ScratchpadData,
   UserPreferences,
   VariantId,
 } from '../core/types.ts';
@@ -40,6 +42,36 @@ export function createEmptyStore(): PersistedStore {
   };
 }
 
+export function createEmptyScratchpad(size: 6 | 9): ScratchpadData {
+  return {
+    rows: Array.from({ length: size }, () => ({ digitsMask: 0, memo: '' })),
+    cols: Array.from({ length: size }, () => ({ digitsMask: 0, memo: '' })),
+  };
+}
+
+function sanitizeLineNotes(raw: unknown, size: 6 | 9): LineScratchNote[] {
+  const arr = Array.isArray(raw) ? raw : [];
+  return Array.from({ length: size }, (_, i) => {
+    const item = arr[i] as Record<string, unknown> | undefined;
+    if (!item || typeof item !== 'object') return { digitsMask: 0, memo: '' };
+    const digitsMask = typeof item.digitsMask === 'number' && Number.isFinite(item.digitsMask)
+      ? item.digitsMask & ((1 << (size + 1)) - 2)
+      : 0;
+    const memo = typeof item.memo === 'string' ? item.memo.slice(0, 60) : '';
+    return { digitsMask, memo };
+  });
+}
+
+export function normalizeSessionScratchpad(session: GameSession): GameSession {
+  const size = session.puzzle.size;
+  const raw = (session as unknown as { scratchpad?: Record<string, unknown> }).scratchpad;
+  session.scratchpad = {
+    rows: sanitizeLineNotes(raw?.rows, size),
+    cols: sanitizeLineNotes(raw?.cols, size),
+  };
+  return session;
+}
+
 export function createFreshSession(puzzle: PuzzleData): GameSession {
   const n = puzzle.size * puzzle.size;
   return {
@@ -49,6 +81,7 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     cornerNotes: new Array<number>(n).fill(0),
     colors: new Array<number>(n).fill(0),
     killerEliminated: {},
+    scratchpad: createEmptyScratchpad(puzzle.size),
     undoStack: [],
     redoStack: [],
     bookmark: null,
@@ -133,13 +166,13 @@ export function sanitizeStore(raw: unknown): PersistedStore | null {
     const rawSessions = obj.sessions as Record<string, unknown>;
     for (const [k, v] of Object.entries(rawSessions)) {
       if (VALID_VARIANTS.has(k) && isValidSession(v)) {
-        store.sessions[k as VariantId] = v;
+        store.sessions[k as VariantId] = normalizeSessionScratchpad(v);
       }
     }
   }
 
   if (isValidSession(obj.dailySession)) {
-    store.dailySession = obj.dailySession;
+    store.dailySession = normalizeSessionScratchpad(obj.dailySession);
   }
 
   if (Array.isArray(obj.records)) {

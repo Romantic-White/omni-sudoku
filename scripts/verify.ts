@@ -145,6 +145,8 @@ const sClassic = createFreshSession(pClassic);
 const firstEmpty = sClassic.values.indexOf(0);
 sClassic.values[firstEmpty] = pClassic.solution[firstEmpty];
 sClassic.colors[firstEmpty] = 3;
+sClassic.scratchpad.rows[3] = { digitsMask: (1 << 3) | (1 << 6) | (1 << 8), memo: 'B4+E4=11' };
+sClassic.scratchpad.cols[1] = { digitsMask: (1 << 2) | (1 << 7), memo: 'colB check' };
 store.sessions.classic = sClassic;
 store.sessions.killer = createFreshSession(pKiller);
 addCompletionRecord(store, {
@@ -175,6 +177,18 @@ if (decoded.ok) {
   assert(decoded.store.preferences.theme === 'bamboo', 'Theme mismatch after roundtrip');
   assert(decoded.store.preferences.largeFont === true, 'largeFont mismatch after roundtrip');
   assert(decoded.store.sessions.classic?.colors[firstEmpty] === 3, 'Color tint lost after roundtrip');
+  assert(
+    decoded.store.sessions.classic?.scratchpad.rows[3].digitsMask === ((1 << 3) | (1 << 6) | (1 << 8)),
+    'Row scratchpad digitsMask lost after roundtrip'
+  );
+  assert(
+    decoded.store.sessions.classic?.scratchpad.rows[3].memo === 'B4+E4=11',
+    'Row scratchpad memo lost after roundtrip'
+  );
+  assert(
+    decoded.store.sessions.classic?.scratchpad.cols[1].digitsMask === ((1 << 2) | (1 << 7)),
+    'Col scratchpad digitsMask lost after roundtrip'
+  );
   assert(Boolean(decoded.store.sessions.killer), 'Independent killer session lost after roundtrip');
   assert(getTopRecords(decoded.store, 'classic', 'beginner', 50).length === 1, 'Top record lost after roundtrip');
   assert(Boolean(decoded.store.dailyCompleted['2026-12-25']), 'Daily check-in lost after roundtrip');
