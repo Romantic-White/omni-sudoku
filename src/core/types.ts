@@ -124,7 +124,12 @@ export interface GameSession {
   cornerNotes: number[];
   colors: number[];
   killerEliminated: Record<number, string[]>;
-  scratchpad: ScratchpadData;
+  /** Direct-editable margin notes beside each row (length = puzzle.size) */
+  rowNotes: string[];
+  /** Direct-editable margin notes below each column (length = puzzle.size) */
+  colNotes: string[];
+  /** Legacy optional field kept for backwards-compatible save loading */
+  scratchpad?: ScratchpadData;
   undoStack: BoardSnapshot[];
   redoStack: BoardSnapshot[];
   bookmark: BookmarkSnapshot | null;

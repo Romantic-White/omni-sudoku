@@ -264,7 +264,6 @@ button:disabled {
 
 .mobile-topbar,
 .mobile-dock,
-.mobile-scratch-strip,
 .mobile-context-strip,
 .mobile-color-bar {
   display: none;
@@ -654,17 +653,116 @@ button:disabled {
   justify-content: center;
 }
 
-/* Board + Coordinate Rulers Container */
+/* Precision 3×3 Board + Rulers + Right/Bottom Direct-Editable Margin Notes Grid */
 .board-with-rulers {
   --ruler-size: 24px;
-  --board-dim: min(calc(100vw - 440px), 616px, calc(100dvh - 156px));
+  --note-col-w: 48px;
+  --note-row-h: 36px;
+  --board-dim: min(calc(100vw - 472px), 576px, calc(100dvh - 208px));
   display: grid;
-  grid-template-columns: var(--ruler-size) var(--board-dim);
-  grid-template-rows: var(--ruler-size) var(--board-dim);
+  grid-template-columns: var(--ruler-size) var(--board-dim) var(--note-col-w);
+  grid-template-rows: var(--ruler-size) var(--board-dim) var(--note-row-h);
   gap: 4px;
   align-items: stretch;
   justify-items: stretch;
   user-select: none;
+}
+
+.margin-rail-header {
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+}
+
+.margin-notes-rail {
+  display: grid;
+  gap: 3px;
+  align-items: stretch;
+  justify-items: stretch;
+}
+
+.margin-note-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 3px;
+  border-radius: 7px;
+  background: var(--bg-panel);
+  border: 1px dashed var(--border-soft);
+  color: var(--ink-primary);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.12;
+  text-align: center;
+  overflow: hidden;
+  transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
+}
+
+.margin-note-cell:hover {
+  border-style: solid;
+  border-color: #d98c24;
+  background: var(--bg-elevated);
+}
+
+.margin-note-cell.has-value {
+  border-style: solid;
+  background: var(--bg-elevated);
+  border-color: rgba(217, 140, 36, 0.55);
+  color: var(--ink-primary);
+}
+
+.margin-note-cell.active {
+  border-style: solid;
+  border-width: 1.8px;
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+@keyframes marginCaretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.margin-note-cell.active .mnc-text::after {
+  content: '';
+  display: inline-block;
+  width: 1.8px;
+  height: 11px;
+  margin-left: 1px;
+  vertical-align: -1px;
+  background: var(--accent);
+  animation: marginCaretBlink 0.9s steps(1) infinite;
+}
+
+.mnc-text {
+  display: inline-block;
+  max-width: 100%;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.margin-clear-btn {
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-soft);
+  transition: all 0.12s;
+}
+
+.margin-clear-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .ruler-corner-btn {
@@ -790,6 +888,10 @@ button:disabled {
 /* Layered Crosshair & Smart Highlights */
 .board-cell.is-peer {
   box-shadow: inset 0 0 0 99px var(--cell-peer);
+}
+
+.board-cell.is-margin-linked {
+  box-shadow: inset 0 0 0 99px rgba(217, 140, 36, 0.16);
 }
 
 .board-cell.is-crosshair-axis {
@@ -989,6 +1091,13 @@ html.large-font .nk-digit { font-size: 27px; }
   stroke-width: 4.5;
 }
 
+.svg-margin-link-band {
+  fill: none;
+  stroke: #d98c24;
+  stroke-width: 4;
+  stroke-dasharray: 12 6;
+}
+
 /* Static SVG Variant Geometry */
 .svg-diag-cell { fill: var(--svg-diag-fill); }
 .svg-diag-line { stroke: var(--svg-diag-stroke); stroke-width: 2.4; stroke-dasharray: 8 8; }
@@ -1152,6 +1261,11 @@ html.large-font .nk-digit { font-size: 27px; }
 
 .multi-select-badge.visible {
   display: inline-flex;
+}
+
+.multi-select-badge.is-margin-badge {
+  background: rgba(217, 140, 36, 0.16);
+  border-color: #d98c24;
 }
 
 .msb-clear {
@@ -2285,30 +2399,28 @@ html.large-font .nk-digit { font-size: 27px; }
   .board-frame-wrap { flex: 0 1 auto; width: 100%; }
 
   .board-with-rulers {
-    --ruler-size: 18px;
-    --board-dim: min(calc(100vw - 34px), 416px, calc(100dvh - 322px));
+    --ruler-size: 16px;
+    --note-col-w: 32px;
+    --note-row-h: 26px;
+    --board-dim: min(calc(100vw - 64px), 380px, calc(100dvh - 280px));
     gap: 2px;
   }
 
-  .ruler-btn { font-size: 10px; }
-  .ruler-btn.has-scratch::after { width: 4.5px; height: 4.5px; top: 1px; right: 1px; }
+  .ruler-btn { font-size: 9.5px; }
+  .ruler-btn.has-scratch::after { width: 4px; height: 4px; top: 1px; right: 1px; }
+  .margin-rail-header { font-size: 9px; }
+  .margin-notes-rail { gap: 2px; }
+  .margin-note-cell { font-size: 9.5px; padding: 1px 2px; border-radius: 5px; }
+  .margin-clear-btn { font-size: 9.5px; border-radius: 5px; }
 
-  .board-stage { border-radius: 10px; }
+  .board-stage { border-radius: 9px; }
 
-  .cell-value { font-size: clamp(18px, 5.2vw, 25px); }
-  .board-grid[data-size='6'] .cell-value { font-size: clamp(24px, 7.2vw, 36px); }
-  .cell-center-notes .cn { font-size: clamp(7.5px, 2.1vw, 10px); padding: 0 2px; }
-  .cell-corner-notes .sn { font-size: clamp(7.5px, 2vw, 9.5px); padding: 0 2px; }
+  .cell-value { font-size: clamp(17px, 4.9vw, 24px); }
+  .board-grid[data-size='6'] .cell-value { font-size: clamp(22px, 6.8vw, 34px); }
+  .cell-center-notes .cn { font-size: clamp(7px, 1.9vw, 9.5px); padding: 0 1px; }
+  .cell-corner-notes .sn { font-size: clamp(7px, 1.8vw, 9px); padding: 0 1px; }
 
-  .mobile-scratch-strip {
-    display: block;
-    width: 100%;
-    max-width: 434px;
-    flex-shrink: 0;
-  }
-
-  .mss-main {
-    width: 100%;
+  .mobile-margin-banner {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2316,31 +2428,8 @@ html.large-font .nk-digit { font-size: 27px; }
     padding: 5px 9px;
     border-radius: 10px;
     background: var(--bg-panel);
-    border: 1px solid var(--border-soft);
+    border: 1.5px solid #d98c24;
     font-size: 11.5px;
-  }
-
-  .mss-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-weight: 700;
-    color: var(--ink-primary);
-    white-space: nowrap;
-  }
-
-  .mss-math {
-    color: var(--ink-secondary);
-    font-variant-numeric: tabular-nums;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mss-action {
-    font-weight: 700;
-    color: var(--accent);
-    white-space: nowrap;
   }
 
   .mobile-context-strip { display: none; width: 100%; max-width: 434px; flex-shrink: 0; }

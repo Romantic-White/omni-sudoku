@@ -2,11 +2,9 @@ import type {
   DailyRecord,
   Difficulty,
   GameSession,
-  LineScratchNote,
   PersistedStore,
   PuzzleData,
   RecordEntry,
-  ScratchpadData,
   UserPreferences,
   VariantId,
 } from '../core/types.ts';
@@ -42,33 +40,46 @@ export function createEmptyStore(): PersistedStore {
   };
 }
 
-export function createEmptyScratchpad(size: 6 | 9): ScratchpadData {
-  return {
-    rows: Array.from({ length: size }, () => ({ digitsMask: 0, memo: '' })),
-    cols: Array.from({ length: size }, () => ({ digitsMask: 0, memo: '' })),
-  };
-}
-
-function sanitizeLineNotes(raw: unknown, size: 6 | 9): LineScratchNote[] {
+function sanitizeMarginNotes(raw: unknown, size: 6 | 9): string[] {
   const arr = Array.isArray(raw) ? raw : [];
   return Array.from({ length: size }, (_, i) => {
-    const item = arr[i] as Record<string, unknown> | undefined;
-    if (!item || typeof item !== 'object') return { digitsMask: 0, memo: '' };
-    const digitsMask = typeof item.digitsMask === 'number' && Number.isFinite(item.digitsMask)
-      ? item.digitsMask & ((1 << (size + 1)) - 2)
-      : 0;
-    const memo = typeof item.memo === 'string' ? item.memo.slice(0, 60) : '';
-    return { digitsMask, memo };
+    const val = arr[i];
+    return typeof val === 'string' ? val.slice(0, 20) : '';
   });
 }
 
-export function normalizeSessionScratchpad(session: GameSession): GameSession {
+export function normalizeSessionNotes(session: GameSession): GameSession {
   const size = session.puzzle.size;
-  const raw = (session as unknown as { scratchpad?: Record<string, unknown> }).scratchpad;
-  session.scratchpad = {
-    rows: sanitizeLineNotes(raw?.rows, size),
-    cols: sanitizeLineNotes(raw?.cols, size),
+  const raw = session as unknown as {
+    rowNotes?: unknown;
+    colNotes?: unknown;
+    scratchpad?: { rows?: Array<{ memo?: string }>; cols?: Array<{ memo?: string }> };
   };
+
+  if (Array.isArray(raw.rowNotes)) {
+    session.rowNotes = sanitizeMarginNotes(raw.rowNotes, size);
+  } else if (Array.isArray(raw.scratchpad?.rows)) {
+    session.rowNotes = Array.from({ length: size }, (_, i) =>
+      typeof raw.scratchpad?.rows?.[i]?.memo === 'string'
+        ? raw.scratchpad.rows[i].memo!.slice(0, 20)
+        : ''
+    );
+  } else {
+    session.rowNotes = new Array<string>(size).fill('');
+  }
+
+  if (Array.isArray(raw.colNotes)) {
+    session.colNotes = sanitizeMarginNotes(raw.colNotes, size);
+  } else if (Array.isArray(raw.scratchpad?.cols)) {
+    session.colNotes = Array.from({ length: size }, (_, i) =>
+      typeof raw.scratchpad?.cols?.[i]?.memo === 'string'
+        ? raw.scratchpad.cols[i].memo!.slice(0, 20)
+        : ''
+    );
+  } else {
+    session.colNotes = new Array<string>(size).fill('');
+  }
+
   return session;
 }
 
@@ -81,7 +92,8 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     cornerNotes: new Array<number>(n).fill(0),
     colors: new Array<number>(n).fill(0),
     killerEliminated: {},
-    scratchpad: createEmptyScratchpad(puzzle.size),
+    rowNotes: new Array<string>(puzzle.size).fill(''),
+    colNotes: new Array<string>(puzzle.size).fill(''),
     undoStack: [],
     redoStack: [],
     bookmark: null,
@@ -166,13 +178,13 @@ export function sanitizeStore(raw: unknown): PersistedStore | null {
     const rawSessions = obj.sessions as Record<string, unknown>;
     for (const [k, v] of Object.entries(rawSessions)) {
       if (VALID_VARIANTS.has(k) && isValidSession(v)) {
-        store.sessions[k as VariantId] = normalizeSessionScratchpad(v);
+        store.sessions[k as VariantId] = normalizeSessionNotes(v);
       }
     }
   }
 
   if (isValidSession(obj.dailySession)) {
-    store.dailySession = normalizeSessionScratchpad(obj.dailySession);
+    store.dailySession = normalizeSessionNotes(obj.dailySession);
   }
 
   if (Array.isArray(obj.records)) {
