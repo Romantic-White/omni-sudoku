@@ -3660,6 +3660,8 @@ html.large-font .nk-digit { font-size: 27px; }
   white-space: nowrap;
 }
 .omni-pill-btn:hover { border-color: var(--accent); color: var(--accent); }
+.omni-pill-btn.active,
+.omni-pill-btn.active:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 .omni-pill-btn.subtle { background: var(--bg-subtle); border-color: transparent; color: var(--ink-secondary); }
 
 .omni-icon-btn {
