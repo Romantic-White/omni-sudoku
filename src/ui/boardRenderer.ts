@@ -212,6 +212,7 @@ export class BoardRenderer {
   private activeDrawColor: DrawInkColor = 'blue';
   private panModeActive = false;
   private isPointerDown = false;
+  private activeTouchIds = new Set<number>();
   private lastDragCell = -1;
   private dragLinkFrom = -1;
   private dragLinkHover = -1;
@@ -504,6 +505,18 @@ export class BoardRenderer {
 
   private bindBoardPointers(): void {
     this.boardStageEl.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') {
+        this.activeTouchIds.add(e.pointerId);
+        if (this.activeTouchIds.size >= 2) {
+          // 2-finger pinch-zoom/pan cancels 1-finger cell drag cleanly
+          this.isPointerDown = false;
+          this.lastDragCell = -1;
+          this.dragLinkFrom = -1;
+          this.dragLinkHover = -1;
+          this.clearDragLinkPreview();
+          return;
+        }
+      }
       if (this.panModeActive) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
 
@@ -555,10 +568,13 @@ export class BoardRenderer {
         } else {
           this.jointReticleEl.classList.remove('visible');
         }
-        return;
       }
+    });
 
-      if (!this.isPointerDown) return;
+    // Track active drag on window so fast mouse & mobile 1-finger touch drags across sibling cells never drop!
+    window.addEventListener('pointermove', (e) => {
+      if (!this.isPointerDown || this.activeTouchIds.size >= 2) return;
+      if (this.activeDrawTool === 'joint-note') return;
 
       if (this.activeDrawTool === 'edge-wall') {
         const edge = this.detectNearestEdge(e.clientX, e.clientY);
@@ -592,7 +608,10 @@ export class BoardRenderer {
       }
     });
 
-    const endDrag = (): void => {
+    const endDrag = (e: PointerEvent): void => {
+      if (e.pointerType === 'touch') {
+        this.activeTouchIds.delete(e.pointerId);
+      }
       if (
         this.activeDrawTool &&
         this.activeDrawTool !== 'edge-wall' &&
@@ -992,6 +1011,13 @@ export class BoardRenderer {
 
       btn.setAttribute('aria-label', `第${r + 1}行第${getColLabel(c)}列`);
       btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch') {
+          this.activeTouchIds.add(e.pointerId);
+          if (this.activeTouchIds.size >= 2) {
+            this.isPointerDown = false;
+            return;
+          }
+        }
         if (this.panModeActive) return;
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (this.activeDrawTool === 'edge-wall' || this.activeDrawTool === 'joint-note') return;
