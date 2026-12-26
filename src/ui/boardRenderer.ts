@@ -2508,16 +2508,18 @@ export class BoardRenderer {
   }
 
   /**
-   * Renders a unified, seamless atmospheric silver-cloud mist bank for Fog of War ('fog').
-   * Merges adjacent fogged cells with zero internal gridlines and zero per-cell brown pillows!
+   * Renders a SudokuPad-inspired architectural matte mist bank for Fog of War ('fog').
+   * Sits beneath the grid/box borders (z-index: 2) so 9×9 gridlines, 3×3 boxes, player
+   * candidates & colors stay 100% crisp and interactive, while organic fractalNoise mist
+   * + soft recessed frontier ambient occlusion cleanly separate fogged vs revealed cells.
    */
   private renderFogLayer(
     isFog: boolean,
     fogRev: Uint8Array | null,
     prevRev: Uint8Array | null,
-    values: readonly number[],
+    _values: readonly number[],
     n: number,
-    errorCheckMode: ErrorCheckMode
+    _errorCheckMode: ErrorCheckMode
   ): void {
     this.fogSvg.innerHTML = '';
     if (!isFog || !fogRev) return;
@@ -2538,98 +2540,93 @@ export class BoardRenderer {
       for (let r = 0; r < n; r++) {
         for (let c = 0; c < n; c++) {
           if (fogRev[r * n + c] !== 0) continue;
-          // 1.5px overlap seamlessly erases internal gridlines between adjacent fogged cells
-          const x = c === 0 ? 0 : c * 100 - 1.5;
-          const y = r === 0 ? 0 : r * 100 - 1.5;
-          const w = 100 + (c === 0 ? 1.5 : c === n - 1 ? 1.5 : 3);
-          const h = 100 + (r === 0 ? 1.5 : r === n - 1 ? 1.5 : 3);
+          // 0.6px bleed prevents subpixel hairline gaps between adjacent fogged cells
+          const x = c === 0 ? 0 : c * 100 - 0.6;
+          const y = r === 0 ? 0 : r * 100 - 0.6;
+          const w = 100 + (c === 0 ? 0.6 : c === n - 1 ? 0.6 : 1.2);
+          const h = 100 + (r === 0 ? 0.6 : r === n - 1 ? 0.6 : 1.2);
           clip.appendChild(svgEl('rect', { x, y, width: w, height: h }));
         }
       }
 
-      const gradLight = svgEl('radialGradient', { id: 'omni-fog-puff-light', cx: '50%', cy: '50%', r: '50%' });
-      gradLight.appendChild(svgEl('stop', { offset: '0%', class: 'svg-fog-stop-light-0' }));
-      gradLight.appendChild(svgEl('stop', { offset: '52%', class: 'svg-fog-stop-light-1' }));
-      gradLight.appendChild(svgEl('stop', { offset: '100%', class: 'svg-fog-stop-light-2' }));
+      // Organic wispy fractal cloud mist (zero circular blobs, zero radial rings!)
+      const cloudFilter = svgEl('filter', {
+        id: 'omni-fog-cloud-tex',
+        x: '0%',
+        y: '0%',
+        width: '100%',
+        height: '100%',
+        'color-interpolation-filters': 'sRGB',
+      });
+      cloudFilter.appendChild(
+        svgEl('feTurbulence', {
+          type: 'fractalNoise',
+          baseFrequency: '0.0085 0.011',
+          numOctaves: '4',
+          seed: '11',
+          result: 'noise',
+        })
+      );
+      cloudFilter.appendChild(
+        svgEl('feColorMatrix', {
+          type: 'matrix',
+          values: '0 0 0 0 1  0 0 0 0 0.99  0 0 0 0 0.96  0 0 0 0.72 -0.14',
+        })
+      );
 
-      const gradDeep = svgEl('radialGradient', { id: 'omni-fog-puff-deep', cx: '50%', cy: '50%', r: '50%' });
-      gradDeep.appendChild(svgEl('stop', { offset: '0%', class: 'svg-fog-stop-deep-0' }));
-      gradDeep.appendChild(svgEl('stop', { offset: '55%', class: 'svg-fog-stop-deep-1' }));
-      gradDeep.appendChild(svgEl('stop', { offset: '100%', class: 'svg-fog-stop-deep-2' }));
+      // Soft blurred inner ambient-occlusion along edges touching revealed cells
+      const edgeBlur = svgEl('filter', {
+        id: 'omni-fog-edge-blur',
+        x: '-5%',
+        y: '-5%',
+        width: '110%',
+        height: '110%',
+      });
+      edgeBlur.appendChild(svgEl('feGaussianBlur', { stdDeviation: '6.5' }));
 
       defs.appendChild(clip);
-      defs.appendChild(gradLight);
-      defs.appendChild(gradDeep);
+      defs.appendChild(cloudFilter);
+      defs.appendChild(edgeBlur);
       this.fogSvg.appendChild(defs);
 
-      // Unified velvety cloud layer clipped strictly to the union of fogged cells
       const cloudGroup = svgEl('g', { 'clip-path': 'url(#omni-fog-union-clip)' });
       cloudGroup.appendChild(
         svgEl('rect', { x: 0, y: 0, width: viewSize, height: viewSize, class: 'svg-fog-sheet' })
       );
+      cloudGroup.appendChild(
+        svgEl('rect', {
+          x: 0,
+          y: 0,
+          width: viewSize,
+          height: viewSize,
+          filter: 'url(#omni-fog-cloud-tex)',
+          class: 'svg-fog-mist-noise',
+        })
+      );
 
-      // Broad multi-cell organic atmospheric cloud wisps spanning smoothly across the unified bank
-      const puffs: Array<{ cx: number; cy: number; rx: number; ry: number; deep?: boolean }> = [
-        { cx: 140, cy: 130, rx: 280, ry: 210 },
-        { cx: 480, cy: 210, rx: 330, ry: 240, deep: true },
-        { cx: 760, cy: 160, rx: 280, ry: 220 },
-        { cx: 240, cy: 460, rx: 320, ry: 240, deep: true },
-        { cx: 590, cy: 520, rx: 350, ry: 260 },
-        { cx: 160, cy: 760, rx: 300, ry: 230 },
-        { cx: 740, cy: 740, rx: 310, ry: 240, deep: true },
-        { cx: 430, cy: 820, rx: 290, ry: 210 },
-      ];
-      for (const p of puffs) {
-        cloudGroup.appendChild(
-          svgEl('ellipse', {
-            cx: p.cx,
-            cy: p.cy,
-            rx: p.rx,
-            ry: p.ry,
-            fill: p.deep ? 'url(#omni-fog-puff-deep)' : 'url(#omni-fog-puff-light)',
-          })
-        );
-      }
-
-      // Soft feathered silver-mist rim strictly clipped inside fog edges touching revealed cells
-      const rimGroup = svgEl('g', { class: 'svg-fog-rim-group' });
+      // Soft recessed shadow strictly clipped inside fog along revealed boundaries
+      const aoGroup = svgEl('g', { filter: 'url(#omni-fog-edge-blur)' });
       for (let r = 0; r < n; r++) {
         for (let c = 0; c < n; c++) {
           if (fogRev[r * n + c] !== 0) continue;
           const x = c * 100;
           const y = r * 100;
           if (r > 0 && fogRev[(r - 1) * n + c] === 1) {
-            rimGroup.appendChild(svgEl('line', { x1: x, y1: y + 2, x2: x + 100, y2: y + 2, class: 'svg-fog-rim' }));
+            aoGroup.appendChild(svgEl('line', { x1: x - 4, y1: y, x2: x + 104, y2: y, class: 'svg-fog-edge-ao' }));
           }
           if (r + 1 < n && fogRev[(r + 1) * n + c] === 1) {
-            rimGroup.appendChild(svgEl('line', { x1: x, y1: y + 98, x2: x + 100, y2: y + 98, class: 'svg-fog-rim' }));
+            aoGroup.appendChild(svgEl('line', { x1: x - 4, y1: y + 100, x2: x + 104, y2: y + 100, class: 'svg-fog-edge-ao' }));
           }
           if (c > 0 && fogRev[r * n + (c - 1)] === 1) {
-            rimGroup.appendChild(svgEl('line', { x1: x + 2, y1: y, x2: x + 2, y2: y + 100, class: 'svg-fog-rim' }));
+            aoGroup.appendChild(svgEl('line', { x1: x, y1: y - 4, x2: x, y2: y + 104, class: 'svg-fog-edge-ao' }));
           }
           if (c + 1 < n && fogRev[r * n + (c + 1)] === 1) {
-            rimGroup.appendChild(svgEl('line', { x1: x + 98, y1: y, x2: x + 98, y2: y + 100, class: 'svg-fog-rim' }));
+            aoGroup.appendChild(svgEl('line', { x1: x + 100, y1: y - 4, x2: x + 100, y2: y + 104, class: 'svg-fog-edge-ao' }));
           }
         }
       }
-      cloudGroup.appendChild(rimGroup);
+      cloudGroup.appendChild(aoGroup);
       this.fogSvg.appendChild(cloudGroup);
-
-      // If player typed a wrong digit directly inside a fogged cell, render it cleanly above mist so they can see & erase it
-      for (let i = 0; i < fogRev.length; i++) {
-        if (fogRev[i] === 0 && values[i] > 0) {
-          const r = Math.floor(i / n);
-          const c = i % n;
-          const txt = svgEl('text', {
-            x: c * 100 + 50,
-            y: r * 100 + 68,
-            'text-anchor': 'middle',
-            class: `svg-fog-typed-digit${errorCheckMode !== 'off' ? ' is-err' : ''}`,
-          });
-          txt.textContent = formatSymbol(values[i]);
-          this.fogSvg.appendChild(txt);
-        }
-      }
     }
 
     // Smooth dissolve overlay tiles for cells that just cleared on this render

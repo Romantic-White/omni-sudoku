@@ -62,13 +62,11 @@
   --svg-greater-bg: #fffdf8;
   --svg-greater-stroke: #b84a39;
 
-  /* Seamless Cool Silver-Dove Cloud Mist (Fog of War — ZERO muddy brown!) */
-  --fog-sheet: #d7e0e9;
-  --fog-puff-light-0: rgba(255, 255, 255, 0.56);
-  --fog-puff-light-1: rgba(244, 248, 252, 0.24);
-  --fog-puff-deep-0: rgba(154, 174, 194, 0.34);
-  --fog-puff-deep-1: rgba(168, 186, 204, 0.14);
-  --fog-rim: rgba(255, 255, 255, 0.65);
+  /* Architectural Warm Stone-Mist Fog of War (SudokuPad-inspired, theme-harmonized) */
+  --fog-sheet: #c3bbb0;
+  --fog-mist-opacity: 0.34;
+  --fog-edge-shadow: rgba(52, 42, 30, 0.24);
+  --fog-cell-border: rgba(60, 50, 40, 0.14);
 
   --tint-1: rgba(110, 186, 248, 0.48);
   --tint-2: rgba(180, 148, 242, 0.46);
@@ -141,12 +139,10 @@
   --svg-greater-bg: #fafdfb;
   --svg-greater-stroke: #277856;
 
-  --fog-sheet: #cee0d7;
-  --fog-puff-light-0: rgba(250, 255, 252, 0.56);
-  --fog-puff-light-1: rgba(236, 248, 241, 0.24);
-  --fog-puff-deep-0: rgba(120, 160, 140, 0.3);
-  --fog-puff-deep-1: rgba(138, 174, 156, 0.14);
-  --fog-rim: rgba(250, 255, 252, 0.65);
+  --fog-sheet: #aebfb5;
+  --fog-mist-opacity: 0.32;
+  --fog-edge-shadow: rgba(24, 52, 38, 0.24);
+  --fog-cell-border: rgba(28, 56, 42, 0.15);
 
   --tint-1: rgba(110, 186, 248, 0.48);
   --tint-2: rgba(180, 148, 242, 0.46);
@@ -219,12 +215,10 @@
   --svg-greater-bg: #1a2026;
   --svg-greater-stroke: #e8af6e;
 
-  --fog-sheet: #2b3646;
-  --fog-puff-light-0: rgba(186, 210, 236, 0.16);
-  --fog-puff-light-1: rgba(152, 180, 210, 0.07);
-  --fog-puff-deep-0: rgba(14, 20, 30, 0.42);
-  --fog-puff-deep-1: rgba(20, 28, 40, 0.18);
-  --fog-rim: rgba(184, 210, 238, 0.24);
+  --fog-sheet: #0f141b;
+  --fog-mist-opacity: 0.16;
+  --fog-edge-shadow: rgba(0, 0, 0, 0.52);
+  --fog-cell-border: rgba(196, 212, 232, 0.09);
 
   --tint-1: rgba(96, 174, 242, 0.42);
   --tint-2: rgba(168, 136, 232, 0.42);
@@ -1589,6 +1583,7 @@ button:disabled {
 }
 
 .board-underlay { z-index: 1; }
+.board-fog-layer { z-index: 2; border-radius: 9.5px; overflow: hidden; }
 .board-marks-layer { z-index: 2; }
 .board-grid {
   position: relative;
@@ -1599,7 +1594,6 @@ button:disabled {
   touch-action: none;
 }
 .board-overlay { z-index: 4; }
-.board-fog-layer { z-index: 5; border-radius: 9.5px; overflow: hidden; }
 .board-annotations-layer { z-index: 6; }
 .board-dynamic-overlay { z-index: 7; }
 
@@ -1908,46 +1902,34 @@ button:disabled {
 }
 
 /* ==========================================================================
-   Fog of War Sudoku (战争迷雾) — Unified Seamless Cool Silver-Cloud Mist Layer
+   Fog of War Sudoku (战争迷雾) — Architectural Matte Cloud-Mist Underlay
+   Keeps full 9×9 gridlines, 3×3 box structure, candidates & colors crisp!
    ========================================================================== */
 
 .board-cell.is-fogged {
   background: transparent;
+  border-right-color: var(--fog-cell-border);
+  border-bottom-color: var(--fog-cell-border);
 }
 
 .svg-fog-sheet {
   fill: var(--fog-sheet);
 }
 
-.svg-fog-stop-light-0 { stop-color: var(--fog-puff-light-0); }
-.svg-fog-stop-light-1 { stop-color: var(--fog-puff-light-1); }
-.svg-fog-stop-light-2 { stop-color: var(--fog-puff-light-1); stop-opacity: 0; }
-
-.svg-fog-stop-deep-0 { stop-color: var(--fog-puff-deep-0); }
-.svg-fog-stop-deep-1 { stop-color: var(--fog-puff-deep-1); }
-.svg-fog-stop-deep-2 { stop-color: var(--fog-puff-deep-1); stop-opacity: 0; }
-
-.svg-fog-rim {
-  stroke: var(--fog-rim);
-  stroke-width: 12;
-  stroke-linecap: round;
-  opacity: 0.45;
+.svg-fog-mist-noise {
+  opacity: var(--fog-mist-opacity);
 }
 
-.svg-fog-typed-digit {
-  fill: var(--user-ink);
-  font-family: 'JetBrains Mono', 'Segoe UI', system-ui, sans-serif;
-  font-size: 56px;
-  font-weight: 700;
-}
-
-.svg-fog-typed-digit.is-err {
-  fill: var(--cell-error-ink);
+.svg-fog-edge-ao {
+  stroke: var(--fog-edge-shadow);
+  stroke-width: 14;
+  stroke-linecap: square;
+  fill: none;
 }
 
 @keyframes fogTileDissolve {
   0% {
-    opacity: 0.92;
+    opacity: 0.94;
   }
   100% {
     opacity: 0;
@@ -1968,12 +1950,18 @@ button:disabled {
 }
 
 .rd-fog-tile {
-  fill: #cfd9e3;
-  stroke: rgba(110, 130, 150, 0.32);
+  fill: #c3bbb0;
+  stroke: rgba(60, 50, 40, 0.24);
+}
+
+[data-theme='bamboo'] .rd-fog-tile {
+  fill: #aebfb5;
+  stroke: rgba(28, 56, 42, 0.24);
 }
 
 [data-theme='night'] .rd-fog-tile {
-  fill: #2c3645;
+  fill: #0f141b;
+  stroke: rgba(196, 212, 232, 0.16);
 }
 
 .rd-fog-q {
