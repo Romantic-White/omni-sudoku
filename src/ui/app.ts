@@ -803,6 +803,7 @@ export class OmniSudokuApp {
     const isGiant = Boolean(VARIANT_MAP[variant]?.isGiant);
     const showHud = isGiant || this.floatingTools || Math.abs(this.canvasZoom - 1) > 0.02 || this.panHandMode;
     this.canvasHudEl.classList.toggle('visible', showHud);
+    this.boardViewportEl.classList.toggle('has-canvas-hud', showHud);
     if (!showHud) {
       this.canvasHudEl.innerHTML = '';
       return;
@@ -846,7 +847,7 @@ export class OmniSudokuApp {
       <button type="button" class="chud-btn" id="chud-zoom-in" aria-label="放大画布">+</button>
       <button type="button" class="chud-btn" id="chud-reset">⌖ 居中</button>
       <button type="button" class="chud-btn${this.panHandMode ? ' active' : ''}" id="chud-hand">✋ 拖动</button>
-      <button type="button" class="chud-btn${this.floatingTools ? ' active' : ''}" id="chud-float">${
+      <button type="button" class="chud-btn chud-desktop-only${this.floatingTools ? ' active' : ''}" id="chud-float">${
         this.floatingTools ? '📌 停靠' : '🪟 悬浮'
       }</button>
     `;
@@ -3753,10 +3754,8 @@ export class OmniSudokuApp {
     const body = document.createElement('div');
     body.className = 'lpanel-body';
     const rerender = () => this.renderLandscapeControls();
-    if (this.landscapeTab === 'input') {
-      this.buildValuePadTile(body, maxD);
-    } else if (this.landscapeTab === 'candidates') {
-      this.buildCandidatePadTile(body, maxD, rerender);
+    if (this.landscapeTab === 'input' || this.landscapeTab === 'candidates') {
+      this.buildLandscapeDigitPad(body, maxD, rerender);
     } else if (this.landscapeTab === 'highlight') {
       this.buildHighlightTile(body, maxD, rerender);
     } else if (this.landscapeTab === 'cellColor') {
@@ -3767,6 +3766,120 @@ export class OmniSudokuApp {
       this.buildCalcTile(body);
     }
     this.landscapePanelEl.appendChild(body);
+  }
+
+  /**
+   * Unified 1-tap 4-mode keypad for Mobile Landscape (数字 | 格内 | 角落 | 边角)
+   * Eliminates wasted vertical gap above the 3x3 numbers and lets thumbs flip modes in 1 tap!
+   */
+  private buildLandscapeDigitPad(body: HTMLElement, maxD: number, rerender: () => void): void {
+    const isJointActive =
+      this.landscapeTab === 'candidates' &&
+      this.candPadKind === 'joint' &&
+      this.activeDrawTool === 'joint-note';
+    const activeKey: 'value' | 'center' | 'corner' | 'joint' =
+      this.landscapeTab === 'input'
+        ? 'value'
+        : isJointActive
+          ? 'joint'
+          : this.candPadKind === 'corner'
+            ? 'corner'
+            : 'center';
+
+    const seg = document.createElement('div');
+    seg.className = 'tile-seg-4 lp-mode-seg';
+    seg.innerHTML = `
+      <button type="button" class="tile-seg-btn${activeKey === 'value' ? ' active' : ''}" data-m="value">数字</button>
+      <button type="button" class="tile-seg-btn${activeKey === 'center' ? ' active' : ''}" data-m="center">格内</button>
+      <button type="button" class="tile-seg-btn${activeKey === 'corner' ? ' active' : ''}" data-m="corner">角落</button>
+      <button type="button" class="tile-seg-btn${activeKey === 'joint' ? ' active' : ''}" data-m="joint">边角</button>
+    `;
+    seg.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = (btn as HTMLElement).dataset.m as 'value' | 'center' | 'corner' | 'joint';
+        if (m === 'value') {
+          this.landscapeTab = 'input';
+          if (this.activeDrawTool === 'joint-note') this.setDrawTool(null);
+          else {
+            soundEngine.tap();
+            rerender();
+          }
+        } else if (m === 'joint') {
+          this.landscapeTab = 'candidates';
+          this.candPadKind = 'joint';
+          if (this.activeDrawTool !== 'joint-note') this.setDrawTool('joint-note');
+          else {
+            soundEngine.tap();
+            rerender();
+          }
+        } else {
+          this.landscapeTab = 'candidates';
+          this.candPadKind = m;
+          if (this.activeDrawTool === 'joint-note') this.setDrawTool(null);
+          else {
+            soundEngine.tap();
+            rerender();
+          }
+        }
+      });
+    });
+    body.appendChild(seg);
+
+    if (activeKey === 'value') {
+      this.buildValuePadTile(body, maxD);
+      return;
+    }
+
+    if (activeKey === 'joint') {
+      const inkRow = document.createElement('div');
+      inkRow.className = 'ink-bar';
+      const dots = document.createElement('div');
+      dots.className = 'ink-dots';
+      for (const c of INK_COLORS) {
+        const dotBtn = document.createElement('button');
+        dotBtn.type = 'button';
+        dotBtn.className = `ink-dot sm ink-${c.id}${this.activeDrawColor === c.id ? ' active' : ''}`;
+        dotBtn.setAttribute('aria-label', c.name);
+        dotBtn.addEventListener('click', () => {
+          this.activeDrawColor = c.id;
+          soundEngine.tap();
+          this.renderBoard();
+          rerender();
+        });
+        dots.appendChild(dotBtn);
+      }
+      inkRow.appendChild(dots);
+      const clrBtn = document.createElement('button');
+      clrBtn.type = 'button';
+      clrBtn.className = 'wb-mini-btn';
+      clrBtn.textContent = '清空边角';
+      clrBtn.disabled = Object.keys(this.session.jointNotes).length === 0;
+      clrBtn.addEventListener('click', () => {
+        this.clearAllJointNotes();
+        rerender();
+      });
+      inkRow.appendChild(clrBtn);
+      body.appendChild(inkRow);
+    }
+
+    const pad = document.createElement('div');
+    pad.className = `tile-pad-3x3 pad-max-${maxD}`;
+    for (let d = 1; d <= maxD; d++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tile-num-key cand-style';
+      btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span>`;
+      btn.addEventListener('click', () => {
+        if (activeKey === 'joint') {
+          if (this.activeJointKey) this.handleDigitAction(d);
+          else this.modals.toast('请先轻点棋盘格边中点或四角交点展开输入框', 'info', 1600);
+        } else {
+          this.handleDigitAction(d, activeKey === 'corner' ? 'corner' : 'center');
+        }
+      });
+      pad.appendChild(btn);
+    }
+    body.appendChild(pad);
   }
 
   private renderMobileDock(): void {
