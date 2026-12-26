@@ -10,7 +10,7 @@ import type {
 } from './types.ts';
 import { hashStringFNV1a } from './prng.ts';
 
-export const APP_VERSION = 'v0.1.0';
+export const APP_VERSION = 'v0.2.0';
 export const APP_AUTHOR = 'by Romantic-White';
 
 const SYMBOL_CHARS = ['', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C'] as const;

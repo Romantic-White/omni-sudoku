@@ -1,4 +1,4 @@
-# 万象数独 · Omni Sudoku (`v0.1.0`)
+# 万象数独 · Omni Sudoku (`v0.2.0`)
 
 一款收录 **40 种经典、异形、WSC 折线、连体巨盘与战争迷雾变体** 的纯前端专业数独工作台，基于 Vite + TypeScript 构建，零后端依赖，桌面端与手机横/竖屏浏览器打开即玩。
 
@@ -36,4 +36,4 @@ npm run build    # TypeScript 类型检查 + Vite 生产构建
 npm run verify   # 40 变体 × 4 难度（160 盘）独立数学校验 + 40 变体负向冲突检测 + 存档校验
 ```
 
-[MIT License](./LICENSE) · `v0.1.0 · by Romantic-White`
+[MIT License](./LICENSE) · `v0.2.0 · by Romantic-White`
