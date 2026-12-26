@@ -4,12 +4,15 @@ import type {
   GreaterSign,
   KillerCage,
   KropkiDot,
+  LittleKillerClue,
   PuzzleConstraints,
   PuzzleData,
+  QuadrupleClue,
   SandwichClues,
   SkyscraperClues,
   SubgridSpec,
   VariantId,
+  XvMark,
 } from './types.ts';
 import { createRng, type Rng } from './prng.ts';
 import { buildActiveMask, getSubgridsForVariant, VARIANT_MAP } from './variants.ts';
@@ -21,33 +24,46 @@ import {
   type CompiledContext,
 } from './solver.ts';
 import {
+  ANTIKING_SEEDS,
   ANTIKNIGHT_SEEDS,
   DIAGONAL_SEEDS,
   JIGSAW_SEEDS,
+  NONCONSECUTIVE_SEEDS,
   WINDOKU_SEEDS,
 } from './seedPools.ts';
 
 /** Target minimum remaining givens by variant & difficulty */
 const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
-  mini4:      { beginner: 10,  intermediate: 8,   expert: 6,   master: 4   },
-  mini6:      { beginner: 20,  intermediate: 16,  expert: 13,  master: 10  },
-  mega12:     { beginner: 84,  intermediate: 72,  expert: 60,  master: 50  },
-  twin:       { beginner: 82,  intermediate: 68,  expert: 56,  master: 46  },
-  samurai:    { beginner: 195, intermediate: 162, expert: 138, master: 118 },
-  classic:    { beginner: 42,  intermediate: 34,  expert: 28,  master: 24  },
-  diagonal:   { beginner: 38,  intermediate: 30,  expert: 24,  master: 20  },
-  jigsaw:     { beginner: 40,  intermediate: 32,  expert: 26,  master: 22  },
-  windoku:    { beginner: 36,  intermediate: 28,  expert: 22,  master: 18  },
-  disjoint:   { beginner: 34,  intermediate: 27,  expert: 21,  master: 17  },
-  antiknight: { beginner: 34,  intermediate: 26,  expert: 20,  master: 16  },
-  killer:     { beginner: 28,  intermediate: 18,  expert: 8,   master: 0   },
-  skyscraper: { beginner: 34,  intermediate: 24,  expert: 15,  master: 6   },
-  sandwich:   { beginner: 34,  intermediate: 25,  expert: 17,  master: 10  },
-  thermo:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  arrow:      { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  kropki:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
-  oddeven:    { beginner: 38,  intermediate: 30,  expert: 24,  master: 19  },
-  greater:    { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  mini4:          { beginner: 10,  intermediate: 8,   expert: 6,   master: 4   },
+  mini6:          { beginner: 20,  intermediate: 16,  expert: 13,  master: 10  },
+  mega12:         { beginner: 84,  intermediate: 72,  expert: 60,  master: 50  },
+  twin:           { beginner: 82,  intermediate: 68,  expert: 56,  master: 46  },
+  staircase:      { beginner: 120, intermediate: 100, expert: 84,  master: 70  },
+  flower:         { beginner: 102, intermediate: 84,  expert: 70,  master: 58  },
+  sohei:          { beginner: 154, intermediate: 128, expert: 108, master: 92  },
+  samurai:        { beginner: 195, intermediate: 162, expert: 138, master: 118 },
+  classic:        { beginner: 42,  intermediate: 34,  expert: 28,  master: 24  },
+  diagonal:       { beginner: 38,  intermediate: 30,  expert: 24,  master: 20  },
+  jigsaw:         { beginner: 40,  intermediate: 32,  expert: 26,  master: 22  },
+  windoku:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 18  },
+  disjoint:       { beginner: 34,  intermediate: 27,  expert: 21,  master: 17  },
+  antiknight:     { beginner: 34,  intermediate: 26,  expert: 20,  master: 16  },
+  antiking:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 18  },
+  nonconsecutive: { beginner: 34,  intermediate: 26,  expert: 20,  master: 15  },
+  whisper:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  renban:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  palindrome:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
+  thermo:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  arrow:          { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  kropki:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
+  oddeven:        { beginner: 38,  intermediate: 30,  expert: 24,  master: 19  },
+  greater:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  killer:         { beginner: 28,  intermediate: 18,  expert: 8,   master: 0   },
+  littlekiller:   { beginner: 36,  intermediate: 27,  expert: 20,  master: 14  },
+  xv:             { beginner: 35,  intermediate: 26,  expert: 19,  master: 14  },
+  quadruple:      { beginner: 34,  intermediate: 26,  expert: 19,  master: 13  },
+  skyscraper:     { beginner: 34,  intermediate: 24,  expert: 15,  master: 6   },
+  sandwich:       { beginner: 34,  intermediate: 25,  expert: 17,  master: 10  },
 };
 
 /** Apply one of 8 D4 dihedral symmetries to a size x size grid */
@@ -219,6 +235,347 @@ function generateCompositeSolution(size: 15 | 21, subgrids: SubgridSpec[], rng: 
   }
 
   return full;
+}
+
+/**
+ * Generate a complete Sohei 21x21 diamond ring solution (4 overlapping 9x9 grids with hollow center) in < 5ms!
+ */
+function generateSoheiSolution(rng: Rng): number[] {
+  const soheiCtx = compileContext('sohei', 21, {});
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const init = new Array<number>(21 * 21).fill(0);
+    // Seed top row of top subgrid (r=0, c=6..14) randomly
+    const row0 = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    rng.shuffle(row0);
+    for (let dc = 0; dc < 9; dc++) init[6 + dc] = row0[dc];
+    const res = solveWithContext(soheiCtx, init, {
+      limit: 1,
+      maxNodes: 80000,
+      rng,
+      captureSolution: true,
+    });
+    if (res.solution) return res.solution;
+  }
+  const fallback = solveWithContext(soheiCtx, new Array<number>(21 * 21).fill(0), {
+    limit: 1,
+    maxNodes: 150000,
+    captureSolution: true,
+  });
+  return fallback.solution!;
+}
+
+/** Extract non-overlapping German Whispers orthogonal lines (length 3..6, adjacent diff >= 5) */
+function extractWhispers(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  const starts = Array.from({ length: 81 }, (_, i) => i).filter((i) => solution[i] !== 5);
+  rng.shuffle(starts);
+  starts.sort((a, b) => {
+    const score = (v: number) => (v === 1 || v === 9 ? 0 : v === 2 || v === 8 ? 1 : 2);
+    return score(solution[a]) - score(solution[b]);
+  });
+
+  for (const start of starts) {
+    if (lines.length >= 7) break;
+    if (used[start]) continue;
+    const targetLen = rng.pick([4, 4, 5, 5, 6]);
+    const path = [start];
+    const inPath = new Set<number>([start]);
+
+    while (path.length < targetLen) {
+      const cur = path[path.length - 1];
+      const curVal = solution[cur];
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const nexts: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (!used[ni] && !inPath.has(ni) && Math.abs(solution[ni] - curVal) >= 5) {
+          nexts.push(ni);
+        }
+      }
+      if (nexts.length === 0) break;
+      const pick = rng.pick(nexts);
+      path.push(pick);
+      inPath.add(pick);
+    }
+
+    if (path.length >= 3) {
+      for (const c of path) used[c] = 1;
+      lines.push(path);
+    }
+  }
+  return lines;
+}
+
+/** Extract non-overlapping Renban orthogonal lines (length 3..5, distinct contiguous digits) */
+function extractRenbans(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  const starts = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(starts);
+
+  for (const start of starts) {
+    if (lines.length >= 8) break;
+    if (used[start]) continue;
+    const desiredLen = rng.pick([3, 4, 4, 5]);
+    const path = [start];
+    const seenVals = new Set<number>([solution[start]]);
+    const bestHolder: { val: number[] | null } = { val: null };
+
+    const dfs = (cur: number, minV: number, maxV: number): boolean => {
+      if (path.length >= 3 && maxV - minV === path.length - 1) {
+        bestHolder.val = path.slice();
+        if (path.length >= desiredLen) return true;
+      }
+      if (path.length >= desiredLen) return false;
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const nbrs: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        const nv = solution[ni];
+        if (!used[ni] && !seenVals.has(nv)) {
+          const nMin = Math.min(minV, nv);
+          const nMax = Math.max(maxV, nv);
+          if (nMax - nMin <= desiredLen - 1) nbrs.push(ni);
+        }
+      }
+      rng.shuffle(nbrs);
+      for (const ni of nbrs) {
+        const nv = solution[ni];
+        path.push(ni);
+        seenVals.add(nv);
+        if (dfs(ni, Math.min(minV, nv), Math.max(maxV, nv))) return true;
+        path.pop();
+        seenVals.delete(nv);
+      }
+      return false;
+    };
+
+    dfs(start, solution[start], solution[start]);
+    if (bestHolder.val) {
+      for (const c of bestHolder.val) used[c] = 1;
+      lines.push(bestHolder.val);
+    }
+  }
+  return lines;
+}
+
+/** Extract non-overlapping orthogonal Palindrome lines (length 3, 5, or 7 grown symmetrically around pivot) */
+function extractPalindromes(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  const getNbrs = (idx: number): number[] => {
+    const r = Math.floor(idx / 9);
+    const c = idx % 9;
+    const out: number[] = [];
+    for (const [dr, dc] of dirs) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9) out.push(nr * 9 + nc);
+    }
+    return out;
+  };
+
+  const pivots = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(pivots);
+
+  for (const mid of pivots) {
+    if (lines.length >= 7) break;
+    if (used[mid]) continue;
+    const nbrs = getNbrs(mid).filter((x) => !used[x]);
+    const elbowPairs: Array<[number, number]> = [];
+    for (let i = 0; i < nbrs.length; i++) {
+      for (let j = i + 1; j < nbrs.length; j++) {
+        if (solution[nbrs[i]] === solution[nbrs[j]]) {
+          elbowPairs.push([nbrs[i], nbrs[j]]);
+        }
+      }
+    }
+    if (elbowPairs.length === 0) continue;
+
+    const [a0, b0] = rng.pick(elbowPairs);
+    const leftSide = [a0];
+    const rightSide = [b0];
+    const inLine = new Set<number>([mid, a0, b0]);
+
+    for (let step = 0; step < 2; step++) {
+      const lu = leftSide[leftSide.length - 1];
+      const rv = rightSide[rightSide.length - 1];
+      const lNbrs = getNbrs(lu).filter((x) => !used[x] && !inLine.has(x));
+      const rNbrs = getNbrs(rv).filter((x) => !used[x] && !inLine.has(x));
+      const pairs: Array<[number, number]> = [];
+      for (const ln of lNbrs) {
+        for (const rn of rNbrs) {
+          if (ln !== rn && solution[ln] === solution[rn]) {
+            pairs.push([ln, rn]);
+          }
+        }
+      }
+      if (pairs.length === 0) break;
+      const [nl, nr] = rng.pick(pairs);
+      leftSide.push(nl);
+      rightSide.push(nr);
+      inLine.add(nl);
+      inLine.add(nr);
+    }
+
+    const path = [...leftSide.reverse(), mid, ...rightSide];
+    for (const c of path) used[c] = 1;
+    lines.push(path);
+  }
+  return lines;
+}
+
+/** Extract balanced XV marks (V = sum 5, X = sum 10) */
+function extractXvMarks(solution: readonly number[], rng: Rng): XvMark[] {
+  const vs: XvMark[] = [];
+  const xs: XvMark[] = [];
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const a = r * 9 + c;
+      const va = solution[a];
+      const neighbors: number[] = [];
+      if (c + 1 < 9) neighbors.push(r * 9 + (c + 1));
+      if (r + 1 < 9) neighbors.push((r + 1) * 9 + c);
+      for (const b of neighbors) {
+        const s = va + solution[b];
+        if (s === 5) vs.push({ a, b, kind: 'V' });
+        else if (s === 10) xs.push({ a, b, kind: 'X' });
+      }
+    }
+  }
+  rng.shuffle(vs);
+  rng.shuffle(xs);
+  const picked: XvMark[] = [];
+  const deg = new Uint8Array(81);
+  const take = (arr: XvMark[], maxTake: number): void => {
+    let added = 0;
+    for (const item of arr) {
+      if (added >= maxTake) break;
+      if (deg[item.a] >= 2 || deg[item.b] >= 2) continue;
+      picked.push(item);
+      deg[item.a]++;
+      deg[item.b]++;
+      added++;
+    }
+  };
+  take(xs, 16);
+  take(vs, 14);
+  return picked;
+}
+
+/** Extract well-spaced Quadruple intersection circles (non-colliding circles with 2..4 required digits) */
+function extractQuadruples(solution: readonly number[], rng: Rng): QuadrupleClue[] {
+  const coords: Array<{ r: number; c: number }> = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) coords.push({ r, c });
+  }
+  rng.shuffle(coords);
+
+  const picked: QuadrupleClue[] = [];
+  for (const pt of coords) {
+    if (picked.length >= 13) break;
+    // Keep visual separation so circles never overlap on adjacent intersections
+    if (picked.some((p) => Math.abs(p.r - pt.r) <= 1 && Math.abs(p.c - pt.c) <= 1)) continue;
+    const quadVals = [
+      solution[pt.r * 9 + pt.c],
+      solution[pt.r * 9 + (pt.c + 1)],
+      solution[(pt.r + 1) * 9 + pt.c],
+      solution[(pt.r + 1) * 9 + (pt.c + 1)],
+    ];
+    rng.shuffle(quadVals);
+    const keep = rng.pick([2, 3, 3, 4]);
+    const digits = quadVals.slice(0, keep).sort((a, b) => a - b);
+    picked.push({ r: pt.r, c: pt.c, digits });
+  }
+  return picked;
+}
+
+/** Extract non-duplicate Little Killer outer diagonal sum clues across all 4 edges */
+function extractLittleKillers(solution: readonly number[], rng: Rng): LittleKillerClue[] {
+  const candidates: LittleKillerClue[] = [];
+
+  const trace = (
+    edge: 'top' | 'bottom' | 'left' | 'right',
+    index: number,
+    sr: number,
+    sc: number,
+    dr: 1 | -1,
+    dc: 1 | -1
+  ): void => {
+    const cells: number[] = [];
+    let r = sr;
+    let c = sc;
+    while (r >= 0 && r < 9 && c >= 0 && c < 9) {
+      cells.push(r * 9 + c);
+      r += dr;
+      c += dc;
+    }
+    if (cells.length >= 2 && cells.length <= 8) {
+      const sum = cells.reduce((acc, idx) => acc + solution[idx], 0);
+      candidates.push({ edge, index, dr, dc, sum, cells });
+    }
+  };
+
+  for (let i = 0; i < 9; i++) {
+    trace('top', i, 0, i, 1, 1);
+    trace('top', i, 0, i, 1, -1);
+    trace('bottom', i, 8, i, -1, 1);
+    trace('bottom', i, 8, i, -1, -1);
+    trace('left', i, i, 0, 1, 1);
+    trace('left', i, i, 0, -1, 1);
+    trace('right', i, i, 8, 1, -1);
+    trace('right', i, i, 8, -1, -1);
+  }
+
+  rng.shuffle(candidates);
+  // Prefer shorter/medium diagonals (2..6) for crisp human deduction
+  candidates.sort((a, b) => Math.abs(a.cells.length - 4) - Math.abs(b.cells.length - 4) + (rng.next() - 0.5) * 2);
+
+  const usedSlots = new Set<string>();
+  const usedDiagSets = new Set<string>();
+  const picked: LittleKillerClue[] = [];
+
+  for (const cand of candidates) {
+    if (picked.length >= 13) break;
+    const slotKey = `${cand.edge}:${cand.index}`;
+    const setKey = cand.cells.slice().sort((a, b) => a - b).join(',');
+    if (usedSlots.has(slotKey) || usedDiagSets.has(setKey)) continue;
+    usedSlots.add(slotKey);
+    usedDiagSets.add(setKey);
+    picked.push(cand);
+  }
+
+  return picked;
 }
 
 /** Partition a completed 9x9 board into connected 2..4 cell killer cages with unique digits per cage */
@@ -599,7 +956,7 @@ function carveClues(
       ? 2200
       : ctx.variant === 'skyscraper'
         ? 3000
-        : ctx.variant === 'samurai' || ctx.variant === 'mega12'
+        : ctx.isComposite || ctx.variant === 'mega12'
           ? 4500
           : 6000;
 
@@ -689,14 +1046,26 @@ export function generatePuzzle(
     const base = rng.pick(ANTIKNIGHT_SEEDS);
     const sym = rng.int(0, 8);
     solution = permuteDigits(applyD4(base, 9, sym), 9, rng);
+  } else if (variant === 'antiking') {
+    const base = rng.pick(ANTIKING_SEEDS);
+    const sym = rng.int(0, 8);
+    solution = permuteDigits(applyD4(base, 9, sym), 9, rng);
+  } else if (variant === 'nonconsecutive') {
+    const base = rng.pick(NONCONSECUTIVE_SEEDS);
+    const sym = rng.int(0, 8);
+    const transformed = applyD4(base, 9, sym);
+    // Non-Consecutive is preserved under digit reversal (d -> 10 - d)
+    solution = rng.next() < 0.5 ? transformed.map((v) => 10 - v) : transformed;
   } else if (variant === 'disjoint') {
     solution = generateDisjointSolution(rng);
   } else if (variant === 'mega12') {
     solution = generateMega12Solution(rng);
-  } else if (variant === 'twin' && subgrids) {
+  } else if ((variant === 'twin' || variant === 'flower') && subgrids) {
     solution = generateCompositeSolution(15, subgrids, rng);
-  } else if (variant === 'samurai' && subgrids) {
+  } else if ((variant === 'samurai' || variant === 'staircase') && subgrids) {
     solution = generateCompositeSolution(21, subgrids, rng);
+  } else if (variant === 'sohei') {
+    solution = generateSoheiSolution(rng);
   } else {
     solution = generateBaseLatinBoard(size as 4 | 6 | 9, rng);
     if (variant === 'killer') {
@@ -715,13 +1084,25 @@ export function generatePuzzle(
       constraints.skyscraper = extractSkyscraperClues(solution, difficulty, rng);
     } else if (variant === 'sandwich') {
       constraints.sandwich = extractSandwichClues(solution, difficulty, rng);
+    } else if (variant === 'whisper') {
+      constraints.whispers = extractWhispers(solution, rng);
+    } else if (variant === 'renban') {
+      constraints.renbans = extractRenbans(solution, rng);
+    } else if (variant === 'palindrome') {
+      constraints.palindromes = extractPalindromes(solution, rng);
+    } else if (variant === 'xv') {
+      constraints.xvMarks = extractXvMarks(solution, rng);
+    } else if (variant === 'quadruple') {
+      constraints.quadruples = extractQuadruples(solution, rng);
+    } else if (variant === 'littlekiller') {
+      constraints.littleKillers = extractLittleKillers(solution, rng);
     }
   }
 
   const ctx = compileContext(variant, size, constraints);
   const targetGivens = TARGET_GIVENS[variant][difficulty];
   const budgetMs =
-    variant === 'samurai' ? 95 : variant === 'sandwich' || variant === 'skyscraper' ? 75 : 85;
+    ctx.isComposite ? 95 : variant === 'sandwich' || variant === 'skyscraper' ? 75 : 85;
   const givens = carveClues(ctx, solution, targetGivens, rng, budgetMs);
 
   const idSuffix = Math.floor(rng.next() * 1e9).toString(36);

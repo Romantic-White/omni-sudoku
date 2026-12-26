@@ -316,7 +316,7 @@ export class OmniSudokuApp {
   private statusTimerEl!: HTMLElement;
   private mobileTimerEl!: HTMLElement;
   private mobileVariantBtnEl!: HTMLButtonElement;
-  private ruleStripEl!: HTMLElement;
+  private stageFooterRowEl!: HTMLElement;
   private statusBadgeEl!: HTMLElement;
   private rightWorkbenchEl!: HTMLElement;
   private landscapePanelEl!: HTMLElement;
@@ -434,8 +434,7 @@ export class OmniSudokuApp {
               <div class="canvas-hud-bar" id="canvas-hud-bar"></div>
             </div>
 
-            <div class="stage-footer-row">
-              <div class="stage-rule-strip" id="stage-rule-strip"></div>
+            <div class="stage-footer-row" id="stage-footer-row">
               <div class="multi-select-badge" id="multi-select-badge"></div>
             </div>
 
@@ -477,7 +476,7 @@ export class OmniSudokuApp {
     this.statusTimerEl = this.q('#desktop-timer');
     this.mobileTimerEl = this.q('#mobile-timer');
     this.mobileVariantBtnEl = this.q('#mobile-variant-btn') as HTMLButtonElement;
-    this.ruleStripEl = this.q('#stage-rule-strip');
+    this.stageFooterRowEl = this.q('#stage-footer-row');
     this.statusBadgeEl = this.q('#multi-select-badge');
     this.rightWorkbenchEl = this.q('#right-workbench');
     this.landscapePanelEl = this.q('#landscape-panel');
@@ -536,19 +535,6 @@ export class OmniSudokuApp {
     this.q('#mobile-assist-btn').addEventListener('click', () => this.openAssistModal());
     this.q('#mobile-rank-btn').addEventListener('click', () => this.openLeaderboardModal());
     this.q('#mobile-settings-btn').addEventListener('click', () => this.openSettingsModal());
-
-    // Brief 2.5s auto-dismissing toast on first mobile portrait visit (never takes vertical layout height!)
-    if (
-      !this.store.preferences.dismissedLandscapeTip &&
-      window.innerWidth < 1024 &&
-      window.innerHeight > window.innerWidth
-    ) {
-      this.store.preferences.dismissedLandscapeTip = true;
-      saveStore(this.store);
-      window.setTimeout(() => {
-        this.modals.toast('💡 横屏游玩盘面更宽敞，工具竖栏单手更顺手', 'info', 2500);
-      }, 600);
-    }
 
     this.pauseBtnDesktopEl.addEventListener('click', () => this.togglePause());
     this.pauseBtnMobileEl.addEventListener('click', () => this.togglePause());
@@ -816,16 +802,40 @@ export class OmniSudokuApp {
             { idx: 0, label: '左上' },
             { idx: 1, label: '右下' },
           ]
-        : variant === 'samurai'
+        : variant === 'staircase'
           ? [
               { idx: -1, label: '全览' },
-              { idx: 1, label: '左上' },
-              { idx: 2, label: '右上' },
-              { idx: 0, label: '中盘' },
-              { idx: 3, label: '左下' },
-              { idx: 4, label: '右下' },
+              { idx: 0, label: '左上' },
+              { idx: 1, label: '中盘' },
+              { idx: 2, label: '右下' },
             ]
-          : [];
+          : variant === 'flower'
+            ? [
+                { idx: -1, label: '全览' },
+                { idx: 0, label: '中' },
+                { idx: 1, label: '上' },
+                { idx: 2, label: '下' },
+                { idx: 3, label: '左' },
+                { idx: 4, label: '右' },
+              ]
+            : variant === 'sohei'
+              ? [
+                  { idx: -1, label: '全览' },
+                  { idx: 0, label: '上' },
+                  { idx: 1, label: '左' },
+                  { idx: 2, label: '右' },
+                  { idx: 3, label: '下' },
+                ]
+              : variant === 'samurai'
+                ? [
+                    { idx: -1, label: '全览' },
+                    { idx: 1, label: '左上' },
+                    { idx: 2, label: '右上' },
+                    { idx: 0, label: '中盘' },
+                    { idx: 3, label: '左下' },
+                    { idx: 4, label: '右下' },
+                  ]
+                : [];
 
     const sgHtml =
       subgridButtons.length > 0
@@ -1673,9 +1683,6 @@ export class OmniSudokuApp {
         : this.store.preferences.lastDifficulty;
     this.loadOrStartVariant(variant, diff, false);
     soundEngine.tap();
-    if (existing && !existing.completed && hasSessionProgress(existing)) {
-      this.modals.toast(`已自动续接「${VARIANT_MAP[variant].name}」上次残局`, 'info', 1700);
-    }
   }
 
   private async selectDifficulty(diff: Difficulty): Promise<void> {
@@ -2748,11 +2755,6 @@ export class OmniSudokuApp {
     this.statusTimerEl.textContent = timeText;
     this.mobileTimerEl.textContent = timeText;
 
-    this.ruleStripEl.innerHTML = `
-      <span class="rule-badge">${vMeta.tag}</span>
-      <span class="rule-text">${vMeta.ruleSummary}</span>
-    `;
-
     if (this.variantMenuOpen) this.renderVariantDropdownPanel();
   }
 
@@ -2846,15 +2848,10 @@ export class OmniSudokuApp {
         this.activeDrawTool === 'joint-note'
           ? '边角标'
           : (DRAW_TOOLS.find((t) => t.id === this.activeDrawTool)?.label ?? '绘制');
-      const hint =
-        this.activeDrawTool === 'edge-wall'
-          ? '点击或沿格边拖拽画墙，重复即擦除'
-          : this.activeDrawTool === 'joint-note'
-            ? '点任意格边中点或四角交点写小标，Enter 保存'
-            : '拖拽或点两格画链，重复即擦除';
+      this.stageFooterRowEl.classList.add('visible');
       this.statusBadgeEl.className = 'multi-select-badge visible is-draw-badge';
       this.statusBadgeEl.innerHTML = `
-        <span>✏ <strong>${label}</strong> · ${hint}</span>
+        <span>✏ <strong>${label}</strong></span>
         <button type="button" class="msb-clear" id="msb-exit-draw">退出</button>
       `;
       this.statusBadgeEl
@@ -2864,13 +2861,13 @@ export class OmniSudokuApp {
     }
 
     if (this.pinnedCells.size > 1) {
+      this.stageFooterRowEl.classList.add('visible');
       this.statusBadgeEl.className = 'multi-select-badge visible';
-      this.statusBadgeEl.innerHTML = `
-        <span>已选 <strong>${this.pinnedCells.size}</strong> 格 · 点单格即可退出</span>
-      `;
+      this.statusBadgeEl.innerHTML = `<span>已选 <strong>${this.pinnedCells.size}</strong> 格</span>`;
       return;
     }
 
+    this.stageFooterRowEl.classList.remove('visible');
     this.statusBadgeEl.className = 'multi-select-badge';
     this.statusBadgeEl.innerHTML = '';
   }
@@ -4110,11 +4107,7 @@ export class OmniSudokuApp {
 
     if (this.pinnedCells.size > 1) {
       el.classList.add('visible');
-      el.innerHTML = `
-        <div class="mobile-sel-pill">
-          <span>已选 <strong>${this.pinnedCells.size}</strong> 格 · 点单格即可退出</span>
-        </div>
-      `;
+      el.innerHTML = `<div class="mobile-sel-pill"><span>已选 <strong>${this.pinnedCells.size}</strong> 格</span></div>`;
       return;
     }
 

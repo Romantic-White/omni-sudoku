@@ -139,6 +139,33 @@ export function getKnightCells(cell: number, size: number = 9): number[] {
   return res;
 }
 
+export function getKingDiagCells(cell: number, size: number = 9): number[] {
+  const r = Math.floor(cell / size);
+  const c = cell % size;
+  const res: number[] = [];
+  for (const dr of [-1, 1]) {
+    for (const dc of [-1, 1]) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr >= 0 && nr < size && nc >= 0 && nc < size) {
+        res.push(nr * size + nc);
+      }
+    }
+  }
+  return res;
+}
+
+export function getOrthoNeighbors(cell: number, size: number = 9): number[] {
+  const r = Math.floor(cell / size);
+  const c = cell % size;
+  const res: number[] = [];
+  if (r > 0) res.push((r - 1) * size + c);
+  if (r + 1 < size) res.push((r + 1) * size + c);
+  if (c > 0) res.push(r * size + (c - 1));
+  if (c + 1 < size) res.push(r * size + (c + 1));
+  return res;
+}
+
 export interface CompiledContext {
   variant: VariantId;
   size: GridSize;
@@ -175,6 +202,20 @@ export interface CompiledContext {
   arrowStemOf: number[][];
   /** Greater/Less adjacency per cell */
   greaterAdj: Array<Array<{ other: number; mustBeGreater: boolean }>>;
+  /** Orthogonal neighbors per cell (used by Non-Consecutive) */
+  orthoAdj: number[][];
+  /** German Whisper adjacent cells along whisper lines */
+  whisperAdj: number[][];
+  /** Renban line memberships per cell */
+  renbanOf: number[][];
+  /** Palindrome mirror partner cells per cell */
+  palindromeMirrors: number[][];
+  /** XV adjacency per cell */
+  xvAdj: Array<Array<{ other: number; targetSum: 5 | 10 }>>;
+  /** Quadruple clue indices touching each cell */
+  quadOf: number[][];
+  /** Little Killer diagonal clue indices containing each cell */
+  littleKillerOf: number[][];
   constraints: PuzzleConstraints;
 }
 
@@ -305,6 +346,11 @@ export function compileContext(
       for (const kc of getKnightCells(i, size)) peerSets[i].add(kc);
     }
   }
+  if (variant === 'antiking') {
+    for (let i = 0; i < cellCount; i++) {
+      for (const dc of getKingDiagCells(i, size)) peerSets[i].add(dc);
+    }
+  }
   if (variant === 'killer' && constraints.killerCages) {
     for (const cage of constraints.killerCages) {
       for (const a of cage.cells) {
@@ -314,7 +360,84 @@ export function compileContext(
       }
     }
   }
+  if (variant === 'renban' && constraints.renbans) {
+    for (const line of constraints.renbans) {
+      for (const a of line) {
+        for (const b of line) {
+          if (a !== b) peerSets[a].add(b);
+        }
+      }
+    }
+  }
   const peers = peerSets.map((s) => Array.from(s));
+
+  const orthoAdj: number[][] = Array.from({ length: cellCount }, (_, i) =>
+    variant === 'nonconsecutive' ? getOrthoNeighbors(i, size) : []
+  );
+
+  const whisperAdj: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.whispers) {
+    for (const path of constraints.whispers) {
+      for (let i = 0; i + 1 < path.length; i++) {
+        const a = path[i];
+        const b = path[i + 1];
+        if (!whisperAdj[a].includes(b)) whisperAdj[a].push(b);
+        if (!whisperAdj[b].includes(a)) whisperAdj[b].push(a);
+      }
+    }
+  }
+
+  const renbanOf: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.renbans) {
+    constraints.renbans.forEach((line, idx) => {
+      for (const c of line) renbanOf[c].push(idx);
+    });
+  }
+
+  const palindromeMirrors: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.palindromes) {
+    for (const path of constraints.palindromes) {
+      const len = path.length;
+      for (let i = 0; i < len; i++) {
+        const m = path[len - 1 - i];
+        if (m !== path[i] && !palindromeMirrors[path[i]].includes(m)) {
+          palindromeMirrors[path[i]].push(m);
+        }
+      }
+    }
+  }
+
+  const xvAdj: Array<Array<{ other: number; targetSum: 5 | 10 }>> = Array.from(
+    { length: cellCount },
+    () => []
+  );
+  if (constraints.xvMarks) {
+    for (const xv of constraints.xvMarks) {
+      const targetSum: 5 | 10 = xv.kind === 'V' ? 5 : 10;
+      xvAdj[xv.a].push({ other: xv.b, targetSum });
+      xvAdj[xv.b].push({ other: xv.a, targetSum });
+    }
+  }
+
+  const quadOf: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.quadruples) {
+    constraints.quadruples.forEach((q, qIdx) => {
+      const cells = [
+        q.r * size + q.c,
+        q.r * size + (q.c + 1),
+        (q.r + 1) * size + q.c,
+        (q.r + 1) * size + (q.c + 1),
+      ];
+      for (const c of cells) quadOf[c].push(qIdx);
+    });
+  }
+
+  const littleKillerOf: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.littleKillers) {
+    constraints.littleKillers.forEach((lk, lkIdx) => {
+      for (const c of lk.cells) littleKillerOf[c].push(lkIdx);
+    });
+  }
 
   const kropkiAdj: Array<Array<{ other: number; kind: 'white' | 'black' }>> = Array.from(
     { length: cellCount },
@@ -362,6 +485,7 @@ export function compileContext(
   }
 
   const isPurePeer =
+    variant !== 'nonconsecutive' &&
     !constraints.oddEven &&
     !constraints.killerCages &&
     !constraints.kropkiDots &&
@@ -369,7 +493,13 @@ export function compileContext(
     !constraints.arrows &&
     !constraints.greaterSigns &&
     !constraints.skyscraper &&
-    !constraints.sandwich;
+    !constraints.sandwich &&
+    !constraints.whispers &&
+    !constraints.renbans &&
+    !constraints.palindromes &&
+    !constraints.xvMarks &&
+    !constraints.quadruples &&
+    !constraints.littleKillers;
 
   return {
     variant,
@@ -394,6 +524,13 @@ export function compileContext(
     arrowBulbOf,
     arrowStemOf,
     greaterAdj,
+    orthoAdj,
+    whisperAdj,
+    renbanOf,
+    palindromeMirrors,
+    xvAdj,
+    quadOf,
+    littleKillerOf,
     constraints,
   };
 }
@@ -594,6 +731,33 @@ export function evaluateAllSandwichClues(
     top[c] = evaluateSandwichLine(buf, clues.top[c] ?? -1);
   }
   return { top, left };
+}
+
+// ==================== LITTLE KILLER DIAGONAL SUM EVALUATION ====================
+
+export function evaluateLittleKillerClue(
+  board: readonly number[],
+  clue: NonNullable<PuzzleConstraints['littleKillers']>[number],
+  maxDigit: number = 9
+): LineClueStatus {
+  let sum = 0;
+  let empties = 0;
+  for (let i = 0; i < clue.cells.length; i++) {
+    const v = board[clue.cells[i]];
+    if (v === 0) empties++;
+    else sum += v;
+  }
+  if (empties === 0) return sum === clue.sum ? 'satisfied' : 'violated';
+  if (sum + empties > clue.sum || sum + empties * maxDigit < clue.sum) return 'violated';
+  return 'neutral';
+}
+
+export function evaluateAllLittleKillerClues(
+  board: readonly number[],
+  clues: NonNullable<PuzzleConstraints['littleKillers']>,
+  maxDigit: number = 9
+): LineClueStatus[] {
+  return clues.map((c) => evaluateLittleKillerClue(board, c, maxDigit));
 }
 
 // ==================== LEGAL CANDIDATE MASK ====================
@@ -900,6 +1064,171 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
         if (ok) filtered |= bit;
       }
       mask = filtered;
+    }
+  }
+
+  // 10. Non-Consecutive orthogonal neighbors (|a - b| != 1)
+  if (ctx.variant === 'nonconsecutive') {
+    const orthos = ctx.orthoAdj[cell];
+    for (let i = 0; i < orthos.length; i++) {
+      const ov = board[orthos[i]];
+      if (ov !== 0) {
+        if (ov > 1) mask &= ~(1 << (ov - 1));
+        if (ov < maxD) mask &= ~(1 << (ov + 1));
+        if (mask === 0) return 0;
+      }
+    }
+  }
+
+  // 11. German Whispers (|a - b| >= 5 along green line; 5 can never sit on a whisper line)
+  const wAdj = ctx.whisperAdj[cell];
+  if (wAdj.length > 0) {
+    mask &= ~(1 << 5);
+    for (let i = 0; i < wAdj.length; i++) {
+      const ov = board[wAdj[i]];
+      if (ov !== 0) {
+        if (ov <= 4) {
+          const lo = ov + 5;
+          if (lo > maxD) return 0;
+          mask &= RANGE_MASK[lo][maxD];
+        } else if (ov >= 6) {
+          const hi = ov - 5;
+          if (hi < 1) return 0;
+          mask &= RANGE_MASK[1][hi];
+        } else {
+          return 0;
+        }
+        if (mask === 0) return 0;
+      }
+    }
+  }
+
+  // 12. Renban lines (distinct consecutive digits of length L)
+  const renbans = ctx.constraints.renbans;
+  const rList = ctx.renbanOf[cell];
+  if (renbans && rList.length > 0) {
+    for (let i = 0; i < rList.length; i++) {
+      const line = renbans[rList[i]];
+      const L = line.length;
+      let minV = 99;
+      let maxV = 0;
+      for (let j = 0; j < L; j++) {
+        const c2 = line[j];
+        if (c2 === cell) continue;
+        const v = board[c2];
+        if (v !== 0) {
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+      }
+      if (maxV > 0) {
+        const lo = Math.max(1, maxV - L + 1);
+        const hi = Math.min(maxD, minV + L - 1);
+        if (lo > hi) return 0;
+        mask &= RANGE_MASK[lo][hi];
+        if (mask === 0) return 0;
+      }
+    }
+  }
+
+  // 13. Palindrome lines (mirror partners must be equal)
+  const mirrors = ctx.palindromeMirrors[cell];
+  if (mirrors.length > 0) {
+    for (let i = 0; i < mirrors.length; i++) {
+      const m = mirrors[i];
+      const mv = board[m];
+      if (mv !== 0) {
+        mask &= 1 << mv;
+      } else {
+        // Also exclude digits already used by mirror cell's peers
+        const mPeers = ctx.peers[m];
+        for (let p = 0; p < mPeers.length; p++) {
+          const pv = board[mPeers[p]];
+          if (pv !== 0) mask &= ~(1 << pv);
+        }
+      }
+      if (mask === 0) return 0;
+    }
+  }
+
+  // 14. XV marks (V = sum 5, X = sum 10)
+  const xvList = ctx.xvAdj[cell];
+  if (xvList.length > 0) {
+    for (let i = 0; i < xvList.length; i++) {
+      const edge = xvList[i];
+      const ov = board[edge.other];
+      if (ov !== 0) {
+        const need = edge.targetSum - ov;
+        if (need < 1 || need > maxD || need === ov) return 0;
+        mask &= 1 << need;
+      } else if (edge.targetSum === 5) {
+        mask &= RANGE_MASK[1][4];
+      } else {
+        mask &= ~(1 << 5);
+      }
+      if (mask === 0) return 0;
+    }
+  }
+
+  // 15. Quadruple intersection circles
+  const quads = ctx.constraints.quadruples;
+  const qList = ctx.quadOf[cell];
+  if (quads && qList.length > 0) {
+    for (let i = 0; i < qList.length; i++) {
+      const q = quads[qList[i]];
+      const qCells = [
+        q.r * size + q.c,
+        q.r * size + (q.c + 1),
+        (q.r + 1) * size + q.c,
+        (q.r + 1) * size + (q.c + 1),
+      ];
+      // Count required multiset vs already placed in other 3 cells
+      const needCnt = new Int8Array(maxD + 1);
+      for (let k = 0; k < q.digits.length; k++) needCnt[q.digits[k]]++;
+      let otherEmpty = 0;
+      for (let k = 0; k < 4; k++) {
+        const qc = qCells[k];
+        if (qc === cell) continue;
+        const v = board[qc];
+        if (v === 0) otherEmpty++;
+        else if (needCnt[v] > 0) needCnt[v]--;
+      }
+      let remNeeded = 0;
+      let neededMask = 0;
+      for (let d = 1; d <= maxD; d++) {
+        if (needCnt[d] > 0) {
+          remNeeded += needCnt[d];
+          neededMask |= 1 << d;
+        }
+      }
+      if (remNeeded > otherEmpty + 1) return 0;
+      if (remNeeded === otherEmpty + 1) {
+        mask &= neededMask;
+        if (mask === 0) return 0;
+      }
+    }
+  }
+
+  // 16. Little Killer diagonal sums (repeats allowed along diagonal)
+  const lks = ctx.constraints.littleKillers;
+  const lkList = ctx.littleKillerOf[cell];
+  if (lks && lkList.length > 0) {
+    for (let i = 0; i < lkList.length; i++) {
+      const lk = lks[lkList[i]];
+      let filledSum = 0;
+      let otherEmpty = 0;
+      for (let j = 0; j < lk.cells.length; j++) {
+        const c2 = lk.cells[j];
+        if (c2 === cell) continue;
+        const v = board[c2];
+        if (v !== 0) filledSum += v;
+        else otherEmpty++;
+      }
+      const lo = Math.max(1, lk.sum - filledSum - otherEmpty * maxD);
+      const hi = Math.min(maxD, lk.sum - filledSum - otherEmpty);
+      if (lo > hi) return 0;
+      mask &= RANGE_MASK[lo][hi];
+      if (mask === 0) return 0;
     }
   }
 
@@ -1334,6 +1663,127 @@ export function findRuleConflicts(ctx: CompiledContext, board: readonly number[]
     }
   }
 
+  // 10. Non-Consecutive violations
+  if (ctx.variant === 'nonconsecutive') {
+    for (let i = 0; i < ctx.cellCount; i++) {
+      const va = board[i];
+      if (va === 0) continue;
+      for (const nb of ctx.orthoAdj[i]) {
+        const vb = board[nb];
+        if (vb !== 0 && Math.abs(va - vb) === 1) {
+          conflicts.add(i);
+          conflicts.add(nb);
+        }
+      }
+    }
+  }
+
+  // 11. German Whispers violations
+  if (ctx.constraints.whispers) {
+    for (const path of ctx.constraints.whispers) {
+      for (let i = 0; i < path.length; i++) {
+        const va = board[path[i]];
+        if (va === 5) conflicts.add(path[i]);
+        if (i + 1 < path.length) {
+          const vb = board[path[i + 1]];
+          if (va !== 0 && vb !== 0 && Math.abs(va - vb) < 5) {
+            conflicts.add(path[i]);
+            conflicts.add(path[i + 1]);
+          }
+        }
+      }
+    }
+  }
+
+  // 12. Renban violations
+  if (ctx.constraints.renbans) {
+    for (const line of ctx.constraints.renbans) {
+      const L = line.length;
+      let minV = 99;
+      let maxV = 0;
+      for (const c of line) {
+        const v = board[c];
+        if (v !== 0) {
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+      }
+      if (maxV > 0 && maxV - minV >= L) {
+        for (const c of line) {
+          if (board[c] !== 0) conflicts.add(c);
+        }
+      }
+    }
+  }
+
+  // 13. Palindrome violations
+  if (ctx.constraints.palindromes) {
+    for (const path of ctx.constraints.palindromes) {
+      const len = path.length;
+      for (let i = 0; i < Math.floor(len / 2); i++) {
+        const a = path[i];
+        const b = path[len - 1 - i];
+        if (board[a] !== 0 && board[b] !== 0 && board[a] !== board[b]) {
+          conflicts.add(a);
+          conflicts.add(b);
+        }
+      }
+    }
+  }
+
+  // 14. XV marks violations
+  if (ctx.constraints.xvMarks) {
+    for (const xv of ctx.constraints.xvMarks) {
+      const va = board[xv.a];
+      const vb = board[xv.b];
+      if (va !== 0 && vb !== 0) {
+        const target = xv.kind === 'V' ? 5 : 10;
+        if (va + vb !== target) {
+          conflicts.add(xv.a);
+          conflicts.add(xv.b);
+        }
+      }
+    }
+  }
+
+  // 15. Quadruple violations
+  if (ctx.constraints.quadruples) {
+    for (const q of ctx.constraints.quadruples) {
+      const qCells = [
+        q.r * size + q.c,
+        q.r * size + (q.c + 1),
+        (q.r + 1) * size + q.c,
+        (q.r + 1) * size + (q.c + 1),
+      ];
+      const needCnt = new Int8Array(maxD + 1);
+      for (const d of q.digits) needCnt[d]++;
+      let empties = 0;
+      for (const qc of qCells) {
+        const v = board[qc];
+        if (v === 0) empties++;
+        else if (needCnt[v] > 0) needCnt[v]--;
+      }
+      let remNeeded = 0;
+      for (let d = 1; d <= maxD; d++) remNeeded += needCnt[d];
+      if (remNeeded > empties) {
+        for (const qc of qCells) {
+          if (board[qc] !== 0) conflicts.add(qc);
+        }
+      }
+    }
+  }
+
+  // 16. Little Killer violations
+  if (ctx.constraints.littleKillers) {
+    for (const lk of ctx.constraints.littleKillers) {
+      if (evaluateLittleKillerClue(board, lk, maxD) === 'violated') {
+        for (const c of lk.cells) {
+          if (board[c] !== 0) conflicts.add(c);
+        }
+      }
+    }
+  }
+
   return conflicts;
 }
 
@@ -1416,11 +1866,27 @@ export function getRelatedHighlights(ctx: CompiledContext, cell: number): Relate
     for (const dc of DISJOINT_GROUPS[gid]) variantPeers.add(dc);
   } else if (ctx.variant === 'antiknight') {
     for (const kc of getKnightCells(cell, size)) variantPeers.add(kc);
+  } else if (ctx.variant === 'antiking') {
+    for (const dc of getKingDiagCells(cell, size)) variantPeers.add(dc);
+  } else if (ctx.variant === 'nonconsecutive') {
+    for (const oc of ctx.orthoAdj[cell]) variantPeers.add(oc);
   } else if (ctx.variant === 'killer' && ctx.cageOf[cell] >= 0 && ctx.constraints.killerCages) {
     for (const cc of ctx.constraints.killerCages[ctx.cageOf[cell]].cells) variantPeers.add(cc);
   } else if (ctx.variant === 'thermo' && ctx.constraints.thermos) {
     for (const { thermoIdx } of ctx.thermoOf[cell]) {
       for (const tc of ctx.constraints.thermos[thermoIdx]) variantPeers.add(tc);
+    }
+  } else if (ctx.variant === 'whisper' && ctx.constraints.whispers) {
+    for (const path of ctx.constraints.whispers) {
+      if (path.includes(cell)) for (const wc of path) variantPeers.add(wc);
+    }
+  } else if (ctx.variant === 'renban' && ctx.constraints.renbans) {
+    for (const rIdx of ctx.renbanOf[cell]) {
+      for (const rc of ctx.constraints.renbans[rIdx]) variantPeers.add(rc);
+    }
+  } else if (ctx.variant === 'palindrome' && ctx.constraints.palindromes) {
+    for (const path of ctx.constraints.palindromes) {
+      if (path.includes(cell)) for (const pc of path) variantPeers.add(pc);
     }
   } else if (ctx.variant === 'arrow' && ctx.constraints.arrows) {
     for (const aIdx of ctx.arrowBulbOf[cell]) {
@@ -1435,6 +1901,20 @@ export function getRelatedHighlights(ctx: CompiledContext, cell: number): Relate
     }
   } else if (ctx.variant === 'kropki') {
     for (const edge of ctx.kropkiAdj[cell]) variantPeers.add(edge.other);
+  } else if (ctx.variant === 'xv') {
+    for (const edge of ctx.xvAdj[cell]) variantPeers.add(edge.other);
+  } else if (ctx.variant === 'quadruple' && ctx.constraints.quadruples) {
+    for (const qIdx of ctx.quadOf[cell]) {
+      const q = ctx.constraints.quadruples[qIdx];
+      variantPeers.add(q.r * size + q.c);
+      variantPeers.add(q.r * size + (q.c + 1));
+      variantPeers.add((q.r + 1) * size + q.c);
+      variantPeers.add((q.r + 1) * size + (q.c + 1));
+    }
+  } else if (ctx.variant === 'littlekiller' && ctx.constraints.littleKillers) {
+    for (const lkIdx of ctx.littleKillerOf[cell]) {
+      for (const lc of ctx.constraints.littleKillers[lkIdx].cells) variantPeers.add(lc);
+    }
   } else if (ctx.variant === 'greater') {
     for (const edge of ctx.greaterAdj[cell]) variantPeers.add(edge.other);
   }

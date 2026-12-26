@@ -10,6 +10,7 @@ import type {
 } from '../core/types.ts';
 import {
   compileContext,
+  evaluateAllLittleKillerClues,
   evaluateAllSandwichClues,
   evaluateAllSkyscraperClues,
   findRuleConflicts,
@@ -201,6 +202,7 @@ export class BoardRenderer {
   private skyBottomEls: HTMLElement[] = [];
   private skyLeftEls: HTMLElement[] = [];
   private skyRightEls: HTMLElement[] = [];
+  private littleKillerEls: HTMLElement[] = [];
 
   private currentPuzzleId = '';
   private currentSize: GridSize = 9;
@@ -785,6 +787,7 @@ export class BoardRenderer {
     const viewSize = n * 100;
     const isSky = puzzle.variant === 'skyscraper';
     const isSandwich = puzzle.variant === 'sandwich';
+    const isLittleKiller = puzzle.variant === 'littlekiller';
 
     this.currentPuzzleId = puzzle.id;
     this.currentSize = n;
@@ -798,11 +801,13 @@ export class BoardRenderer {
       }
     }
 
-    this.container.classList.toggle('has-skyscraper', isSky);
+    this.container.classList.toggle('has-skyscraper', isSky || isLittleKiller);
+    this.container.classList.toggle('has-littlekiller', isLittleKiller);
     this.container.classList.toggle('has-sandwich', isSandwich);
     this.container.classList.toggle('is-composite-grid', isComposite);
     this.container.classList.toggle('is-mega12-grid', n === 12);
-    this.centerSlotEl.classList.toggle('has-skyscraper', isSky);
+    this.centerSlotEl.classList.toggle('has-skyscraper', isSky || isLittleKiller);
+    this.centerSlotEl.classList.toggle('has-littlekiller', isLittleKiller);
     this.centerSlotEl.classList.toggle('has-sandwich', isSandwich);
     this.boardStageEl.classList.toggle('is-composite-board', isComposite);
 
@@ -826,6 +831,7 @@ export class BoardRenderer {
     this.skyBottomEls = [];
     this.skyLeftEls = [];
     this.skyRightEls = [];
+    this.littleKillerEls = [];
 
     if (isSky && puzzle.constraints.skyscraper) {
       const sky = puzzle.constraints.skyscraper;
@@ -874,6 +880,50 @@ export class BoardRenderer {
         this.skyLeftEl.appendChild(lEl);
         this.skyTopEls.push(tEl);
         this.skyLeftEls.push(lEl);
+      }
+    } else if (isLittleKiller && puzzle.constraints.littleKillers) {
+      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      this.skyBottomEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+      this.skyRightEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+
+      const makeSlot = (): HTMLElement => {
+        const el = document.createElement('div');
+        el.className = 'sky-clue lk-clue';
+        return el;
+      };
+      for (let i = 0; i < n; i++) {
+        const tEl = makeSlot();
+        const bEl = makeSlot();
+        const lEl = makeSlot();
+        const rEl = makeSlot();
+        this.skyTopEl.appendChild(tEl);
+        this.skyBottomEl.appendChild(bEl);
+        this.skyLeftEl.appendChild(lEl);
+        this.skyRightEl.appendChild(rEl);
+        this.skyTopEls.push(tEl);
+        this.skyBottomEls.push(bEl);
+        this.skyLeftEls.push(lEl);
+        this.skyRightEls.push(rEl);
+      }
+
+      const dirArrow = (dr: 1 | -1, dc: 1 | -1): string =>
+        dr === 1 && dc === 1 ? '↘' : dr === 1 && dc === -1 ? '↙' : dr === -1 && dc === 1 ? '↗' : '↖';
+
+      for (const lk of puzzle.constraints.littleKillers) {
+        const target =
+          lk.edge === 'top'
+            ? this.skyTopEls[lk.index]
+            : lk.edge === 'bottom'
+              ? this.skyBottomEls[lk.index]
+              : lk.edge === 'left'
+                ? this.skyLeftEls[lk.index]
+                : this.skyRightEls[lk.index];
+        if (target) {
+          target.classList.add('has-clue');
+          target.innerHTML = `<span class="lk-num">${lk.sum}</span><span class="lk-arr">${dirArrow(lk.dr, lk.dc)}</span>`;
+          this.littleKillerEls.push(target);
+        }
       }
     }
 
@@ -1243,6 +1293,44 @@ export class BoardRenderer {
         this.underlaySvg.appendChild(svgEl('circle', { cx: bcx, cy: bcy, r: 34, class: 'svg-arrow-bulb' }));
       }
     }
+
+    if (puzzle.variant === 'whisper' && puzzle.constraints.whispers) {
+      for (const path of puzzle.constraints.whispers) {
+        if (path.length < 2) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-whisper-line' }));
+      }
+    }
+
+    if (puzzle.variant === 'renban' && puzzle.constraints.renbans) {
+      for (const path of puzzle.constraints.renbans) {
+        if (path.length < 2) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-renban-line' }));
+      }
+    }
+
+    if (puzzle.variant === 'palindrome' && puzzle.constraints.palindromes) {
+      for (const path of puzzle.constraints.palindromes) {
+        if (path.length < 2) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-palindrome-line' }));
+        const first = path[0];
+        const last = path[path.length - 1];
+        this.underlaySvg.appendChild(
+          svgEl('circle', { cx: (first % n) * 100 + 50, cy: Math.floor(first / n) * 100 + 50, r: 10, class: 'svg-palindrome-cap' })
+        );
+        this.underlaySvg.appendChild(
+          svgEl('circle', { cx: (last % n) * 100 + 50, cy: Math.floor(last / n) * 100 + 50, r: 10, class: 'svg-palindrome-cap' })
+        );
+      }
+    }
   }
 
   private renderStaticOverlay(session: GameSession): void {
@@ -1391,6 +1479,59 @@ export class BoardRenderer {
             : `${mx - 7},${my + 5} ${mx},${my - 5} ${mx + 7},${my + 5}`;
         }
         this.overlaySvg.appendChild(svgEl('polyline', { points: pts, class: 'svg-greater-chevron' }));
+      }
+    }
+
+    if (puzzle.variant === 'xv' && puzzle.constraints.xvMarks) {
+      for (const xv of puzzle.constraints.xvMarks) {
+        const mx = ((xv.a % n) + (xv.b % n)) * 50 + 50;
+        const my = (Math.floor(xv.a / n) + Math.floor(xv.b / n)) * 50 + 50;
+        this.overlaySvg.appendChild(svgEl('circle', { cx: mx, cy: my, r: 14, class: 'svg-xv-bg' }));
+        const txt = svgEl('text', {
+          x: mx,
+          y: my + 6.5,
+          'text-anchor': 'middle',
+          class: `svg-xv-text is-${xv.kind.toLowerCase()}`,
+        });
+        txt.textContent = xv.kind;
+        this.overlaySvg.appendChild(txt);
+      }
+    }
+
+    if (puzzle.variant === 'quadruple' && puzzle.constraints.quadruples) {
+      for (const q of puzzle.constraints.quadruples) {
+        const cx = (q.c + 1) * 100;
+        const cy = (q.r + 1) * 100;
+        this.overlaySvg.appendChild(svgEl('circle', { cx, cy, r: 23.5, class: 'svg-quad-circle' }));
+        if (q.digits.length <= 2) {
+          const txt = svgEl('text', {
+            x: cx,
+            y: cy + 5.5,
+            'text-anchor': 'middle',
+            class: 'svg-quad-text',
+          });
+          txt.textContent = q.digits.join(' ');
+          this.overlaySvg.appendChild(txt);
+        } else {
+          const topStr = q.digits.slice(0, 2).join(' ');
+          const botStr = q.digits.slice(2).join(' ');
+          const t1 = svgEl('text', {
+            x: cx,
+            y: cy - 2.5,
+            'text-anchor': 'middle',
+            class: 'svg-quad-text',
+          });
+          t1.textContent = topStr;
+          const t2 = svgEl('text', {
+            x: cx,
+            y: cy + 13.5,
+            'text-anchor': 'middle',
+            class: 'svg-quad-text',
+          });
+          t2.textContent = botStr;
+          this.overlaySvg.appendChild(t1);
+          this.overlaySvg.appendChild(t2);
+        }
       }
     }
   }
@@ -1910,6 +2051,13 @@ export class BoardRenderer {
         el.classList.toggle('is-satisfied', statuses.left[idx] === 'satisfied');
         el.classList.toggle('is-violated', showErr && statuses.left[idx] === 'violated');
       });
+    } else if (puzzle.variant === 'littlekiller' && puzzle.constraints.littleKillers) {
+      const statuses = evaluateAllLittleKillerClues(values, puzzle.constraints.littleKillers, maxD);
+      const showErr = errorCheckMode !== 'off';
+      this.littleKillerEls.forEach((el, idx) => {
+        el.classList.toggle('is-satisfied', statuses[idx] === 'satisfied');
+        el.classList.toggle('is-violated', showErr && statuses[idx] === 'violated');
+      });
     }
 
     this.renderQuickMarks(session);
@@ -2076,6 +2224,7 @@ export class BoardRenderer {
       if (isStdPeer) el.classList.add('is-peer');
       if (isVarPeer) el.classList.add('is-variant-peer');
       if (puzzle.variant === 'antiknight' && isVarPeer) el.classList.add('is-knight-peer');
+      if (puzzle.variant === 'antiking' && isVarPeer) el.classList.add('is-king-peer');
       if (puzzle.variant === 'windoku' && getWindokuWindowIndex(i) >= 0) el.classList.add('in-window');
       if (isSameVal) el.classList.add('is-same-digit');
       if (isHintEv) el.classList.add('is-hint-evidence');

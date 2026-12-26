@@ -37,6 +37,7 @@ function assert(cond: boolean, msg: string): void {
 }
 
 console.log(`=== 1. ${VARIANTS.length} Variants x 4 Difficulties (${VARIANTS.length * 4} Combinations) Verification ===`);
+assert(VARIANTS.length === 30, `Expected 30 total variants, got ${VARIANTS.length}`);
 
 let maxGenMs = 0;
 let totalGenMs = 0;
@@ -89,8 +90,26 @@ for (const v of VARIANTS) {
       assert(puzzle.size === 12 && puzzle.maxDigit === 12 && activeCount === 144, `${tag}: mega12 structure invalid`);
     } else if (v.id === 'twin') {
       assert(puzzle.size === 15 && activeCount === 153 && (puzzle.subgrids?.length ?? 0) === 2, `${tag}: twin expected 153 active cells, got ${activeCount}`);
+    } else if (v.id === 'staircase') {
+      assert(puzzle.size === 21 && activeCount === 225 && (puzzle.subgrids?.length ?? 0) === 3, `${tag}: staircase expected 225 active cells, got ${activeCount}`);
+    } else if (v.id === 'flower') {
+      assert(puzzle.size === 15 && activeCount === 189 && (puzzle.subgrids?.length ?? 0) === 5, `${tag}: flower expected 189 active cells, got ${activeCount}`);
+    } else if (v.id === 'sohei') {
+      assert(puzzle.size === 21 && activeCount === 288 && (puzzle.subgrids?.length ?? 0) === 4, `${tag}: sohei expected 288 active cells, got ${activeCount}`);
     } else if (v.id === 'samurai') {
       assert(puzzle.size === 21 && activeCount === 369 && (puzzle.subgrids?.length ?? 0) === 5, `${tag}: samurai expected 369 active cells, got ${activeCount}`);
+    } else if (v.id === 'whisper') {
+      assert((puzzle.constraints.whispers?.length ?? 0) >= 3, `${tag}: too few whisper lines`);
+    } else if (v.id === 'renban') {
+      assert((puzzle.constraints.renbans?.length ?? 0) >= 4, `${tag}: too few renban lines`);
+    } else if (v.id === 'palindrome') {
+      assert((puzzle.constraints.palindromes?.length ?? 0) >= 3, `${tag}: too few palindrome lines`);
+    } else if (v.id === 'xv') {
+      assert((puzzle.constraints.xvMarks?.length ?? 0) >= 12, `${tag}: too few XV marks`);
+    } else if (v.id === 'quadruple') {
+      assert((puzzle.constraints.quadruples?.length ?? 0) >= 8, `${tag}: too few quadruple clues`);
+    } else if (v.id === 'littlekiller') {
+      assert((puzzle.constraints.littleKillers?.length ?? 0) >= 8, `${tag}: too few little killer clues`);
     } else if (v.id === 'killer') {
       const cages = puzzle.constraints.killerCages ?? [];
       const covered = new Set<number>();
@@ -215,6 +234,10 @@ sSamurai.edgeScratchNotes['9,3'] = '14+9';
 sSamurai.edgeScratchNotes['-1,0'] = '27';
 sSamurai.jointNotes['12,12'] = { text: '9', color: 'green' };
 store.sessions.samurai = sSamurai;
+const pWhisper = generatePuzzle('whisper', 'intermediate', { seed: 'save-test-whisper' });
+const pSohei = generatePuzzle('sohei', 'beginner', { seed: 'save-test-sohei' });
+store.sessions.whisper = createFreshSession(pWhisper);
+store.sessions.sohei = createFreshSession(pSohei);
 addCompletionRecord(store, {
   id: 'rec-1',
   variant: 'classic',
@@ -281,6 +304,11 @@ if (decoded.ok) {
       decoded.store.sessions.samurai?.jointNotes['12,12']?.text === '9' &&
       decoded.store.sessions.samurai?.jointNotes['12,12']?.color === 'green',
     'Samurai 21x21 session, edgeScratchNotes or jointNotes lost after roundtrip'
+  );
+  assert(
+    Boolean(decoded.store.sessions.whisper?.puzzle.constraints.whispers?.length) &&
+      decoded.store.sessions.sohei?.puzzle.size === 21,
+    'New variant (whisper / sohei) session lost after roundtrip'
   );
   assert(getTopRecords(decoded.store, 'classic', 'beginner', 50).length === 1, 'Top record lost after roundtrip');
   assert(Boolean(decoded.store.dailyCompleted['2026-12-25']), 'Daily check-in lost after roundtrip');
@@ -391,7 +419,7 @@ assert(
   !forbiddenRuleUiWords.test(ruleSheetSource),
   'ruleSheet.ts must contain 100% pure gameplay rules with ZERO UI/system talk'
 );
-console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native dialogs/title/select, pure gameplay rules & 19 recommendedTools verified`);
+console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native dialogs/title/select, pure gameplay rules & ${VARIANTS.length} recommendedTools verified`);
 
 console.log(`\n========================================`);
 console.log(`TOTAL ASSERTIONS: ${passed} passed, ${failed} failed`);

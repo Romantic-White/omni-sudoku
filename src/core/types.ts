@@ -3,6 +3,9 @@ export type VariantId =
   | 'mini6'
   | 'mega12'
   | 'twin'
+  | 'staircase'
+  | 'flower'
+  | 'sohei'
   | 'samurai'
   | 'classic'
   | 'diagonal'
@@ -10,16 +13,24 @@ export type VariantId =
   | 'windoku'
   | 'disjoint'
   | 'antiknight'
-  | 'killer'
-  | 'skyscraper'
-  | 'sandwich'
+  | 'antiking'
+  | 'nonconsecutive'
+  | 'whisper'
+  | 'renban'
+  | 'palindrome'
   | 'thermo'
   | 'arrow'
   | 'kropki'
   | 'oddeven'
-  | 'greater';
+  | 'greater'
+  | 'killer'
+  | 'littlekiller'
+  | 'xv'
+  | 'quadruple'
+  | 'skyscraper'
+  | 'sandwich';
 
-export type VariantCategory = 'size' | 'composite' | 'region' | 'logic';
+export type VariantCategory = 'classic' | 'composite' | 'region' | 'lines' | 'math';
 
 export type GridSize = 4 | 6 | 9 | 12 | 15 | 21;
 
@@ -139,6 +150,38 @@ export interface ArrowSpec {
   stem: number[];
 }
 
+export interface XvMark {
+  /** First cell index (smaller index) */
+  a: number;
+  /** Second orthogonally adjacent cell index (larger index) */
+  b: number;
+  /** 'V' means a + b = 5, 'X' means a + b = 10 */
+  kind: 'V' | 'X';
+}
+
+export interface QuadrupleClue {
+  /** Top-left cell row (0..size-2) of the 2x2 quad */
+  r: number;
+  /** Top-left cell col (0..size-2) of the 2x2 quad */
+  c: number;
+  /** Required sorted multiset of 2..4 digits appearing among the 4 surrounding cells */
+  digits: number[];
+}
+
+export interface LittleKillerClue {
+  /** Outer edge where clue sits */
+  edge: 'top' | 'bottom' | 'left' | 'right';
+  /** Slot index along that edge (0..size-1) */
+  index: number;
+  /** Diagonal step direction pointing inward */
+  dr: 1 | -1;
+  dc: 1 | -1;
+  /** Target sum along the entire diagonal (digits may repeat) */
+  sum: number;
+  /** Ordered cell indices along that diagonal */
+  cells: number[];
+}
+
 export interface PuzzleConstraints {
   /** Jigsaw region id (0..8) for each cell (length 81) */
   jigsawRegions?: number[];
@@ -158,6 +201,18 @@ export interface PuzzleConstraints {
   skyscraper?: SkyscraperClues;
   /** Sandwich outside between-1-and-9 sum clues */
   sandwich?: SandwichClues;
+  /** German Whispers: ordered paths where adjacent cells differ by >= 5 */
+  whispers?: number[][];
+  /** Renban: ordered paths containing distinct consecutive digits in any order */
+  renbans?: number[][];
+  /** Palindrome: ordered paths that read identically forwards & backwards */
+  palindromes?: number[][];
+  /** XV marks: V (sum 5) and X (sum 10) between adjacent cells */
+  xvMarks?: XvMark[];
+  /** Quadruple intersection circles listing digits required in surrounding 4 cells */
+  quadruples?: QuadrupleClue[];
+  /** Little Killer outer diagonal sum clues */
+  littleKillers?: LittleKillerClue[];
 }
 
 export interface PuzzleData {

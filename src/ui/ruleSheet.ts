@@ -214,6 +214,115 @@ const RULE_SPECS: Record<VariantId, VariantRuleSpec> = {
     },
   },
 
+  staircase: {
+    specs: ['21×21 三连盘', '填入 1~9', '三座 9×9 斜梯连体'],
+    cards: [
+      {
+        icon: '⬕',
+        label: '三座标准九宫盘',
+        html: `左上、中盘与右下共 ${pill('三座 9×9 数独')}，每座盘面内部各自 1~9 不重复。`,
+      },
+      {
+        icon: '❖',
+        label: '两处交汇宫串联',
+        html: `中盘与左上盘、右下盘各自 ${pill('共享 1 个 3×3 交汇宫', 'amber')}，串联整条斜向通道。`,
+      },
+    ],
+    caption: '跨过交汇宫后，三座子盘的行与列互不干扰',
+    tips: [
+      '优先从左上或右下已知数较多的端点盘推进，把关键数字送进交汇宫。',
+      '交汇宫里的数字同时受相邻两座子盘约束，往往最先产生唯一余数。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const drawSq = (x: number, y: number, cls: string) =>
+        `<rect x="${x}" y="${y}" width="38" height="38" rx="3" class="rd-cell ${cls}"/><rect x="${x}" y="${y}" width="38" height="38" rx="3" class="rd-frame-thick"/>`;
+      out += drawSq(16, 8, 'rd-fill-blue');
+      out += drawSq(42, 30, 'rd-fill-jade');
+      out += drawSq(68, 52, 'rd-fill-blue');
+      out += `<rect x="42" y="30" width="12" height="16" class="rd-cell rd-fill-amber"/><rect x="42" y="30" width="12" height="16" class="rd-frame-accent"/>`;
+      out += `<rect x="68" y="52" width="12" height="16" class="rd-cell rd-fill-amber"/><rect x="68" y="52" width="12" height="16" class="rd-frame-accent"/>`;
+      out += `<text x="124" y="34" class="rd-note-bold">三座 9×9 斜梯串联</text>`;
+      out += `<text x="124" y="54" class="rd-note-amber">★ 两处交汇 3×3 宫</text>`;
+      out += `<text x="124" y="74" class="rd-note-muted">每座子盘独立 1~9 不重</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  flower: {
+    specs: ['15×15 五连盘', '填入 1~9', '十字花瓣五连'],
+    cards: [
+      {
+        icon: '✿',
+        label: '五座紧密重叠九宫盘',
+        html: `中心 9×9 与上、下、左、右四座花瓣 ${pill('共五座 9×9 数独')}，各自满足 1~9 不重复。`,
+      },
+      {
+        icon: '❖',
+        label: '共享大面积交叠区',
+        html: `每座花瓣盘与中心盘 ${pill('共享 6 个 3×3 宫', 'amber')}，外露 3×9 花瓣边受中心强力牵制。`,
+      },
+    ],
+    caption: '中心 9×9 棋盘的任意改动都会同时影响上下左右四座花瓣盘',
+    tips: [
+      '先从中心 9×9 棋盘破局，中心每确定一个数，外围两座花瓣盘的行列同时被排除。',
+      '四瓣外露的 3 格宽条带与中心盘互补，经常可直接做整行/整列唯余。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      out += `<rect x="44" y="8" width="42" height="80" rx="4" class="rd-cell rd-fill-blue"/>`;
+      out += `<rect x="25" y="27" width="80" height="42" rx="4" class="rd-cell rd-fill-jade"/>`;
+      out += `<rect x="44" y="27" width="42" height="42" rx="3" class="rd-cell rd-fill-amber"/>`;
+      out += `<rect x="44" y="8" width="42" height="80" rx="4" class="rd-frame-thick"/>`;
+      out += `<rect x="25" y="27" width="80" height="42" rx="4" class="rd-frame-thick"/>`;
+      out += `<rect x="44" y="27" width="42" height="42" rx="3" class="rd-frame-accent"/>`;
+      out += `<text x="122" y="34" class="rd-note-bold">五座 9×9 十字花瓣</text>`;
+      out += `<text x="122" y="54" class="rd-note-amber">★ 中心与四瓣深度重叠</text>`;
+      out += `<text x="122" y="74" class="rd-note-muted">每座 9×9 独立 1~9 不重</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  sohei: {
+    specs: ['21×21 四连环', '填入 1~9', '镂空 3×3 天井'],
+    cards: [
+      {
+        icon: '❖',
+        label: '四座环形九宫盘',
+        html: `上、左、右、下四座 ${pill('9×9 数独')} 首尾相接围成菱形环，各自 1~9 不重复。`,
+      },
+      {
+        icon: '□',
+        label: '四角共享 · 正中镂空',
+        html: `相邻两盘 ${pill('共享 4 个交汇 3×3 宫', 'amber')}，正中央留出空白的 3×3 镂空天井。`,
+      },
+    ],
+    caption: '四盘首尾成环互相牵制，中央 3×3 天井无需填数',
+    tips: [
+      '顺时针逐盘推进，把外围盘解出的数字送入 4 个交汇 3×3 宫。',
+      '遇到某盘卡壳时转向相邻子盘，从另一侧交汇宫反向破局。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const sq = (x: number, y: number, cls: string) =>
+        `<rect x="${x}" y="${y}" width="34" height="34" rx="3" class="rd-cell ${cls}"/><rect x="${x}" y="${y}" width="34" height="34" rx="3" class="rd-frame-thick"/>`;
+      out += sq(48, 8, 'rd-fill-blue');
+      out += sq(26, 30, 'rd-fill-jade');
+      out += sq(70, 30, 'rd-fill-jade');
+      out += sq(48, 52, 'rd-fill-blue');
+      // 4 shared overlaps
+      for (const [x, y] of [[48, 30], [70, 30], [48, 52], [70, 52]]) {
+        out += `<rect x="${x}" y="${y}" width="12" height="12" class="rd-cell rd-fill-amber"/><rect x="${x}" y="${y}" width="12" height="12" class="rd-frame-accent"/>`;
+      }
+      // Hollow center courtyard
+      out += `<rect x="60" y="42" width="10" height="10" class="rd-cell"/>`;
+      out += `<text x="122" y="34" class="rd-note-bold">四座 9×9 菱形连环</text>`;
+      out += `<text x="122" y="54" class="rd-note-amber">★ 4 处交汇宫 · 中央镂空</text>`;
+      out += `<text x="122" y="74" class="rd-note-muted">四盘首尾相连各自不重</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
   samurai: {
     specs: ['21×21 五连盘', '填入 1~9', '五座 9×9 十字连体'],
     cards: [
@@ -537,6 +646,315 @@ const RULE_SPECS: Record<VariantId, VariantRuleSpec> = {
       out += `<text x="108" y="35" class="rd-note-bold">中心填 5，日字格禁填 5</text>`;
       out += `<text x="108" y="55" class="rd-note-amber">× 处 8 格均不可为 5</text>`;
       out += `<text x="108" y="75" class="rd-note-muted">横 2 竖 1 或 横 1 竖 2</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  antiking: {
+    specs: ['9×9 棋盘', '填入 1~9', '八方向紧邻排重'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: '♔',
+        label: '王步八邻不重复',
+        html: `任意一格周围 ${pill('八个紧邻格（含 4 个斜对角）', 'amber')} 均不可填入相同数字。`,
+      },
+    ],
+    caption: '跨宫边界的斜对角紧邻格特别容易产生意外排除',
+    tips: [
+      '重点留意 3×3 宫交界处的四个角格：填入数字后会顺势封锁对角相邻宫的角格。',
+      '当某数字在相邻宫的边线上仅剩两格且彼此斜邻另一宫的角格时，常可一举锁死。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 22;
+      const oy = 14;
+      const s = 22;
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const isMid = r === 1 && c === 1;
+          out += svgCell(ox + c * s, oy + r * s, s, s, isMid ? '6' : '×', isMid ? 'rd-fill-accent' : 'rd-fill-amber', isMid ? '' : 'rd-digit-warn');
+        }
+      }
+      out += `<rect x="${ox}" y="${oy}" width="${s * 3}" height="${s * 3}" rx="4" class="rd-frame-thick"/>`;
+      out += `<text x="104" y="34" class="rd-note-bold">中心填 6，八邻禁填 6</text>`;
+      out += `<text x="104" y="54" class="rd-note-amber">上下左右 + 四斜角排重</text>`;
+      out += `<text x="104" y="74" class="rd-note-muted">跨越宫线同样生效</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  nonconsecutive: {
+    specs: ['9×9 棋盘', '填入 1~9', '相邻禁连号'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: '⫰',
+        label: '正交两格差不为 1',
+        html: `上下左右共享格边的任意两格 ${pill('不可填连续数字', 'amber')}（例如 5 旁边不能填 4 或 6）。`,
+      },
+    ],
+    caption: '斜对角相邻的格子允许连号，仅上下左右正交邻格受限',
+    tips: [
+      '数字 1 只排斥 2、数字 9 只排斥 8，而中间数字（2~8）会同时排斥上下左右邻格的两个数。',
+      '宫内中心格与同宫 4 个边中格正交相邻，如果某两格只剩相邻两数（如 4、5），可迅速消去其共邻格。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 22;
+      const oy = 14;
+      const s = 22;
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const isMid = r === 1 && c === 1;
+          const isOrtho = Math.abs(r - 1) + Math.abs(c - 1) === 1;
+          out += svgCell(
+            ox + c * s,
+            oy + r * s,
+            s,
+            s,
+            isMid ? '5' : isOrtho ? '≠4,6' : '',
+            isMid ? 'rd-fill-accent' : isOrtho ? 'rd-fill-amber' : '',
+            isOrtho ? 'rd-mini-lbl' : ''
+          );
+        }
+      }
+      out += `<rect x="${ox}" y="${oy}" width="${s * 3}" height="${s * 3}" rx="4" class="rd-frame-thick"/>`;
+      out += `<text x="104" y="34" class="rd-note-bold">中心填 5，四邻禁填 4 与 6</text>`;
+      out += `<text x="104" y="54" class="rd-note-amber">上下左右两数之差 ≠ 1</text>`;
+      out += `<text x="104" y="74" class="rd-note-muted">斜对角邻格允许连续</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  whisper: {
+    specs: ['9×9 棋盘', '填入 1~9', '绿线差 ≥ 5'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: '〰',
+        label: '相邻格差值 ≥ 5',
+        html: `沿翠绿折线任意相邻两格 ${pill('差值至少为 5', 'jade')}；线上高数(6~9)与低数(1~4)交替，${pill('绝不含 5', 'amber')}。`,
+      },
+    ],
+    caption: '4 旁边只能接 9，6 旁边只能接 1，是非常强力的突破口',
+    tips: [
+      '耳语线上永远不会出现 5，且高低数严格交替（小-大-小-大），可把整条线一分为二判断奇偶段。',
+      '4 只能连 9、6 只能连 1；因此 4 和 6 几乎不可能出现在长耳语线中间需要连两个不同邻格的位置！',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 28;
+      const s = 32;
+      for (let i = 0; i < 4; i++) out += svgCell(ox + i * s, oy, s, s, '', '');
+      out += `<line x1="${ox + 16}" y1="${oy + 16}" x2="${ox + 3 * s + 16}" y2="${oy + 16}" class="rd-whisper-line"/>`;
+      ['2', '8', '3', '9'].forEach((v, i) => {
+        out += `<text x="${ox + i * s + 16}" y="${oy + 21}" text-anchor="middle" class="rd-digit">${v}</text>`;
+      });
+      out += `<text x="154" y="36" class="rd-note-bold">绿线相邻两格差 ≥ 5</text>`;
+      out += `<text x="154" y="56" class="rd-note-jade">✓ 2↔8(差6) · 8↔3(差5)</text>`;
+      out += `<text x="154" y="76" class="rd-note-amber">高低数交替 · 禁填 5</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  renban: {
+    specs: ['9×9 棋盘', '填入 1~9', '紫线无序连续'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: '∿',
+        label: '无序连续整数集',
+        html: `每条紫红彩带线上的数字 ${pill('不可重复', 'amber')}，且合在一起恰好是一组 ${pill('不间断连续整数', 'accent')}（顺序不限）。`,
+      },
+    ],
+    caption: '例如 4 格彩带填 5-3-6-4 合法（排序后为 3,4,5,6），填 2-4-5-6 非法',
+    tips: [
+      '长度为 L 的彩带若已填数字 X，则线上其余格都必须落在 [X−L+1, X+L−1] 区间内。',
+      '彩带越长越必含中间数字（如 5 格彩带必含 5，6 格必含 4 和 5），可直接用来定位 5！',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 28;
+      const s = 32;
+      for (let i = 0; i < 4; i++) out += svgCell(ox + i * s, oy, s, s, '', '');
+      out += `<line x1="${ox + 16}" y1="${oy + 16}" x2="${ox + 3 * s + 16}" y2="${oy + 16}" class="rd-renban-line"/>`;
+      ['5', '3', '6', '4'].forEach((v, i) => {
+        out += `<text x="${ox + i * s + 16}" y="${oy + 21}" text-anchor="middle" class="rd-digit">${v}</text>`;
+      });
+      out += `<text x="154" y="36" class="rd-note-bold">紫线组成连续整数</text>`;
+      out += `<text x="154" y="56" class="rd-note-accent">✓ {5,3,6,4} = 3~6 连续</text>`;
+      out += `<text x="154" y="76" class="rd-note-muted">顺序任意，线内不可重复</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  palindrome: {
+    specs: ['9×9 棋盘', '填入 1~9', '灰线首尾对称'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: '⇄',
+        label: '正读倒读完全相同',
+        html: `沿着银蓝回文镜线，从两头向中心对应位置的数字 ${pill('完全对称相等', 'blue')}。`,
+      },
+    ],
+    caption: '首格 = 尾格，第 2 格 = 倒数第 2 格，以此类推',
+    tips: [
+      '对称位置必须填同一个数：把两格各自能看到的排除数合并起来，候选范围瞬间减半！',
+      '一旦回文线某端确定数字，立刻在另一端镜像格填上同一个数。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 28;
+      const s = 26;
+      for (let i = 0; i < 5; i++) out += svgCell(ox + i * s, oy, s, s, '', i === 0 || i === 4 ? 'rd-fill-blue' : i === 1 || i === 3 ? 'rd-fill-jade' : '');
+      out += `<line x1="${ox + 13}" y1="${oy + 13}" x2="${ox + 4 * s + 13}" y2="${oy + 13}" class="rd-pal-line"/>`;
+      ['4', '7', '2', '7', '4'].forEach((v, i) => {
+        out += `<text x="${ox + i * s + 13}" y="${oy + 18}" text-anchor="middle" class="rd-digit">${v}</text>`;
+      });
+      out += `<text x="154" y="36" class="rd-note-bold">正读倒读完全对称</text>`;
+      out += `<text x="154" y="56" class="rd-note-blue">✓ 4 - 7 - 2 - 7 - 4</text>`;
+      out += `<text x="154" y="76" class="rd-note-muted">两端对称格数字必相等</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  xv: {
+    specs: ['9×9 棋盘', '填入 1~9', 'V=5 · X=10'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: 'Ⅹ',
+        label: 'V 和为 5 · X 和为 10',
+        html: `格边标 ${pill('V', 'jade')} 的两格之和等于 5（1+4 / 2+3）；标 ${pill('X', 'accent')} 的两格之和等于 10（1+9 / 2+8 / 3+7 / 4+6）。`,
+      },
+    ],
+    caption: '标 V 的两格只能是 1~4；标 X 的两格绝不可能出现 5',
+    tips: [
+      '宫内若出现多个 V 标记，会迅速把 1、2、3、4 四个小数全部占满并锁定！',
+      '同一格如果同时挨着 V 和 X，它必然属于 {1,2,3,4}，顺带把 X 的另一端锁定在 {6,7,8,9}。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      // V pair
+      out += svgCell(18, 14, 30, 30, '2', 'rd-fill-jade');
+      out += svgCell(48, 14, 30, 30, '3', 'rd-fill-jade');
+      out += `<circle cx="48" cy="29" r="8" class="rd-cell"/>`;
+      out += `<text x="48" y="33" text-anchor="middle" class="rd-note-jade">V</text>`;
+      out += `<text x="90" y="34" class="rd-note-bold">V：两格相加 = 5（2 + 3）</text>`;
+      // X pair
+      out += svgCell(18, 52, 30, 30, '4', 'rd-fill-accent');
+      out += svgCell(48, 52, 30, 30, '6', 'rd-fill-accent');
+      out += `<circle cx="48" cy="67" r="8" class="rd-cell"/>`;
+      out += `<text x="48" y="71" text-anchor="middle" class="rd-note-accent">X</text>`;
+      out += `<text x="90" y="72" class="rd-note-accent">X：两格相加 = 10（4 + 6）</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  quadruple: {
+    specs: ['9×9 棋盘', '填入 1~9', '交点圆必含数'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: '⊕',
+        label: '周围四格必含圈内数',
+        html: `四格交点白圆内列出的每一个数字，都必须出现在 ${pill('紧邻该交点的四个格子里', 'blue')}（出现几次即至少填几次）。`,
+      },
+    ],
+    caption: '跨宫交点圆内允许出现重复数字（分居不同行列宫的对角格）',
+    tips: [
+      '标有 4 个数字的交点圆直接决定了周围四格的全部数字集合，把宫内其余格的这些数字统统排除！',
+      '若交点圆里某数字已无处可放、只剩四格之一合法，则可直接落子。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 22;
+      const oy = 14;
+      const s = 34;
+      out += svgCell(ox, oy, s, s, '1', 'rd-fill-blue');
+      out += svgCell(ox + s, oy, s, s, '8', 'rd-fill-blue');
+      out += svgCell(ox, oy + s, s, s, '4', 'rd-fill-blue');
+      out += svgCell(ox + s, oy + s, s, s, '6', 'rd-fill-blue');
+      out += `<circle cx="${ox + s}" cy="${oy + s}" r="14" class="rd-quad-circle"/>`;
+      out += `<text x="${ox + s}" y="${oy + s - 1}" text-anchor="middle" class="rd-quad-mini">1 4</text>`;
+      out += `<text x="${ox + s}" y="${oy + s + 9}" text-anchor="middle" class="rd-quad-mini">8</text>`;
+      out += `<text x="108" y="34" class="rd-note-bold">交点圆内含 1、4、8</text>`;
+      out += `<text x="108" y="54" class="rd-note-blue">✓ 周围四格全包含 1、4、8</text>`;
+      out += `<text x="108" y="74" class="rd-note-muted">第 4 格为其他任意合法数</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  littlekiller: {
+    specs: ['9×9 棋盘', '填入 1~9', '盘外斜线和'],
+    cards: [
+      {
+        icon: '⊞',
+        label: '标准数独规则',
+        html: `每行、每列、每个 3×3 宫内 ${pill('1~9 不重复')}。`,
+      },
+      {
+        icon: '↘',
+        label: '斜线之和（允许重数）',
+        html: `盘外带斜向箭头的数字等于 ${pill('沿箭头方向整条对角线之和', 'amber')}，${pill('斜线上允许相同数字重复', 'jade')}。`,
+      },
+    ],
+    caption: '与杀手数独不同，小杀手斜线只管总和，只要不违反行列宫即可重复填同数',
+    tips: [
+      '先找 2~3 格的短斜线极值（如 2 格=18 必为 9+9，2 格=2 必为 1+1，3 格=26 必为 9+9+8）！',
+      '记住同一斜线上只要跨不同行列宫就能重复填相同数字，别误按“不重复”排掉了正解。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      out += `<text x="18" y="22" text-anchor="middle" class="rd-clue-big">14</text>`;
+      out += `<text x="31" y="25" class="rd-note-accent">↘</text>`;
+      const ox = 36;
+      const oy = 18;
+      const s = 22;
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const onD = r === c;
+          const v = r === 0 && c === 0 ? '4' : r === 1 && c === 1 ? '6' : r === 2 && c === 2 ? '4' : '';
+          out += svgCell(ox + c * s, oy + r * s, s, s, v, onD ? 'rd-fill-amber' : '');
+        }
+      }
+      out += `<rect x="${ox}" y="${oy}" width="${s * 3}" height="${s * 3}" rx="3" class="rd-frame-thick"/>`;
+      out += `<text x="116" y="34" class="rd-note-bold">沿 ↘ 整条斜线求和 = 14</text>`;
+      out += `<text x="116" y="54" class="rd-note-amber">✓ 4 + 6 + 4 = 14</text>`;
+      out += `<text x="116" y="74" class="rd-note-jade">斜线上允许数字重复</text>`;
       return out + SVG_CLOSE;
     },
   },

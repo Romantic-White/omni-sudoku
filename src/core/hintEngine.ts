@@ -3,6 +3,7 @@ import {
   compileContext,
   DISJOINT_GROUPS,
   getDisjointGroupIndex,
+  getKingDiagCells,
   getKnightCells,
   getLegalMask,
   getWindokuWindowIndex,
@@ -201,6 +202,106 @@ export function findTeachingHint(puzzle: PuzzleData, values: readonly number[]):
           title: '无马步排除',
           explanation: `${pos}的象棋“日”字步关联格中已有若干数字阻挡了其他候选，再结合行列宫排除，此处只能填 ${sym}。`,
           evidenceCells: kEv,
+        };
+      }
+
+      if (variant === 'antiking') {
+        const kEv = getKingDiagCells(cell, size).filter((x) => values[x] !== 0);
+        return {
+          cell,
+          digit,
+          technique: 'antiking-single',
+          title: '无王步排除',
+          explanation: `${pos}周围八方向紧邻格（含斜角一步）不能填相同数字，结合行列宫排除，此处唯一可填 ${sym}。`,
+          evidenceCells: kEv,
+        };
+      }
+
+      if (variant === 'nonconsecutive') {
+        const nEv = ctx.orthoAdj[cell].filter((x) => values[x] !== 0);
+        return {
+          cell,
+          digit,
+          technique: 'nonconsecutive-single',
+          title: '无相邻连号排除',
+          explanation: `${pos}与上下左右相邻格不能填连续数字（差值不可为 1），结合行列宫排除后仅剩 ${sym}。`,
+          evidenceCells: nEv,
+        };
+      }
+
+      if (variant === 'whisper' && ctx.whisperAdj[cell].length > 0) {
+        return {
+          cell,
+          digit,
+          technique: 'whisper-single',
+          title: '耳语线差值推演',
+          explanation: `翠绿耳语线上相邻两格相差至少为 5（且不可为 5），结合线邻格与行列宫排除，${pos}只能填 ${sym}。`,
+          evidenceCells: ctx.whisperAdj[cell],
+        };
+      }
+
+      if (variant === 'renban' && ctx.renbanOf[cell].length > 0 && constraints.renbans) {
+        const line = constraints.renbans[ctx.renbanOf[cell][0]];
+        return {
+          cell,
+          digit,
+          technique: 'renban-single',
+          title: '连续彩带区间推演',
+          explanation: `紫色彩带线上的 ${line.length} 格须构成不重复的连续整数区间，结合线上已知数与行列宫排除，${pos}必为 ${sym}。`,
+          evidenceCells: line.filter((x) => x !== cell),
+        };
+      }
+
+      if (variant === 'palindrome' && ctx.palindromeMirrors[cell].length > 0) {
+        return {
+          cell,
+          digit,
+          technique: 'palindrome-single',
+          title: '回文镜线对称推演',
+          explanation: `银蓝回文镜线首尾对称位置数字必须完全相同，结合对称格约束与行列宫排除，${pos}必为 ${sym}。`,
+          evidenceCells: ctx.palindromeMirrors[cell],
+        };
+      }
+
+      if (variant === 'xv' && ctx.xvAdj[cell].length > 0) {
+        const ev = ctx.xvAdj[cell].map((e) => e.other);
+        return {
+          cell,
+          digit,
+          technique: 'xv-single',
+          title: 'XV 和约束推演',
+          explanation: `根据${pos}相邻的 V（和为 5）/ X（和为 10）标记与行列宫排除，此处唯一可填 ${sym}。`,
+          evidenceCells: ev,
+        };
+      }
+
+      if (variant === 'quadruple' && ctx.quadOf[cell].length > 0 && constraints.quadruples) {
+        const q = constraints.quadruples[ctx.quadOf[cell][0]];
+        const qCells = [
+          q.r * size + q.c,
+          q.r * size + (q.c + 1),
+          (q.r + 1) * size + q.c,
+          (q.r + 1) * size + (q.c + 1),
+        ];
+        return {
+          cell,
+          digit,
+          technique: 'quadruple-single',
+          title: '四格交点圆推演',
+          explanation: `交点圆圈要求周围四格包含数字「${q.digits.join(' ')}」，结合其余三格与行列宫排除，${pos}只能填 ${sym}。`,
+          evidenceCells: qCells.filter((x) => x !== cell),
+        };
+      }
+
+      if (variant === 'littlekiller' && ctx.littleKillerOf[cell].length > 0 && constraints.littleKillers) {
+        const lk = constraints.littleKillers[ctx.littleKillerOf[cell][0]];
+        return {
+          cell,
+          digit,
+          technique: 'littlekiller-single',
+          title: '小杀手斜线和推演',
+          explanation: `沿盘外标注目标和为 ${lk.sum} 的斜线核算余数，再结合行列宫排除，${pos}唯一可填 ${sym}。`,
+          evidenceCells: lk.cells.filter((x) => x !== cell),
         };
       }
 
