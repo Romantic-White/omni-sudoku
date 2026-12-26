@@ -24,7 +24,6 @@ import {
   DIFFICULTIES,
   DIFFICULTY_MAP,
   formatSymbol,
-  getColLabel,
   getDailyChallengeSpec,
   getPuzzleMaxDigit,
   getTodayDateString,
@@ -37,10 +36,8 @@ import {
   compileContext,
   findRuleConflicts,
   getLegalMask,
-  popcount,
   validateCompletedBoard,
 } from '../core/solver.ts';
-import { getKillerCombinations } from '../core/killerCombos.ts';
 import { findTeachingHint } from '../core/hintEngine.ts';
 import {
   addCompletionRecord,
@@ -68,7 +65,7 @@ const MAX_MARGIN_NOTE_LEN = 18;
 const ZOOM_MIN = 0.45;
 const ZOOM_MAX = 2.6;
 
-type LandscapeTabId = 'input' | 'candidates' | 'highlight' | 'cellColor' | 'candColor' | 'drawing' | 'calc45';
+type LandscapeTabId = 'input' | 'candidates' | 'highlight' | 'cellColor' | 'drawing' | 'calc45';
 
 const CELL_SWATCHES = [
   { id: 1, name: '天青蓝' },
@@ -80,17 +77,6 @@ const CELL_SWATCHES = [
   { id: 7, name: '嫩芽绿' },
   { id: 8, name: '奶油黄' },
   { id: 9, name: '雾雅灰' },
-] as const;
-
-const CAND_SWATCHES = [
-  { id: 1, name: '朱红' },
-  { id: 2, name: '钴蓝' },
-  { id: 3, name: '翠绿' },
-  { id: 4, name: '琥珀' },
-  { id: 5, name: '紫罗兰' },
-  { id: 6, name: '湖青' },
-  { id: 7, name: '玫粉' },
-  { id: 8, name: '深褐' },
 ] as const;
 
 const INK_COLORS: ReadonlyArray<{ id: DrawInkColor; name: string }> = [
@@ -240,21 +226,16 @@ export class OmniSudokuApp {
   private virtualCtrlMode = false;
 
   private activeMarginNote: ActiveMarginNote | null = null;
-  private lockedDigit = 1;
-  /** Primary keyboard entry mode (value / center / corner / color / cand-color) */
+  /** Primary keyboard entry mode (value / center / corner / color) */
   private entryMode: EntryMode = 'value';
-  /** Candidate pad sub-mode ('center' 3x3 vs 'corner' Snyder) */
+  /** Candidate pad sub-mode ('center' vs 'corner') */
   private candPadKind: 'center' | 'corner' = 'center';
   private activeCellColor = 1;
-  private activeCandColor = 1;
   private activeDrawTool: DrawToolId | null = null;
   private activeDrawColor: DrawInkColor = 'blue';
   private activeMarkColor: DrawInkColor = 'blue';
   private highlightedDigits = new Set<number>();
-  private highlightBivalue = false;
-  private calcReverseMode = false;
-  private calcCustomTotal = '';
-  private calcEliminated = new Set<string>();
+  private calcMinuend = '';
   private activeHint: HintResult | null = null;
   private paused = false;
   private timerHandle: number | null = null;
@@ -263,6 +244,8 @@ export class OmniSudokuApp {
   private assistMenuOpen = false;
   private dragPaintValue: number | null = null;
   private ctrlDragAction: 'add' | 'remove' | null = null;
+  private normalDragStartCell = -1;
+  private normalDragTriggered = false;
   private edgeWallDragAdd = true;
 
   // Giant Canvas Pan/Zoom + Draggable Floating Tool Window + Landscape Rail state
@@ -312,7 +295,6 @@ export class OmniSudokuApp {
   private landscapeRailEl!: HTMLElement;
   private numpadMobileEl!: HTMLElement;
   private modeSwitchMobileEl!: HTMLElement;
-  private directionBtnMobileEl!: HTMLButtonElement;
   private ctrlBtnMobileEl!: HTMLButtonElement;
   private toolRowMobileEl!: HTMLElement;
   private contextStripMobileEl!: HTMLElement;
@@ -451,7 +433,6 @@ export class OmniSudokuApp {
         <!-- Mobile Portrait Bottom Dock -->
         <section class="mobile-dock">
           <div class="mobile-mode-row">
-            <button type="button" class="direction-toggle compact" id="mobile-dir-btn"></button>
             <button type="button" class="multi-toggle-btn compact" id="mobile-ctrl-btn" aria-pressed="false">Ctrl框选</button>
             <div class="entry-mode-tabs compact" id="mobile-entry-modes"></div>
           </div>
@@ -484,7 +465,6 @@ export class OmniSudokuApp {
     this.landscapeRailEl = this.q('#landscape-rail');
     this.numpadMobileEl = this.q('#mobile-numpad');
     this.modeSwitchMobileEl = this.q('#mobile-entry-modes');
-    this.directionBtnMobileEl = this.q('#mobile-dir-btn') as HTMLButtonElement;
     this.ctrlBtnMobileEl = this.q('#mobile-ctrl-btn') as HTMLButtonElement;
     this.toolRowMobileEl = this.q('#mobile-tool-row');
     this.contextStripMobileEl = this.q('#mobile-context-strip');
@@ -545,7 +525,6 @@ export class OmniSudokuApp {
     this.pauseBtnDesktopEl.addEventListener('click', () => this.togglePause());
     this.pauseBtnMobileEl.addEventListener('click', () => this.togglePause());
 
-    this.directionBtnMobileEl.addEventListener('click', () => this.toggleInputDirection());
     this.ctrlBtnMobileEl.addEventListener('click', () => this.toggleVirtualCtrlMode());
 
     this.bindCanvasPanZoom();
@@ -779,6 +758,8 @@ export class OmniSudokuApp {
     window.addEventListener('pointerup', () => {
       this.dragPaintValue = null;
       this.ctrlDragAction = null;
+      this.normalDragStartCell = -1;
+      this.normalDragTriggered = false;
     });
   }
 
@@ -1148,59 +1129,6 @@ export class OmniSudokuApp {
     this.modals.toast('已清空全盘符号标记', 'info', 1500);
   }
 
-  // ==================== INDIVIDUAL CANDIDATE COLORING ====================
-
-  private applyCandidateColorToSelection(digit: number, colorId: number): void {
-    if (this.paused) return;
-    const targets = this.getInputTargets().filter((idx) => {
-      if (this.session.values[idx] !== 0) return false;
-      const bit = 1 << digit;
-      return (this.session.centerNotes[idx] & bit) !== 0 || (this.session.cornerNotes[idx] & bit) !== 0;
-    });
-    if (targets.length === 0) {
-      this.modals.toast(`目标格尚未包含候选数 ${digit}，请先记入候选数`, 'info', 1700);
-      return;
-    }
-
-    this.pushUndo();
-    const allSame = targets.every((idx) => this.session.candidateColors[`${idx}:${digit}`] === colorId);
-    for (const idx of targets) {
-      const key = `${idx}:${digit}`;
-      if (allSame || colorId === 0) delete this.session.candidateColors[key];
-      else this.session.candidateColors[key] = colorId;
-    }
-    soundEngine.note();
-    this.persist();
-    this.renderBoard();
-    this.renderWorkbench();
-  }
-
-  private clearCandidateColors(scope: 'selected' | 'all'): void {
-    if (Object.keys(this.session.candidateColors).length === 0) return;
-    if (scope === 'all') {
-      this.pushUndo();
-      this.session.candidateColors = {};
-      soundEngine.erase();
-      this.persist();
-      this.renderBoard();
-      this.renderWorkbench();
-      this.modals.toast('已清空全盘候选数涂色', 'info', 1500);
-      return;
-    }
-    const targetSet = new Set(this.getInputTargets());
-    const keysToDel = Object.keys(this.session.candidateColors).filter((k) => {
-      const idx = Number(k.split(':')[0]);
-      return targetSet.has(idx);
-    });
-    if (keysToDel.length === 0) return;
-    this.pushUndo();
-    for (const k of keysToDel) delete this.session.candidateColors[k];
-    soundEngine.erase();
-    this.persist();
-    this.renderBoard();
-    this.renderWorkbench();
-  }
-
   // ==================== 4-SIDE EDITABLE MARGIN NOTE BOXES ====================
 
   private getMarginArray(side: MarginSide): string[] {
@@ -1210,54 +1138,6 @@ export class OmniSudokuApp {
     return this.session.rightNotes;
   }
 
-  private getMarginLabel(side: MarginSide, index: number): string {
-    if (side === 'top') return `顶部第 ${getColLabel(index)} 列`;
-    if (side === 'bottom') return `底部第 ${getColLabel(index)} 列`;
-    if (side === 'left') return `左侧第 ${index + 1} 行`;
-    return `右侧第 ${index + 1} 行`;
-  }
-
-  private computeLineStats(
-    side: MarginSide,
-    index: number
-  ): { filledSum: number; filledCount: number; emptyCount: number; fullSum: number; remaining: number } {
-    const { puzzle, values } = this.session;
-    const n = puzzle.size;
-    const maxD = getPuzzleMaxDigit(puzzle);
-    const fullSum = (maxD * (maxD + 1)) / 2;
-    const isRow = side === 'left' || side === 'right';
-    let filledSum = 0;
-    let filledCount = 0;
-    for (let k = 0; k < n; k++) {
-      const idx = isRow ? index * n + k : k * n + index;
-      const v = values[idx];
-      if (v > 0) {
-        filledSum += v;
-        filledCount++;
-      }
-    }
-    return {
-      filledSum,
-      filledCount,
-      emptyCount: n - filledCount,
-      fullSum,
-      remaining: fullSum - filledSum,
-    };
-  }
-
-  private setActiveMarginNoteValue(text: string): void {
-    if (!this.activeMarginNote) return;
-    const { side, index } = this.activeMarginNote;
-    const arr = this.getMarginArray(side);
-    arr[index] = text.slice(0, MAX_MARGIN_NOTE_LEN);
-    soundEngine.chime();
-    this.persist();
-    this.renderBoard();
-    this.renderWorkbench();
-    this.renderStatusBadge();
-    this.renderMobileContextStrip();
-  }
-
   private focusMarginNote(side: MarginSide, index: number): void {
     if (this.paused) return;
     if (this.variantMenuOpen) this.toggleVariantMenu(false);
@@ -1265,10 +1145,8 @@ export class OmniSudokuApp {
     this.activeDrawTool = null;
     this.activeMarginNote = { side, index };
     soundEngine.tap();
+    // Only re-render board focus — NEVER shift layout or pop extra banners!
     this.renderBoard();
-    this.renderWorkbench();
-    this.renderStatusBadge();
-    this.renderMobileContextStrip();
   }
 
   private exitMarginNote(): void {
@@ -1276,9 +1154,6 @@ export class OmniSudokuApp {
     this.activeMarginNote = null;
     soundEngine.tap();
     this.renderBoard();
-    this.renderWorkbench();
-    this.renderStatusBadge();
-    this.renderMobileContextStrip();
   }
 
   private appendToActiveMarginNote(ch: string): void {
@@ -1339,39 +1214,6 @@ export class OmniSudokuApp {
     this.modals.toast('已清空全部四边手记数字', 'info', 1600);
   }
 
-  private writeValueToMarginNote(text: string): void {
-    const n = this.session.puzzle.size;
-    let side: MarginSide = 'right';
-    let index = 0;
-    if (this.activeMarginNote) {
-      side = this.activeMarginNote.side;
-      index = this.activeMarginNote.index;
-    } else {
-      const refCells = this.pinnedCells.size > 0 ? Array.from(this.pinnedCells) : this.focusedCell >= 0 ? [this.focusedCell] : [];
-      if (refCells.length > 0) {
-        const rows = new Set<number>();
-        const cols = new Set<number>();
-        for (const idx of refCells) {
-          rows.add(Math.floor(idx / n));
-          cols.add(idx % n);
-        }
-        if (cols.size === 1 && rows.size > 1) {
-          side = 'bottom';
-          index = Array.from(cols)[0];
-        } else {
-          side = 'right';
-          index = Math.floor(refCells[0] / n);
-        }
-      }
-    }
-    const arr = this.getMarginArray(side);
-    arr[index] = text.slice(0, MAX_MARGIN_NOTE_LEN);
-    soundEngine.chime();
-    this.persist();
-    this.renderBoard();
-    this.modals.toast(`已写入「${text}」至${this.getMarginLabel(side, index)}`, 'success', 1700);
-  }
-
   // ==================== GAME LIFECYCLE ====================
 
   private loadOrStartVariant(
@@ -1388,9 +1230,7 @@ export class OmniSudokuApp {
     this.activeMarginNote = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
-    this.calcReverseMode = false;
-    this.calcCustomTotal = '';
-    this.calcEliminated.clear();
+    this.calcMinuend = '';
 
     const existing = this.store.sessions[variant];
     if (!forceNew && existing && !existing.completed) {
@@ -1417,8 +1257,6 @@ export class OmniSudokuApp {
     this.panHandMode = false;
 
     this.focusedCell = this.findFirstEditableCell();
-    const maxD = getPuzzleMaxDigit(this.session.puzzle);
-    if (this.lockedDigit > maxD) this.lockedDigit = 1;
     this.syncFloatingLayout();
     this.applyCanvasTransform();
     this.persist();
@@ -1436,6 +1274,7 @@ export class OmniSudokuApp {
     this.activeMarginNote = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
+    this.calcMinuend = '';
 
     if (this.store.dailySession && this.store.dailySession.puzzle.dailyDate === spec.date) {
       this.session = normalizeSessionNotes(this.store.dailySession);
@@ -1456,8 +1295,6 @@ export class OmniSudokuApp {
     this.panHandMode = false;
 
     this.focusedCell = this.findFirstEditableCell();
-    const maxD = getPuzzleMaxDigit(this.session.puzzle);
-    if (this.lockedDigit > maxD) this.lockedDigit = 1;
     this.syncFloatingLayout();
     this.applyCanvasTransform();
     this.persist();
@@ -1588,22 +1425,6 @@ export class OmniSudokuApp {
     }, 1000);
   }
 
-  private toggleInputDirection(): void {
-    this.store.preferences.inputDirection =
-      this.store.preferences.inputDirection === 'cell-first' ? 'digit-first' : 'cell-first';
-    saveStore(this.store);
-    soundEngine.tap();
-    this.renderWorkbench();
-    this.renderMobileDock();
-    this.renderBoard();
-    const isFast = this.store.preferences.inputDirection === 'digit-first';
-    this.modals.toast(
-      isFast ? '快填锁定：点数字锁定，连点格子直填' : '选格填数：支持直接点击填数，按住 Ctrl+点击持久框选',
-      'info',
-      2000
-    );
-  }
-
   private setEntryMode(mode: EntryMode): void {
     this.entryMode = mode;
     if (mode !== 'color') this.activeDrawTool = null;
@@ -1620,14 +1441,17 @@ export class OmniSudokuApp {
     this.session.redoStack = [];
   }
 
-  // ==================== POINTER & TRUE CTRL PERSISTENT SELECTION ====================
+  // ==================== POINTER: DIRECT DRAG-SELECT + CTRL ADDITIVE/TOGGLE ====================
 
   private handleCellPointerDown(cellIdx: number, ev: PointerEvent): void {
     if (this.paused) return;
     if (this.variantMenuOpen) this.toggleVariantMenu(false);
+    if (this.assistMenuOpen) this.toggleAssistMenu(false);
     this.activeMarginNote = null;
+    this.normalDragStartCell = -1;
+    this.normalDragTriggered = false;
 
-    // 1. Ctrl / Cmd / Shift + Click (or Mobile Virtual Ctrl): toggle cell in persistent pinnedCells!
+    // 1. Ctrl / Cmd / Shift + Click (or Mobile Virtual Ctrl): additive toggle without clearing existing boxes!
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey || this.virtualCtrlMode) {
       if (this.pinnedCells.has(cellIdx)) {
         this.pinnedCells.delete(cellIdx);
@@ -1648,7 +1472,8 @@ export class OmniSudokuApp {
       return;
     }
 
-    // 2. Normal Click (NO Ctrl): NEVER clears pinnedCells! Switches normal editing focus to clicked cell!
+    // 2. Normal Click (NO Ctrl): focuses single cell WITHOUT erasing existing blue selection boxes!
+    //    If user drags directly across >= 2 cells, handleCellPointerEnter replaces the selection box!
     this.focusedCell = cellIdx;
     this.batchTargetActive = false;
 
@@ -1666,26 +1491,8 @@ export class OmniSudokuApp {
       return;
     }
 
-    if (this.store.preferences.inputDirection === 'digit-first' && !this.session.completed) {
-      if (this.session.puzzle.givens[cellIdx] === 0) {
-        if (this.entryMode === 'center' || this.entryMode === 'corner') {
-          if (this.session.values[cellIdx] === 0) {
-            const notesArr =
-              this.entryMode === 'center' ? this.session.centerNotes : this.session.cornerNotes;
-            const bit = 1 << this.lockedDigit;
-            this.dragPaintValue = (notesArr[cellIdx] & bit) === 0 ? 1 : 0;
-            this.applyDigitToCell(cellIdx, this.lockedDigit, this.entryMode);
-            return;
-          }
-        } else if (this.entryMode === 'value') {
-          this.applyDigitToCell(cellIdx, this.lockedDigit, 'value');
-          return;
-        }
-      } else {
-        const givenVal = this.session.values[cellIdx];
-        if (givenVal > 0) this.lockedDigit = givenVal;
-      }
-    }
+    this.normalDragStartCell = cellIdx;
+    this.normalDragTriggered = false;
 
     soundEngine.tap();
     this.renderBoard();
@@ -1698,7 +1505,7 @@ export class OmniSudokuApp {
   private handleCellPointerEnter(cellIdx: number): void {
     if (this.paused) return;
 
-    // Ctrl+Drag smoothly adds/removes cells in pinnedCells!
+    // 1. Ctrl+Drag smoothly adds/removes cells in pinnedCells without clearing prior ones
     if (this.ctrlDragAction === 'add') {
       if (!this.pinnedCells.has(cellIdx)) {
         this.pinnedCells.add(cellIdx);
@@ -1721,7 +1528,7 @@ export class OmniSudokuApp {
       return;
     }
 
-    // Color brush drag painting
+    // 2. Color brush drag painting (works on ANY cell: empty, candidate, given, or filled!)
     if (this.entryMode === 'color' && this.dragPaintValue !== null) {
       if (this.session.colors[cellIdx] !== this.dragPaintValue) {
         this.session.colors[cellIdx] = this.dragPaintValue;
@@ -1732,29 +1539,31 @@ export class OmniSudokuApp {
       return;
     }
 
-    // Fast-mode candidate drag painting
-    if (
-      this.store.preferences.inputDirection === 'digit-first' &&
-      (this.entryMode === 'center' || this.entryMode === 'corner') &&
-      this.dragPaintValue !== null &&
-      !this.session.completed
-    ) {
-      if (this.session.puzzle.givens[cellIdx] === 0 && this.session.values[cellIdx] === 0) {
-        const notesArr =
-          this.entryMode === 'center' ? this.session.centerNotes : this.session.cornerNotes;
-        const bit = 1 << this.lockedDigit;
-        const has = (notesArr[cellIdx] & bit) !== 0;
-        if (this.dragPaintValue === 1 && !has) {
-          notesArr[cellIdx] |= bit;
-          soundEngine.note();
-          this.persist();
-          this.renderBoard();
-        } else if (this.dragPaintValue === 0 && has) {
-          notesArr[cellIdx] &= ~bit;
-          soundEngine.note();
-          this.persist();
-          this.renderBoard();
-        }
+    // 3. Direct mouse drag-to-select (WITHOUT Ctrl): replaces previous selection box on >= 2 cells!
+    if (this.normalDragStartCell >= 0) {
+      if (!this.normalDragTriggered) {
+        if (cellIdx === this.normalDragStartCell) return;
+        this.normalDragTriggered = true;
+        this.pinnedCells.clear();
+        this.pinnedCells.add(this.normalDragStartCell);
+        this.pinnedCells.add(cellIdx);
+        this.focusedCell = cellIdx;
+        this.batchTargetActive = true;
+        soundEngine.tap();
+        this.renderBoard();
+        this.renderWorkbench();
+        this.renderMobileDock();
+        this.renderStatusBadge();
+        this.renderMobileContextStrip();
+      } else if (!this.pinnedCells.has(cellIdx)) {
+        this.pinnedCells.add(cellIdx);
+        this.focusedCell = cellIdx;
+        this.batchTargetActive = true;
+        this.renderBoard();
+        this.renderWorkbench();
+        this.renderMobileDock();
+        this.renderStatusBadge();
+        this.renderMobileContextStrip();
       }
     }
   }
@@ -1784,31 +1593,12 @@ export class OmniSudokuApp {
     const mode = forcedMode ?? this.entryMode;
     const targets = this.getInputTargets();
 
-    if (mode === 'cand-color') {
-      this.applyCandidateColorToSelection(digit, this.activeCandColor);
-      return;
-    }
-
     if (mode === 'color') {
       if (digit >= 1 && digit <= 9) {
         this.activeCellColor = digit;
         if (targets.length > 0) this.applyBatchColor(targets, digit);
         this.renderWorkbench();
       }
-      return;
-    }
-
-    // In digit-first mode without forced mode & not batch-targeting: lock the digit
-    if (
-      this.store.preferences.inputDirection === 'digit-first' &&
-      !forcedMode &&
-      !this.batchTargetActive
-    ) {
-      this.lockedDigit = digit;
-      soundEngine.tap();
-      this.renderBoard();
-      this.renderWorkbench();
-      this.renderMobileDock();
       return;
     }
 
@@ -1929,21 +1719,9 @@ export class OmniSudokuApp {
       this.session.values[cellIdx] = digit;
       this.session.centerNotes[cellIdx] = 0;
       this.session.cornerNotes[cellIdx] = 0;
-      const maxD = getPuzzleMaxDigit(puzzle);
-      for (let d = 1; d <= maxD; d++) {
-        delete this.session.candidateColors[`${cellIdx}:${d}`];
-      }
 
+      // NEVER auto-delete peer candidates; BoardRenderer highlights conflicting peer candidates in RED instead!
       const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
-      if (this.store.preferences.autoCleanNotes) {
-        const bit = ~(1 << digit);
-        for (const p of ctx.peers[cellIdx]) {
-          this.session.centerNotes[p] &= bit;
-          this.session.cornerNotes[p] &= bit;
-          delete this.session.candidateColors[`${p}:${digit}`];
-        }
-      }
-
       const errMode = this.store.preferences.errorCheckMode;
       let isErr = false;
       if (errMode === 'solution') isErr = digit !== puzzle.solution[cellIdx];
@@ -2150,18 +1928,6 @@ export class OmniSudokuApp {
       this.session.values[cell] = digit;
       this.session.centerNotes[cell] = 0;
       this.session.cornerNotes[cell] = 0;
-      if (this.store.preferences.autoCleanNotes) {
-        const ctx = compileContext(
-          this.session.puzzle.variant,
-          this.session.puzzle.size,
-          this.session.puzzle.constraints
-        );
-        const bit = ~(1 << digit);
-        for (const p of ctx.peers[cell]) {
-          this.session.centerNotes[p] &= bit;
-          this.session.cornerNotes[p] &= bit;
-        }
-      }
       this.session.hintsUsed++;
       this.activeHint = null;
       const completedCells = this.detectNewlyCompletedUnitCells(cell);
@@ -2680,29 +2446,6 @@ export class OmniSudokuApp {
   }
 
   private renderStatusBadge(): void {
-    if (this.activeMarginNote) {
-      const { side, index } = this.activeMarginNote;
-      const label = this.getMarginLabel(side, index);
-      const st = this.computeLineStats(side, index);
-      this.statusBadgeEl.className = 'multi-select-badge visible is-margin-badge';
-      this.statusBadgeEl.innerHTML = `
-        <span>✎ <strong>${label}</strong> · 共${st.fullSum}−已填${st.filledSum}=还差<strong>${st.remaining}</strong>（可直接键入）</span>
-        <button type="button" class="msb-clear accent" id="msb-fill-sum">填已填和(${st.filledSum})</button>
-        <button type="button" class="msb-clear accent" id="msb-fill-rem">填还差(${st.remaining})</button>
-        <button type="button" class="msb-clear" id="msb-exit-btn">回盘面</button>
-      `;
-      this.statusBadgeEl
-        .querySelector('#msb-fill-sum')
-        ?.addEventListener('click', () => this.setActiveMarginNoteValue(String(st.filledSum)));
-      this.statusBadgeEl
-        .querySelector('#msb-fill-rem')
-        ?.addEventListener('click', () => this.setActiveMarginNoteValue(String(st.remaining)));
-      this.statusBadgeEl
-        .querySelector('#msb-exit-btn')
-        ?.addEventListener('click', () => this.exitMarginNote());
-      return;
-    }
-
     if (this.activeDrawTool) {
       const meta = DRAW_TOOLS.find((t) => t.id === this.activeDrawTool);
       const hint =
@@ -2724,8 +2467,8 @@ export class OmniSudokuApp {
       const cnt = this.pinnedCells.size;
       this.statusBadgeEl.className = 'multi-select-badge visible';
       this.statusBadgeEl.innerHTML = `
-        <span>Ctrl 已框选 <strong>${cnt}</strong> 格${
-          this.batchTargetActive ? '（批量输入中）' : '（正常点格不消失）'
+        <span>已框选 <strong>${cnt}</strong> 格${
+          this.batchTargetActive ? '（批量输入中）' : '（单点其他格不消失）'
         }</span>
         <button type="button" class="msb-clear" id="msb-batch-btn">${
           this.batchTargetActive ? '切回单格' : '批量填框选'
@@ -2746,7 +2489,6 @@ export class OmniSudokuApp {
   }
 
   private renderBoard(): void {
-    const isFast = this.store.preferences.inputDirection === 'digit-first' && !this.batchTargetActive;
     this.boardRenderer.render({
       session: this.session,
       focusedCell: this.focusedCell,
@@ -2755,9 +2497,7 @@ export class OmniSudokuApp {
       activeMarginNote: this.activeMarginNote,
       showRulers: this.store.preferences.showRulers,
       showMarginNotes: this.store.preferences.showMarginNotes,
-      highlightDigit: isFast ? this.lockedDigit : 0,
       highlightedDigits: this.highlightedDigits,
-      highlightBivalue: this.highlightBivalue,
       highlightPeers: this.store.preferences.highlightPeers,
       highlightSameDigit: this.store.preferences.highlightSameDigit,
       errorCheckMode: this.store.preferences.errorCheckMode,
@@ -2907,7 +2647,6 @@ export class OmniSudokuApp {
     };
 
     const maxD = getPuzzleMaxDigit(this.session.puzzle);
-    const bivalueCount = this.countBivalueCells();
 
     interface ModuleDef {
       id: ToolPanelId;
@@ -2920,12 +2659,11 @@ export class OmniSudokuApp {
     const modules: ModuleDef[] = [];
 
     if (!isMobileModal) {
-      const isFast = this.store.preferences.inputDirection === 'digit-first';
       modules.push({
         id: 'input',
         icon: '⌨',
         title: '出数',
-        statusTag: isFast ? '快填' : '',
+        statusTag: '',
         buildBody: (body) => this.buildValuePadTile(body, maxD),
       });
       modules.push({
@@ -2937,15 +2675,12 @@ export class OmniSudokuApp {
       });
     }
 
-    const hlTagParts: string[] = [];
-    if (this.highlightedDigits.size > 0) hlTagParts.push(`亮${this.highlightedDigits.size}`);
-    if (this.highlightBivalue) hlTagParts.push(`双:${bivalueCount}`);
     modules.push({
       id: 'highlight',
       icon: '✦',
       title: '数字高亮',
-      statusTag: hlTagParts.join('·'),
-      buildBody: (body) => this.buildHighlightTile(body, maxD, bivalueCount, rerenderHost),
+      statusTag: this.highlightedDigits.size > 0 ? `亮${this.highlightedDigits.size}` : '',
+      buildBody: (body) => this.buildHighlightTile(body, maxD, rerenderHost),
     });
 
     modules.push({
@@ -2954,14 +2689,6 @@ export class OmniSudokuApp {
       title: '整格涂色',
       statusTag: this.entryMode === 'color' ? '画笔中' : '',
       buildBody: (body) => this.buildCellColorTile(body, rerenderHost),
-    });
-
-    modules.push({
-      id: 'candColor',
-      icon: '🖍',
-      title: '小数字标色',
-      statusTag: this.entryMode === 'cand-color' ? '键入中' : '',
-      buildBody: (body) => this.buildCandColorTile(body, maxD, rerenderHost),
     });
 
     const markCount = Object.keys(this.session.cellMarks).length;
@@ -2988,14 +2715,14 @@ export class OmniSudokuApp {
       id: 'calc45',
       icon: '🧮',
       title: '计算',
-      statusTag: this.activeMarginNote ? '边栏' : calcRefCount > 1 ? `${calcRefCount}格` : '',
-      buildBody: (body) => this.buildCalcTile(body, rerenderHost),
+      statusTag: calcRefCount > 1 ? `${calcRefCount}格` : '',
+      buildBody: (body) => this.buildCalcTile(body),
     });
 
     const openMods = modules.filter((m) => panels[m.id]);
     const collapsedMods = modules.filter((m) => !panels[m.id]);
 
-    // 1. Multi-column Open Modules Grid (8 normal play modules; in 3-col grid with 8 open, 计算 spans 2 cols cleanly!)
+    // 1. Multi-column Open Modules Grid (7 clean normal play modules; in 3-col grid, 计算 spans full bottom bar!)
     if (openMods.length > 0) {
       const openGrid = document.createElement('div');
       const cols = isMobileModal ? 1 : this.floatingTools ? Math.min(2, openMods.length) : openMods.length <= 2 ? 2 : 3;
@@ -3003,8 +2730,9 @@ export class OmniSudokuApp {
 
       for (const mod of openMods) {
         const tile = document.createElement('div');
-        const spanWide = !isMobileModal && cols === 3 && openMods.length % 3 === 2 && mod.id === 'calc45';
-        tile.className = `panel-card wb-tile tile-${mod.id}${spanWide ? ' span-2' : ''}`;
+        const spanFull = !isMobileModal && cols === 3 && openMods.length % 3 === 1 && mod.id === 'calc45';
+        const spanTwo = !isMobileModal && cols === 3 && openMods.length % 3 === 2 && mod.id === 'calc45';
+        tile.className = `panel-card wb-tile tile-${mod.id}${spanFull ? ' span-3' : spanTwo ? ' span-2' : ''}`;
 
         const head = document.createElement('button');
         head.type = 'button';
@@ -3062,8 +2790,8 @@ export class OmniSudokuApp {
       const tip = document.createElement('div');
       tip.className = 'wb-minimal-tip';
       tip.innerHTML = `
-        <span><kbd>Ctrl+点/拖</kbd>持久框选（普通点格不消失，再按 <kbd>Ctrl+点</kbd> 取消单格）</span>
-        <span><kbd>1-9</kbd>填数 · <kbd>Shift+1-9</kbd>候选 · <kbd>Space</kbd>切模式 · 四边格支持 <strong>45-17</strong> 自动算和</span>
+        <span><strong>直接鼠标拖拽</strong>即可框选多格（再拖替换），<kbd>Ctrl+点/拖</kbd>增减单个选框，普通单点不消选框</span>
+        <span><kbd>1-9</kbd>填数 · <kbd>Shift+1-9</kbd>候选 · <kbd>Space</kbd>切模式 · 冲突候选标红不删草稿</span>
       `;
       container.appendChild(tip);
     }
@@ -3072,14 +2800,6 @@ export class OmniSudokuApp {
   }
 
   private buildValuePadTile(body: HTMLElement, maxD: number): void {
-    const isFast = this.store.preferences.inputDirection === 'digit-first';
-    const dirBtn = document.createElement('button');
-    dirBtn.type = 'button';
-    dirBtn.className = `tile-mini-bar-btn${isFast ? ' active' : ''}`;
-    dirBtn.textContent = isFast ? '⚡ 快填锁定中（点切换）' : '👆 选格填数（点切快填）';
-    dirBtn.addEventListener('click', () => this.toggleInputDirection());
-    body.appendChild(dirBtn);
-
     const active = this.session.puzzle.activeCells;
     const totalExpectedPerSymbol = this.session.puzzle.subgrids
       ? Math.round(
@@ -3096,25 +2816,13 @@ export class OmniSudokuApp {
     const pad = document.createElement('div');
     pad.className = `tile-pad-3x3 pad-max-${maxD}`;
     for (let d = 1; d <= maxD; d++) {
-      const rem = Math.max(0, totalExpectedPerSymbol - placed[d]);
-      const isDone = placed[d] >= totalExpectedPerSymbol;
-      const isLocked = isFast && !this.batchTargetActive && this.lockedDigit === d && this.entryMode === 'value';
+      const rem = totalExpectedPerSymbol - placed[d];
+      const remCls = rem < 0 ? 'tnk-r rem-over' : rem === 0 ? 'tnk-r rem-zero' : 'tnk-r';
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `tile-num-key${isDone ? ' exhausted' : ''}${isLocked ? ' locked' : ''}`;
-      btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span><span class="tnk-r">${isDone ? '✓' : rem}</span>`;
-      btn.addEventListener('click', () => {
-        if (isFast && !this.batchTargetActive && !this.activeMarginNote) {
-          this.entryMode = 'value';
-          this.lockedDigit = d;
-          soundEngine.tap();
-          this.renderBoard();
-          this.renderWorkbench();
-          this.renderLandscapeControls();
-          return;
-        }
-        this.handleDigitAction(d, 'value');
-      });
+      btn.className = `tile-num-key${rem < 0 ? ' over-placed' : rem === 0 ? ' zero-rem' : ''}`;
+      btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span><span class="${remCls}">${rem}</span>`;
+      btn.addEventListener('click', () => this.handleDigitAction(d, 'value'));
       pad.appendChild(btn);
     }
     body.appendChild(pad);
@@ -3149,20 +2857,9 @@ export class OmniSudokuApp {
     body.appendChild(pad);
   }
 
-  private countBivalueCells(): number {
-    const active = this.session.puzzle.activeCells;
-    let cnt = 0;
-    for (let i = 0; i < this.session.values.length; i++) {
-      if (active && !active[i]) continue;
-      if (this.session.values[i] === 0 && popcount(this.session.centerNotes[i]) === 2) cnt++;
-    }
-    return cnt;
-  }
-
   private buildHighlightTile(
     body: HTMLElement,
     maxD: number,
-    bivalueCount: number,
     rerender: () => void
   ): void {
     const grid = document.createElement('div');
@@ -3184,35 +2881,18 @@ export class OmniSudokuApp {
     }
     body.appendChild(grid);
 
-    const row = document.createElement('div');
-    row.className = 'hl-bottom-row';
-    row.innerHTML = `
-      <button type="button" class="xy-toggle-btn${this.highlightBivalue ? ' active' : ''}" id="hl-xy-btn">
-        <span>双候选格</span><span class="xy-badge">${bivalueCount}</span>
-      </button>
-      <button type="button" class="wb-mini-btn" id="hl-clear-btn" ${
-        this.highlightedDigits.size === 0 && !this.highlightBivalue ? 'disabled' : ''
-      }>✕ 清</button>
-    `;
-    row.querySelector('#hl-xy-btn')?.addEventListener('click', () => {
-      this.highlightBivalue = !this.highlightBivalue;
-      soundEngine.tap();
-      this.renderBoard();
-      rerender();
-    });
-    row.querySelector('#hl-clear-btn')?.addEventListener('click', () => {
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'wb-mini-btn full-w';
+    clearBtn.textContent = '✕ 清除高亮';
+    clearBtn.disabled = this.highlightedDigits.size === 0;
+    clearBtn.addEventListener('click', () => {
       this.highlightedDigits.clear();
-      this.highlightBivalue = false;
       soundEngine.erase();
       this.renderBoard();
       rerender();
     });
-    body.appendChild(row);
-
-    const hintEl = document.createElement('div');
-    hintEl.className = 'tile-micro-hint';
-    hintEl.textContent = '标出只剩 2 个候选数的格子';
-    body.appendChild(hintEl);
+    body.appendChild(clearBtn);
   }
 
   private buildCellColorTile(body: HTMLElement, rerender: () => void): void {
@@ -3250,74 +2930,6 @@ export class OmniSudokuApp {
     });
     actions.querySelector('#col-clr-all')?.addEventListener('click', () => {
       this.clearCellColors('all');
-      rerender();
-    });
-    body.appendChild(actions);
-  }
-
-  private buildCandColorTile(body: HTMLElement, n: number, rerender: () => void): void {
-    const targets = this.getInputTargets();
-    const hasAnyCandidate = targets.some(
-      (idx) =>
-        this.session.values[idx] === 0 &&
-        (this.session.centerNotes[idx] !== 0 || this.session.cornerNotes[idx] !== 0)
-    );
-
-    const hintEl = document.createElement('div');
-    hintEl.className = `tile-micro-hint${hasAnyCandidate ? '' : ' is-warn'}`;
-    hintEl.textContent = hasAnyCandidate
-      ? '选颜色后点数字，给格内候选小数字单独标色'
-      : '当前格尚无候选数，请先填候选数再标色';
-    body.appendChild(hintEl);
-
-    const swGrid = document.createElement('div');
-    swGrid.className = 'swatch-grid-4x2';
-    for (const sw of CAND_SWATCHES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `cand-swatch csw-${sw.id}${this.activeCandColor === sw.id ? ' active' : ''}`;
-      btn.setAttribute('aria-label', sw.name);
-      btn.addEventListener('click', () => {
-        this.activeCandColor = sw.id;
-        soundEngine.tap();
-        rerender();
-      });
-      swGrid.appendChild(btn);
-    }
-    body.appendChild(swGrid);
-
-    const dGrid = document.createElement('div');
-    dGrid.className = `cand-digit-row size-${n}`;
-    for (let d = 1; d <= n; d++) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `cand-apply-btn csw-${this.activeCandColor}`;
-      btn.textContent = formatSymbol(d);
-      btn.addEventListener('click', () => {
-        this.applyCandidateColorToSelection(d, this.activeCandColor);
-        rerender();
-      });
-      dGrid.appendChild(btn);
-    }
-    body.appendChild(dGrid);
-
-    const actions = document.createElement('div');
-    actions.className = 'tile-action-bar';
-    actions.innerHTML = `
-      <button type="button" class="wb-chip-toggle${this.entryMode === 'cand-color' ? ' active' : ''}" id="cc-key">键入</button>
-      <button type="button" class="wb-mini-btn" id="cc-clr-sel">清格</button>
-      <button type="button" class="wb-mini-btn" id="cc-clr-all">清全</button>
-    `;
-    actions.querySelector('#cc-key')?.addEventListener('click', () => {
-      this.setEntryMode(this.entryMode === 'cand-color' ? 'value' : 'cand-color');
-      rerender();
-    });
-    actions.querySelector('#cc-clr-sel')?.addEventListener('click', () => {
-      this.clearCandidateColors('selected');
-      rerender();
-    });
-    actions.querySelector('#cc-clr-all')?.addEventListener('click', () => {
-      this.clearCandidateColors('all');
       rerender();
     });
     body.appendChild(actions);
@@ -3449,232 +3061,70 @@ export class OmniSudokuApp {
     body.appendChild(inkRow);
   }
 
-  private buildCalcTile(body: HTMLElement, rerender: () => void): void {
-    const { puzzle, values } = this.session;
-    const n = puzzle.size;
-    const maxD = getPuzzleMaxDigit(puzzle);
-    const fullUnitSum = (maxD * (maxD + 1)) / 2;
-
-    // Case A: A margin note box (top/bottom/left/right) is focused -> direct row/col sum & remainder actions!
-    if (this.activeMarginNote) {
-      const { side, index } = this.activeMarginNote;
-      const label = this.getMarginLabel(side, index);
-      const st = this.computeLineStats(side, index);
-      body.innerHTML = `
-        <div class="calc-card-box">
-          <div class="calc-row-top">
-            <strong>${label}</strong>
-            <span>已填 ${st.filledCount} 格 / 剩 ${st.emptyCount} 空</span>
-          </div>
-          <div class="calc-formula">
-            共 <strong>${st.fullSum}</strong> − 已填 <strong>${st.filledSum}</strong> = 还差 <strong class="calc-accent">${st.remaining}</strong>
-          </div>
-          <div class="calc-quick-actions">
-            <button type="button" class="wb-mini-btn active" id="cm-fill-sum">填入已填和 (${st.filledSum})</button>
-            <button type="button" class="wb-mini-btn active" id="cm-fill-rem">填入还差 (${st.remaining})</button>
-          </div>
-          <div class="tile-micro-hint">也可直接在边栏格里自己输入数字或加减算式</div>
-        </div>
-      `;
-      body.querySelector('#cm-fill-sum')?.addEventListener('click', () => this.setActiveMarginNoteValue(String(st.filledSum)));
-      body.querySelector('#cm-fill-rem')?.addEventListener('click', () => this.setActiveMarginNoteValue(String(st.remaining)));
-      return;
-    }
-
-    // Case B: Board cell(s) selected -> plain-language Sum / Reverse Remainder calculator
+  /**
+   * Pure board-selection calculator:
+   * Shows ONLY the selected board cells' live Sum + custom-minuend Difference (never touches margin boxes).
+   */
+  private buildCalcTile(body: HTMLElement): void {
+    const { values } = this.session;
     const refCells =
       this.pinnedCells.size > 0
         ? Array.from(this.pinnedCells)
         : this.focusedCell >= 0
           ? [this.focusedCell]
           : [];
-    const selSet = new Set(refCells);
 
-    const killerCages = puzzle.variant === 'killer' ? puzzle.constraints.killerCages ?? [] : [];
-    const activeSingleCage =
-      killerCages.length > 0 && this.focusedCell >= 0
-        ? killerCages.find((c) => c.cells.includes(this.focusedCell)) ?? null
-        : null;
-
-    let coveredCagesSum = 0;
-    let coveredCagesCount = 0;
-    const coveredCells = new Set<number>();
-    if (killerCages.length > 0 && refCells.length > 1) {
-      for (const cage of killerCages) {
-        if (cage.cells.every((c) => selSet.has(c))) {
-          coveredCagesSum += cage.sum;
-          coveredCagesCount++;
-          for (const c of cage.cells) coveredCells.add(c);
-        }
-      }
-    }
-
-    const workingCells = refCells.length <= 1 && activeSingleCage ? activeSingleCage.cells : refCells;
     let filledSum = 0;
-    const filledDigits: number[] = [];
-    let uncoveredEmpty = 0;
-    let uncoveredFilled = 0;
-    for (const c of workingCells) {
+    let filledCount = 0;
+    for (const c of refCells) {
       const v = values[c];
       if (v > 0) {
         filledSum += v;
-        filledDigits.push(v);
-      }
-      if (!coveredCells.has(c)) {
-        if (v > 0) uncoveredFilled += v;
-        else uncoveredEmpty++;
+        filledCount++;
       }
     }
 
-    const accountedSum = coveredCagesCount > 0 ? coveredCagesSum + uncoveredFilled : filledSum;
-    const remEmpty =
-      coveredCagesCount > 0
-        ? uncoveredEmpty
-        : workingCells.filter((c) => values[c] === 0).length;
+    const computeDiffText = (raw: string): { text: string; tone: string } => {
+      const trimmed = raw.trim();
+      if (!trimmed) return { text: '—', tone: '' };
+      const num = Number(trimmed);
+      if (!Number.isFinite(num)) return { text: '—', tone: '' };
+      const diff = num - filledSum;
+      return {
+        text: String(diff),
+        tone: diff < 0 ? ' warn' : diff === 0 ? ' ok' : '',
+      };
+    };
 
-    const defaultTotal =
-      refCells.length <= 1 && activeSingleCage
-        ? activeSingleCage.sum
-        : Math.max(1, Math.round(workingCells.length / maxD)) * fullUnitSum;
-    const parsedCustom = parseInt(this.calcCustomTotal.trim(), 10);
-    const totalToSubtract =
-      Number.isFinite(parsedCustom) && parsedCustom > 0 && parsedCustom <= 999
-        ? parsedCustom
-        : defaultTotal;
-    const reverseRem = totalToSubtract - accountedSum;
+    const initialDiff = computeDiffText(this.calcMinuend);
 
-    // Mode toggle: 求和 ⇄ 反算差值
-    const seg = document.createElement('div');
-    seg.className = 'tile-seg-2';
-    seg.innerHTML = `
-      <button type="button" class="tile-seg-btn${!this.calcReverseMode ? ' active' : ''}" data-m="sum">求和</button>
-      <button type="button" class="tile-seg-btn${this.calcReverseMode ? ' active' : ''}" data-m="rev">反算差值</button>
+    body.innerHTML = `
+      <div class="calc-simple-wrap">
+        <div class="calc-sum-line">
+          <span class="calc-sel-meta">选中 <strong>${refCells.length}</strong> 格（已填 ${filledCount} 格）</span>
+          <span class="calc-sum-pill">求和 <strong class="calc-accent">${filledSum}</strong></span>
+        </div>
+        <div class="calc-diff-line">
+          <span class="calc-diff-lbl">差值</span>
+          <input type="text" inputmode="numeric" maxlength="4" class="calc-minuend-input" id="calc-minuend-inp" placeholder="输入数" value="${this.calcMinuend}" />
+          <span class="calc-op">− <strong>${filledSum}</strong> =</span>
+          <strong class="calc-accent calc-diff-res${initialDiff.tone}" id="calc-diff-res">${initialDiff.text}</strong>
+        </div>
+      </div>
     `;
-    seg.querySelectorAll('button').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.calcReverseMode = (btn as HTMLElement).dataset.m === 'rev';
-        soundEngine.tap();
-        rerender();
-      });
-    });
-    body.appendChild(seg);
 
-    const labelText =
-      refCells.length <= 1 && activeSingleCage
-        ? `当前杀手笼（${activeSingleCage.cells.length} 格，目标 ${activeSingleCage.sum}）`
-        : `当前选中：${refCells.length} 格（${remEmpty} 空）`;
-
-    const statsEl = document.createElement('div');
-    statsEl.className = 'calc-card-box';
-
-    if (!this.calcReverseMode) {
-      statsEl.innerHTML = `
-        <div class="calc-row-top">
-          <span>${labelText}</span>
-          <button type="button" class="wb-mini-btn" id="calc-write-btn">填进边栏</button>
-        </div>
-        <div class="calc-formula">
-          已填总和 = <strong class="calc-accent">${accountedSum}</strong>
-        </div>
-      `;
-      statsEl.querySelector('#calc-write-btn')?.addEventListener('click', () => {
-        this.writeValueToMarginNote(String(accountedSum));
-      });
-    } else {
-      statsEl.innerHTML = `
-        <div class="calc-row-top">
-          <span>${labelText}</span>
-          <button type="button" class="wb-mini-btn" id="calc-write-btn">填差值</button>
-        </div>
-        <div class="calc-rev-row">
-          <span>一共</span>
-          <input type="text" inputmode="numeric" maxlength="3" class="c45-custom-input" id="calc-total-inp" value="${
-            this.calcCustomTotal || String(defaultTotal)
-          }" />
-          <span>− 已填 <strong>${accountedSum}</strong> = 还差</span>
-          <strong class="calc-accent${reverseRem < 0 ? ' warn' : reverseRem === 0 && remEmpty === 0 ? ' ok' : ''}">${reverseRem}</strong>
-        </div>
-      `;
-      const inp = statsEl.querySelector('#calc-total-inp') as HTMLInputElement | null;
-      inp?.addEventListener('change', () => {
-        const num = parseInt(inp.value.trim(), 10);
-        this.calcCustomTotal = Number.isFinite(num) && num > 0 ? String(num) : '';
-        rerender();
-      });
-      statsEl.querySelector('#calc-write-btn')?.addEventListener('click', () => {
-        this.writeValueToMarginNote(String(reverseRem));
-      });
-    }
-    body.appendChild(statsEl);
-
-    // When a single cell is focused on a non-composite board, also show its Row & Col live sums!
-    if (refCells.length <= 1 && this.focusedCell >= 0 && !VARIANT_MAP[puzzle.variant]?.isComposite) {
-      const r = Math.floor(this.focusedCell / n);
-      const c = this.focusedCell % n;
-      const rowSt = this.computeLineStats('right', r);
-      const colSt = this.computeLineStats('bottom', c);
-      const lineBox = document.createElement('div');
-      lineBox.className = 'calc-line-summary';
-      lineBox.innerHTML = `
-        <span>第${r + 1}行：和<strong>${rowSt.filledSum}</strong> / 差<strong>${rowSt.remaining}</strong></span>
-        <span>第${getColLabel(c)}列：和<strong>${colSt.filledSum}</strong> / 差<strong>${colSt.remaining}</strong></span>
-      `;
-      body.appendChild(lineBox);
-    }
-
-    // Helpful plain-Chinese breakdown when in Reverse mode or Killer cage
-    const showCombos =
-      (this.calcReverseMode || Boolean(activeSingleCage) || coveredCagesCount > 0) &&
-      remEmpty >= 1 &&
-      remEmpty <= Math.min(9, maxD) &&
-      reverseRem >= 1 &&
-      maxD <= 9;
-
-    if (showCombos) {
-      const allCombos = getKillerCombinations(remEmpty, reverseRem, maxD);
-      const blockedDigits = new Set<number>(
-        refCells.length <= 1 && activeSingleCage ? filledDigits : []
-      );
-      const validCombos = allCombos.filter((arr) => !arr.some((d) => blockedDigits.has(d)));
-
-      if (validCombos.length === 1) {
-        const uniq = document.createElement('div');
-        uniq.className = 'c45-unique-badge';
-        uniq.textContent = `✦ 余 ${remEmpty} 格凑 ${reverseRem} 唯一拆法：${validCombos[0].join('+')}`;
-        body.appendChild(uniq);
-      } else if (validCombos.length > 0) {
-        const subHead = document.createElement('div');
-        subHead.className = 'tile-micro-hint';
-        subHead.textContent = `余 ${remEmpty} 格凑 ${reverseRem} 可选拆法（点击可划掉）：`;
-        body.appendChild(subHead);
-
-        const listEl = document.createElement('div');
-        listEl.className = 'kh-combos compact';
-        const elimSet =
-          refCells.length <= 1 && activeSingleCage
-            ? new Set(this.session.killerEliminated[activeSingleCage.id] ?? [])
-            : this.calcEliminated;
-        for (const digits of validCombos.slice(0, 18)) {
-          const key = digits.join('+');
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `combo-pill xs${elimSet.has(key) ? ' eliminated' : ''}`;
-          btn.textContent = key;
-          btn.addEventListener('click', () => {
-            if (refCells.length <= 1 && activeSingleCage) {
-              this.toggleKillerComboElim(activeSingleCage.id, key);
-            } else {
-              if (this.calcEliminated.has(key)) this.calcEliminated.delete(key);
-              else this.calcEliminated.add(key);
-              soundEngine.note();
-            }
-            rerender();
-          });
-          listEl.appendChild(btn);
-        }
-        body.appendChild(listEl);
+    const inp = body.querySelector('#calc-minuend-inp') as HTMLInputElement | null;
+    const resEl = body.querySelector('#calc-diff-res') as HTMLElement | null;
+    inp?.addEventListener('input', () => {
+      const cleaned = inp.value.replace(/[^\d-]/g, '').slice(0, 4);
+      if (inp.value !== cleaned) inp.value = cleaned;
+      this.calcMinuend = cleaned;
+      if (resEl) {
+        const next = computeDiffText(cleaned);
+        resEl.textContent = next.text;
+        resEl.className = `calc-accent calc-diff-res${next.tone}`;
       }
-    }
+    });
   }
 
   private renderWorkbench(): void {
@@ -3700,7 +3150,6 @@ export class OmniSudokuApp {
       { id: 'candidates', icon: '123', label: '候选' },
       { id: 'highlight', icon: '✦', label: '高亮' },
       { id: 'cellColor', icon: '🎨', label: '涂色' },
-      { id: 'candColor', icon: '🖍', label: '小字' },
       { id: 'drawing', icon: '↗', label: '画链' },
       { id: 'calc45', icon: '🧮', label: '计算' },
     ];
@@ -3781,24 +3230,18 @@ export class OmniSudokuApp {
     } else if (this.landscapeTab === 'candidates') {
       this.buildCandidatePadTile(body, maxD, rerender);
     } else if (this.landscapeTab === 'highlight') {
-      this.buildHighlightTile(body, maxD, this.countBivalueCells(), rerender);
+      this.buildHighlightTile(body, maxD, rerender);
     } else if (this.landscapeTab === 'cellColor') {
       this.buildCellColorTile(body, rerender);
-    } else if (this.landscapeTab === 'candColor') {
-      this.buildCandColorTile(body, maxD, rerender);
     } else if (this.landscapeTab === 'drawing') {
       this.buildDrawingTile(body, rerender);
     } else {
-      this.buildCalcTile(body, rerender);
+      this.buildCalcTile(body);
     }
     this.landscapePanelEl.appendChild(body);
   }
 
   private renderMobileDock(): void {
-    const isFast = this.store.preferences.inputDirection === 'digit-first';
-    this.directionBtnMobileEl.textContent = isFast ? '⚡ 快填' : '👆 选格';
-    this.directionBtnMobileEl.classList.toggle('is-fast', isFast);
-
     const pinCount = this.pinnedCells.size;
     this.ctrlBtnMobileEl.textContent = this.virtualCtrlMode
       ? pinCount > 0
@@ -3831,8 +3274,7 @@ export class OmniSudokuApp {
     const hintPending = this.activeHint !== null;
     const anyProActive =
       this.activeDrawTool !== null ||
-      this.highlightedDigits.size > 0 ||
-      this.highlightBivalue;
+      this.highlightedDigits.size > 0;
 
     this.toolRowMobileEl.innerHTML = '';
     const mobileTools: Array<{
@@ -3878,16 +3320,14 @@ export class OmniSudokuApp {
     this.numpadMobileEl.innerHTML = '';
     this.numpadMobileEl.dataset.size = String(maxD);
     for (let d = 1; d <= maxD; d++) {
-      const rem = Math.max(0, totalExpectedPerSymbol - placed[d]);
-      const isDone = placed[d] >= totalExpectedPerSymbol;
-      const isLocked =
-        isFast && !this.batchTargetActive && this.lockedDigit === d && this.entryMode !== 'color';
+      const rem = totalExpectedPerSymbol - placed[d];
+      const remCls = rem < 0 ? 'nk-rem rem-over' : rem === 0 ? 'nk-rem rem-zero' : 'nk-rem';
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `num-key${isDone ? ' exhausted' : ''}${isLocked ? ' locked' : ''}`;
+      btn.className = `num-key${rem < 0 ? ' over-placed' : rem === 0 ? ' zero-rem' : ''}`;
       btn.innerHTML = `
         <span class="nk-digit">${formatSymbol(d)}</span>
-        <span class="nk-rem">${isDone ? '✓' : rem}</span>
+        <span class="${remCls}">${rem}</span>
       `;
       btn.addEventListener('click', () => this.handleDigitAction(d));
       this.numpadMobileEl.appendChild(btn);
@@ -3898,27 +3338,7 @@ export class OmniSudokuApp {
     const el = this.contextStripMobileEl;
     el.innerHTML = '';
 
-    if (this.activeMarginNote) {
-      const { side, index } = this.activeMarginNote;
-      const label = this.getMarginLabel(side, index);
-      const st = this.computeLineStats(side, index);
-      el.classList.add('visible');
-      el.innerHTML = `
-        <div class="mobile-margin-banner">
-          <span>✎ <strong>${label}</strong> · 和${st.filledSum}/差${st.remaining}</span>
-          <div class="mhb-actions">
-            <button type="button" class="omni-btn ghost xs" id="mm-sum">填和${st.filledSum}</button>
-            <button type="button" class="omni-btn ghost xs" id="mm-rem">填差${st.remaining}</button>
-            <button type="button" class="omni-btn primary xs" id="mm-done">完成</button>
-          </div>
-        </div>
-      `;
-      el.querySelector('#mm-sum')?.addEventListener('click', () => this.setActiveMarginNoteValue(String(st.filledSum)));
-      el.querySelector('#mm-rem')?.addEventListener('click', () => this.setActiveMarginNoteValue(String(st.remaining)));
-      el.querySelector('#mm-done')?.addEventListener('click', () => this.exitMarginNote());
-      return;
-    }
-
+    // Never pop an extra banner when focusing a margin box (zero layout shift!)
     if (this.activeDrawTool) {
       const meta = DRAW_TOOLS.find((t) => t.id === this.activeDrawTool);
       el.classList.add('visible');
@@ -3939,7 +3359,7 @@ export class OmniSudokuApp {
         <div class="mobile-hint-banner">
           <div class="mhb-text"><strong>💡 ${h.title}：</strong>${h.explanation}</div>
           <div class="mhb-actions">
-            <button type="button" class="omni-btn primary xs" id="m-hint-apply">填入 ${h.digit}</button>
+            <button type="button" class="omni-btn primary xs" id="m-hint-apply">填入 ${formatSymbol(h.digit)}</button>
             <button type="button" class="omni-btn ghost xs" id="m-hint-close">✕</button>
           </div>
         </div>
@@ -3971,18 +3391,6 @@ export class OmniSudokuApp {
     }
 
     el.classList.remove('visible');
-  }
-
-  private toggleKillerComboElim(cageId: number, comboKey: string): void {
-    this.pushUndo();
-    const list = this.session.killerEliminated[cageId] ?? [];
-    const idx = list.indexOf(comboKey);
-    if (idx >= 0) list.splice(idx, 1);
-    else list.push(comboKey);
-    this.session.killerEliminated[cageId] = list;
-    soundEngine.note();
-    this.persist();
-    this.renderWorkbench();
   }
 
   // ==================== MODALS ====================
@@ -4172,10 +3580,6 @@ export class OmniSudokuApp {
             <input type="checkbox" id="st-sound" ${p.soundEnabled ? 'checked' : ''} />
           </label>
           <label class="switch-row">
-            <span>填入正式数字后自动清理关联冲突草稿</span>
-            <input type="checkbox" id="st-autoclean" ${p.autoCleanNotes ? 'checked' : ''} />
-          </label>
-          <label class="switch-row">
             <span>横竖行列定位框架与变体关联高亮</span>
             <input type="checkbox" id="st-peers" ${p.highlightPeers ? 'checked' : ''} />
           </label>
@@ -4226,7 +3630,6 @@ export class OmniSudokuApp {
       bindChk('#st-margins', 'showMarginNotes');
       bindChk('#st-large', 'largeFont', () => this.applyAppearance());
       bindChk('#st-sound', 'soundEnabled', () => soundEngine.setEnabled(this.store.preferences.soundEnabled));
-      bindChk('#st-autoclean', 'autoCleanNotes');
       bindChk('#st-peers', 'highlightPeers');
       bindChk('#st-same', 'highlightSameDigit');
     };

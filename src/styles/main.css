@@ -62,15 +62,15 @@
   --svg-greater-bg: #fffdf8;
   --svg-greater-stroke: #b84a39;
 
-  --tint-1: rgba(132, 196, 246, 0.34);
-  --tint-2: rgba(188, 162, 238, 0.32);
-  --tint-3: rgba(242, 152, 174, 0.32);
-  --tint-4: rgba(134, 214, 172, 0.32);
-  --tint-5: rgba(218, 184, 138, 0.36);
-  --tint-6: rgba(244, 166, 128, 0.34);
-  --tint-7: rgba(186, 220, 118, 0.34);
-  --tint-8: rgba(245, 218, 116, 0.36);
-  --tint-9: rgba(182, 188, 198, 0.34);
+  --tint-1: rgba(110, 186, 248, 0.48);
+  --tint-2: rgba(180, 148, 242, 0.46);
+  --tint-3: rgba(244, 142, 168, 0.46);
+  --tint-4: rgba(114, 208, 160, 0.48);
+  --tint-5: rgba(216, 174, 120, 0.5);
+  --tint-6: rgba(246, 156, 114, 0.48);
+  --tint-7: rgba(176, 218, 96, 0.48);
+  --tint-8: rgba(248, 214, 96, 0.52);
+  --tint-9: rgba(174, 182, 194, 0.48);
 
   --shadow-soft: 0 6px 22px rgba(58, 44, 28, 0.07);
   --shadow-modal: 0 18px 48px rgba(42, 32, 22, 0.24);
@@ -133,15 +133,15 @@
   --svg-greater-bg: #fafdfb;
   --svg-greater-stroke: #277856;
 
-  --tint-1: rgba(132, 196, 246, 0.35);
-  --tint-2: rgba(188, 162, 238, 0.32);
-  --tint-3: rgba(242, 152, 174, 0.32);
-  --tint-4: rgba(126, 210, 162, 0.34);
-  --tint-5: rgba(218, 184, 138, 0.35);
-  --tint-6: rgba(244, 166, 128, 0.34);
-  --tint-7: rgba(186, 220, 118, 0.34);
-  --tint-8: rgba(245, 218, 116, 0.36);
-  --tint-9: rgba(182, 188, 198, 0.34);
+  --tint-1: rgba(110, 186, 248, 0.48);
+  --tint-2: rgba(180, 148, 242, 0.46);
+  --tint-3: rgba(244, 142, 168, 0.46);
+  --tint-4: rgba(110, 204, 150, 0.48);
+  --tint-5: rgba(216, 174, 120, 0.5);
+  --tint-6: rgba(246, 156, 114, 0.48);
+  --tint-7: rgba(176, 218, 96, 0.48);
+  --tint-8: rgba(248, 214, 96, 0.52);
+  --tint-9: rgba(174, 182, 194, 0.48);
 
   --shadow-soft: 0 6px 22px rgba(24, 54, 38, 0.07);
   --shadow-modal: 0 18px 48px rgba(18, 40, 28, 0.24);
@@ -204,15 +204,15 @@
   --svg-greater-bg: #1a2026;
   --svg-greater-stroke: #e8af6e;
 
-  --tint-1: rgba(96, 168, 232, 0.28);
-  --tint-2: rgba(162, 132, 220, 0.28);
-  --tint-3: rgba(224, 118, 144, 0.28);
-  --tint-4: rgba(92, 188, 140, 0.28);
-  --tint-5: rgba(196, 156, 108, 0.28);
-  --tint-6: rgba(228, 142, 98, 0.28);
-  --tint-7: rgba(154, 196, 86, 0.28);
-  --tint-8: rgba(224, 192, 78, 0.28);
-  --tint-9: rgba(148, 158, 172, 0.28);
+  --tint-1: rgba(96, 174, 242, 0.42);
+  --tint-2: rgba(168, 136, 232, 0.42);
+  --tint-3: rgba(232, 120, 150, 0.42);
+  --tint-4: rgba(88, 196, 144, 0.42);
+  --tint-5: rgba(206, 162, 108, 0.42);
+  --tint-6: rgba(236, 144, 98, 0.42);
+  --tint-7: rgba(158, 204, 84, 0.42);
+  --tint-8: rgba(232, 198, 76, 0.42);
+  --tint-9: rgba(154, 166, 182, 0.42);
 
   --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.28);
   --shadow-modal: 0 22px 54px rgba(0, 0, 0, 0.56);
@@ -941,6 +941,7 @@ button:disabled {
   grid-template-columns: var(--ruler-size) var(--margin-w) var(--board-dim) var(--margin-w);
   grid-template-rows: var(--ruler-size) var(--margin-h) var(--board-dim) var(--margin-h);
   gap: 3px;
+  padding: 6px;
   align-items: stretch;
   justify-items: stretch;
   user-select: none;
@@ -1109,16 +1110,18 @@ button:disabled {
 .mnc-eval {
   display: none;
   position: absolute;
-  right: 2px;
-  bottom: 1px;
+  right: -4px;
+  bottom: -6px;
   font-size: 9px;
   font-weight: 800;
   line-height: 1;
   padding: 1px 3px;
   border-radius: 4px;
-  background: rgba(30, 158, 99, 0.16);
+  background: var(--bg-elevated);
+  border: 1px solid rgba(30, 135, 85, 0.35);
   color: #1e8755;
   pointer-events: none;
+  z-index: 12;
 }
 
 .mnc-eval.visible {
@@ -1139,6 +1142,7 @@ button:disabled {
   gap: 3px;
   align-items: stretch;
   justify-items: stretch;
+  overflow: visible;
 }
 
 .margin-note-cell {
@@ -1146,29 +1150,26 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 2px 11px 2px 3px;
+  padding: 0 2px;
   border-radius: 7px;
   background: var(--bg-panel);
   border: 1px dashed var(--border-soft);
   color: var(--ink-primary);
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   line-height: 1.1;
   text-align: center;
-  overflow: hidden;
+  overflow: visible;
   cursor: text;
   transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
-}
-
-.margin-note-cell:not(.has-value) {
-  padding: 2px 3px;
 }
 
 .margin-note-cell:hover {
   border-style: solid;
   border-color: #d98c24;
   background: var(--bg-elevated);
+  z-index: 5;
 }
 
 .margin-note-cell.has-value {
@@ -1184,41 +1185,40 @@ button:disabled {
   border-color: var(--accent);
   background: var(--bg-elevated);
   box-shadow: 0 0 0 2.5px var(--accent-soft);
+  z-index: 6;
 }
 
 .mnc-clear-x {
-  display: none;
   position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 13px;
-  height: 13px;
-  border-radius: 4px;
+  top: -6px;
+  right: -6px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
-  color: var(--ink-muted);
-  background: var(--bg-subtle);
-  opacity: 0.62;
-  transition: opacity 0.12s, background-color 0.12s, color 0.12s;
-  z-index: 2;
+  color: #fff;
+  background: var(--ink-secondary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s, background-color 0.12s, transform 0.12s;
+  z-index: 14;
 }
 
-.margin-note-cell.has-value .mnc-clear-x {
-  display: inline-flex;
-}
-
-.margin-note-cell:hover .mnc-clear-x,
-.margin-note-cell.active .mnc-clear-x {
-  opacity: 0.96;
+.margin-note-cell.has-value:hover .mnc-clear-x,
+.margin-note-cell.has-value.active .mnc-clear-x {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .mnc-clear-x:hover {
-  opacity: 1;
   background: var(--accent);
-  color: #fff;
+  transform: scale(1.1);
 }
 
 @keyframes marginCaretBlink {
@@ -1427,23 +1427,6 @@ button:disabled {
 .board-cell.tint-8 { background: var(--tint-8); }
 .board-cell.tint-9 { background: var(--tint-9); }
 
-/* Bivalue (双候选格) Cell Highlight */
-.board-cell.is-bivalue {
-  box-shadow: inset 0 0 0 99px rgba(124, 92, 224, 0.14), inset 0 0 0 1.8px rgba(124, 92, 224, 0.52);
-}
-.board-cell.is-bivalue::before {
-  content: '双';
-  position: absolute;
-  right: 2px;
-  top: 1px;
-  font-size: 8px;
-  font-weight: 800;
-  color: #6d4cd6;
-  opacity: 0.78;
-  pointer-events: none;
-  z-index: 3;
-}
-
 /* Layered Crosshair & Smart Highlights */
 .board-cell.is-peer {
   box-shadow: inset 0 0 0 99px var(--cell-peer);
@@ -1502,6 +1485,24 @@ button:disabled {
 
 .board-cell.is-error {
   box-shadow: inset 0 0 0 99px var(--cell-error-bg);
+}
+
+/* Keep user cell surface coloring vividly visible on ALL cell states (empty, candidates, given, filled, focused, pinned) */
+.board-cell[class*='tint-'].is-peer,
+.board-cell[class*='tint-'].is-crosshair-axis,
+.board-cell[class*='tint-'].is-variant-peer,
+.board-cell[class*='tint-'].is-selected,
+.board-cell[class*='tint-'].is-pinned-cell,
+.board-cell[class*='tint-'].is-pinned-cell.is-selected {
+  box-shadow: none;
+}
+
+.board-cell[class*='tint-'].is-same-digit {
+  box-shadow: inset 0 0 0 2.5px var(--cell-same-ring);
+}
+
+.board-cell[class*='tint-'].is-error {
+  box-shadow: inset 0 0 0 2.5px var(--cell-error-ink);
 }
 
 /* Unit Completion Jade Wave Animation */
@@ -1604,7 +1605,7 @@ button:disabled {
   transition: transform 0.08s;
 }
 
-/* High-Contrast Solid Cobalt-Blue Candidate Hit Pills + 8 Individual Candidate Colors */
+/* High-Contrast Solid Cobalt-Blue Candidate Hit Pills + Vivid Red Conflict Pills */
 .cell-center-notes .cn.hit {
   background: #2563eb;
   color: #ffffff;
@@ -1615,19 +1616,15 @@ button:disabled {
   transform: scale(1.08);
 }
 
-.cell-center-notes .cn.cc-1, .cell-corner-notes .sn.cc-1 { background: #dc2626; color: #fff; font-weight: 800; }
-.cell-center-notes .cn.cc-2, .cell-corner-notes .sn.cc-2 { background: #2563eb; color: #fff; font-weight: 800; }
-.cell-center-notes .cn.cc-3, .cell-corner-notes .sn.cc-3 { background: #16a34a; color: #fff; font-weight: 800; }
-.cell-center-notes .cn.cc-4, .cell-corner-notes .sn.cc-4 { background: #d97706; color: #fff; font-weight: 800; }
-.cell-center-notes .cn.cc-5, .cell-corner-notes .sn.cc-5 { background: #7c3aed; color: #fff; font-weight: 800; }
-.cell-center-notes .cn.cc-6, .cell-corner-notes .sn.cc-6 { background: #0891b2; color: #fff; font-weight: 800; }
-.cell-center-notes .cn.cc-7, .cell-corner-notes .sn.cc-7 { background: #db2777; color: #fff; font-weight: 800; }
-.cell-center-notes .cn.cc-8, .cell-corner-notes .sn.cc-8 { background: #78553a; color: #fff; font-weight: 800; }
-
-/* When a colored candidate is ALSO globally highlighted, keep its color + crisp blue outline ring */
-.cell-center-notes .cn.hit[class*='cc-'],
-.cell-corner-notes .sn.hit[class*='cc-'] {
-  box-shadow: 0 0 0 1.8px #2563eb;
+.cell-center-notes .cn.conflict,
+.cell-corner-notes .sn.conflict {
+  background: #dc2626;
+  color: #ffffff;
+  font-weight: 800;
+  border-radius: 4px;
+  padding: 1px 3px;
+  box-shadow: 0 1px 3px rgba(220, 38, 38, 0.44);
+  transform: scale(1.08);
 }
 
 .cell-corner-notes {
@@ -2071,6 +2068,89 @@ html.large-font .nk-digit { font-size: 27px; }
   grid-column: span 2;
 }
 
+.wb-tile.span-3 {
+  grid-column: 1 / -1;
+}
+
+.wb-mini-btn.full-w {
+  width: 100%;
+  text-align: center;
+  padding: 5px 8px;
+}
+
+/* Pure Selection-Only Simple Calculator Bar */
+.calc-simple-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.calc-sum-line,
+.calc-diff-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.calc-sel-meta strong,
+.calc-op strong {
+  color: var(--ink-primary);
+}
+
+.calc-sum-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+
+.calc-diff-lbl {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.calc-minuend-input {
+  width: 64px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg-elevated);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  text-align: center;
+  outline: none;
+  transition: border-color 0.12s;
+}
+
+.calc-minuend-input:focus {
+  border-color: var(--accent);
+}
+
+.calc-op {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  color: var(--ink-secondary);
+}
+
+.calc-diff-res {
+  min-width: 24px;
+  display: inline-block;
+}
+
 .tile-micro-hint {
   font-size: 10px;
   line-height: 1.35;
@@ -2372,10 +2452,16 @@ html.large-font .nk-digit { font-size: 27px; }
 }
 
 .tile-num-key.locked .tnk-r { color: rgba(255, 255, 255, 0.86); }
-.tile-num-key.exhausted {
-  opacity: 0.4;
-  background: var(--bg-subtle);
-  border-style: dashed;
+.tile-num-key.over-placed,
+.num-key.over-placed {
+  border-color: rgba(220, 38, 38, 0.5);
+  background: rgba(220, 38, 38, 0.06);
+}
+
+.tile-num-key.zero-rem,
+.num-key.zero-rem {
+  border-color: var(--border-soft);
+  opacity: 1;
 }
 
 .tile-num-key.cand-style {
@@ -2397,6 +2483,18 @@ html.large-font .nk-digit { font-size: 27px; }
   font-size: 9.5px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.tnk-r.rem-zero,
+.nk-rem.rem-zero {
+  color: var(--ink-muted);
+  font-weight: 700;
+}
+
+.tnk-r.rem-over,
+.nk-rem.rem-over {
+  color: #dc2626;
+  font-weight: 800;
 }
 
 /* Highlight & XY Compact Grid */
@@ -3998,13 +4096,12 @@ html.large-font .nk-digit { font-size: 27px; }
   }
 
   .sky-clue { font-size: 9.5px; width: 13px; height: 13px; }
-  .mnc-eval { font-size: 7px; padding: 0 2px; }
-  .mnc-clear-x { width: 10px; height: 10px; font-size: 8px; }
+  .mnc-eval { font-size: 7px; padding: 0 2px; bottom: -5px; right: -3px; }
+  .mnc-clear-x { width: 13px; height: 13px; font-size: 9px; top: -5px; right: -5px; }
 
   .ruler-btn { font-size: 9px; }
   .margin-notes-rail { gap: 2px; }
-  .margin-note-cell { font-size: 8.5px; padding: 1px 8px 1px 2px; border-radius: 4px; }
-  .margin-note-cell:not(.has-value) { padding: 1px 2px; }
+  .margin-note-cell { font-size: 9px; padding: 0 1px; border-radius: 4px; }
 
   .board-stage { border-radius: 8px; }
 

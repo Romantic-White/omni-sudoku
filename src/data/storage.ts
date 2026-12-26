@@ -23,7 +23,6 @@ export const ALL_TOOL_PANEL_IDS: readonly ToolPanelId[] = [
   'candidates',
   'highlight',
   'cellColor',
-  'candColor',
   'marks',
   'drawing',
   'calc45',
@@ -35,7 +34,6 @@ export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
     candidates: true,
     highlight: false,
     cellColor: false,
-    candColor: false,
     marks: false,
     drawing: false,
     calc45: false,
@@ -288,10 +286,9 @@ function sanitizeToolPanels(raw: unknown): Record<ToolPanelId, boolean> {
   const def = createDefaultToolPanels();
   if (!raw || typeof raw !== 'object') return def;
   const r = raw as Record<string, unknown>;
-  // Backward compatibility: old 'coloring' key maps to both cellColor & candColor
+  // Backward compatibility: old 'coloring' key maps to cellColor
   if (typeof r.coloring === 'boolean') {
     def.cellColor = r.coloring;
-    def.candColor = r.coloring;
   }
   for (const id of ALL_TOOL_PANEL_IDS) {
     if (typeof r[id] === 'boolean') {

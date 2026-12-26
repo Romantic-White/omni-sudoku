@@ -173,7 +173,7 @@ assert(
     store.preferences.toolPanels.candidates === true &&
     store.preferences.toolPanels.highlight === false &&
     store.preferences.toolPanels.cellColor === false &&
-    store.preferences.toolPanels.candColor === false,
+    store.preferences.toolPanels.calc45 === false,
   'Default toolPanels should open only input & candidates'
 );
 
@@ -197,7 +197,6 @@ sClassic.leftNotes[5] = '9';
 sClassic.rightNotes[3] = '45-17-14';
 sClassic.rightNotes[7] = '258';
 store.preferences.toolPanels.cellColor = true;
-store.preferences.toolPanels.candColor = true;
 store.preferences.toolPanels.drawing = true;
 store.preferences.toolPanels.calc45 = true;
 store.sessions.classic = sClassic;
@@ -238,7 +237,6 @@ if (decoded.ok) {
   assert(decoded.store.preferences.showRulers === true, 'showRulers mismatch after roundtrip');
   assert(decoded.store.preferences.showMarginNotes === true, 'showMarginNotes mismatch after roundtrip');
   assert(decoded.store.preferences.toolPanels.cellColor === true, 'toolPanels.cellColor lost after roundtrip');
-  assert(decoded.store.preferences.toolPanels.candColor === true, 'toolPanels.candColor lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');
   assert(decoded.store.sessions.classic?.colors[firstEmpty] === 7, '9-color cell tint lost after roundtrip');
@@ -296,9 +294,8 @@ if (legacyRes.ok) {
   const migSess = legacyRes.store.sessions.classic;
   assert(legacyRes.store.preferences.showRulers === false, 'Migrated legacy save showRulers should default false');
   assert(
-    legacyRes.store.preferences.toolPanels.cellColor === true &&
-      legacyRes.store.preferences.toolPanels.candColor === true,
-    'Legacy coloring panel should migrate to cellColor & candColor'
+    legacyRes.store.preferences.toolPanels.cellColor === true,
+    'Legacy coloring panel should migrate to cellColor'
   );
   assert(
     migSess?.rightNotes[0] === '17' &&
@@ -350,7 +347,12 @@ for (const file of filesToScan) {
   assert(!/\btitle\s*=\s*["']/.test(content), `Forbidden HTML title attribute in ${file}`);
   assert(!/<select\b/i.test(content), `Forbidden native <select> element in ${file}`);
 }
-console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native alert/confirm/prompt/title/<select>`);
+const appSource = readFileSync(join(rootDir, 'src/ui/app.ts'), 'utf8');
+assert(
+  !/centerNotes\[p\]\s*&=/.test(appSource) && !/cornerNotes\[p\]\s*&=/.test(appSource),
+  'app.ts MUST NEVER auto-delete peer candidates when placing a digit'
+);
+console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native alert/confirm/prompt/title/<select>, peer candidates preserved`);
 
 console.log(`\n========================================`);
 console.log(`TOTAL ASSERTIONS: ${passed} passed, ${failed} failed`);

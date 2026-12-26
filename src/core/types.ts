@@ -33,14 +33,13 @@ export type ErrorCheckMode = 'off' | 'conflict' | 'solution';
 
 export type InputDirection = 'cell-first' | 'digit-first';
 
-export type EntryMode = 'value' | 'center' | 'corner' | 'color' | 'cand-color';
+export type EntryMode = 'value' | 'center' | 'corner' | 'color';
 
 export type ToolPanelId =
   | 'input'
   | 'candidates'
   | 'highlight'
   | 'cellColor'
-  | 'candColor'
   | 'marks'
   | 'drawing'
   | 'calc45';

@@ -16,7 +16,6 @@ import {
   getDisjointGroupIndex,
   getRelatedHighlights,
   getWindokuWindowIndex,
-  popcount,
   type CompiledContext,
 } from '../core/solver.ts';
 import { formatSymbol, getColLabel, getPuzzleMaxDigit } from '../core/variants.ts';
@@ -128,9 +127,7 @@ export interface BoardRenderParams {
   activeMarginNote: ActiveMarginNote | null;
   showRulers: boolean;
   showMarginNotes: boolean;
-  highlightDigit: number;
   highlightedDigits: ReadonlySet<number>;
-  highlightBivalue: boolean;
   highlightPeers: boolean;
   highlightSameDigit: boolean;
   errorCheckMode: ErrorCheckMode;
@@ -1445,9 +1442,7 @@ export class BoardRenderer {
       activeMarginNote,
       showRulers,
       showMarginNotes,
-      highlightDigit,
       highlightedDigits,
-      highlightBivalue,
       highlightPeers,
       highlightSameDigit,
       errorCheckMode,
@@ -1480,7 +1475,6 @@ export class BoardRenderer {
       centerNotes,
       cornerNotes,
       colors,
-      candidateColors,
       topNotes,
       bottomNotes,
       leftNotes,
@@ -1609,9 +1603,7 @@ export class BoardRenderer {
 
     const activeDigitSet = new Set<number>(highlightedDigits);
     if (!activeMarginNote && highlightSameDigit) {
-      if (highlightDigit > 0) {
-        activeDigitSet.add(highlightDigit);
-      } else if (focusedCell >= 0 && values[focusedCell] > 0) {
+      if (focusedCell >= 0 && values[focusedCell] > 0) {
         activeDigitSet.add(values[focusedCell]);
       }
     }
@@ -1655,7 +1647,6 @@ export class BoardRenderer {
       const isStdPeer = !isFocused && !isCrosshairAxis && related.standardPeers.has(i);
       const isVarPeer = !isFocused && related.variantPeers.has(i);
       const isSameVal = val > 0 && activeDigitSet.has(val);
-      const isBivalue = highlightBivalue && val === 0 && popcount(centerNotes[i]) === 2;
       const isError = errorCells.has(i);
       const isHintTarget = activeHint !== null && activeHint.cell === i;
       const isHintEv = activeHint !== null && !isHintTarget && hintEvSet.has(i);
@@ -1674,7 +1665,6 @@ export class BoardRenderer {
       if (isVarPeer) el.classList.add('is-variant-peer');
       if (puzzle.variant === 'antiknight' && isVarPeer) el.classList.add('is-knight-peer');
       if (puzzle.variant === 'windoku' && getWindokuWindowIndex(i) >= 0) el.classList.add('in-window');
-      if (isBivalue) el.classList.add('is-bivalue');
       if (isSameVal) el.classList.add('is-same-digit');
       if (isHintEv) el.classList.add('is-hint-evidence');
       if (isHintTarget) el.classList.add('is-hint-target');
@@ -1694,14 +1684,25 @@ export class BoardRenderer {
       } else {
         valEl.textContent = '';
 
+        // Compute bitmask of peer filled digits so conflicting candidates highlight in RED without being erased!
+        let peerFilledMask = 0;
+        if (errorCheckMode !== 'off' && (centerNotes[i] !== 0 || cornerNotes[i] !== 0)) {
+          const peers = ctx.peers[i];
+          for (let p = 0; p < peers.length; p++) {
+            const pv = values[peers[p]];
+            if (pv > 0) peerFilledMask |= 1 << pv;
+          }
+        }
+
         const cMask = centerNotes[i];
         if (cMask !== 0) {
           let html = '';
           for (let d = 1; d <= maxD; d++) {
-            const has = (cMask & (1 << d)) !== 0;
+            const bit = 1 << d;
+            const has = (cMask & bit) !== 0;
+            const isConflict = has && (peerFilledMask & bit) !== 0;
             const hit = has && activeDigitSet.has(d);
-            const cCol = has ? candidateColors?.[`${i}:${d}`] ?? 0 : 0;
-            const cls = `cn${hit ? ' hit' : ''}${cCol >= 1 && cCol <= 8 ? ` cc-${cCol}` : ''}`;
+            const cls = `cn${isConflict ? ' conflict' : hit ? ' hit' : ''}`;
             html += `<span class="${cls}">${has ? formatSymbol(d) : ''}</span>`;
           }
           centerEl.innerHTML = html;
@@ -1717,9 +1718,9 @@ export class BoardRenderer {
           }
           cornerEl.innerHTML = digits
             .map((d) => {
+              const isConflict = (peerFilledMask & (1 << d)) !== 0;
               const hit = activeDigitSet.has(d);
-              const cCol = candidateColors?.[`${i}:${d}`] ?? 0;
-              return `<span class="sn${hit ? ' hit' : ''}${cCol >= 1 && cCol <= 8 ? ` cc-${cCol}` : ''}">${formatSymbol(d)}</span>`;
+              return `<span class="sn${isConflict ? ' conflict' : hit ? ' hit' : ''}">${formatSymbol(d)}</span>`;
             })
             .join('');
         } else if (cornerEl.innerHTML !== '') {
