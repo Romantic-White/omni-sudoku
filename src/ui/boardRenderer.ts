@@ -1502,11 +1502,11 @@ export class BoardRenderer {
       for (const q of puzzle.constraints.quadruples) {
         const cx = (q.c + 1) * 100;
         const cy = (q.r + 1) * 100;
-        this.overlaySvg.appendChild(svgEl('circle', { cx, cy, r: 23.5, class: 'svg-quad-circle' }));
+        this.overlaySvg.appendChild(svgEl('circle', { cx, cy, r: 26, class: 'svg-quad-circle' }));
         if (q.digits.length <= 2) {
           const txt = svgEl('text', {
             x: cx,
-            y: cy + 5.5,
+            y: cy + 5,
             'text-anchor': 'middle',
             class: 'svg-quad-text',
           });
@@ -1517,14 +1517,14 @@ export class BoardRenderer {
           const botStr = q.digits.slice(2).join(' ');
           const t1 = svgEl('text', {
             x: cx,
-            y: cy - 2.5,
+            y: cy - 3.5,
             'text-anchor': 'middle',
             class: 'svg-quad-text',
           });
           t1.textContent = topStr;
           const t2 = svgEl('text', {
             x: cx,
-            y: cy + 13.5,
+            y: cy + 12.5,
             'text-anchor': 'middle',
             class: 'svg-quad-text',
           });

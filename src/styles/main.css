@@ -814,6 +814,12 @@ button:disabled {
   padding: 6px 12px 8px;
 }
 
+@media (min-width: 1024px) {
+  .workspace-layout.is-floating-layout:not(:has(.right-panel.is-minimized)) {
+    padding-right: clamp(388px, 32vw, 428px);
+  }
+}
+
 .workspace-layout.is-floating-layout .board-with-rulers,
 .workspace-layout.is-floating-layout .board-with-rulers.hide-rulers {
   --board-dim: min(calc(100vw - 140px), 640px, calc(100dvh - 150px));
@@ -2113,7 +2119,7 @@ html.large-font .nk-digit { font-size: 27px; }
 .svg-quad-text {
   fill: var(--ink-primary);
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 800;
 }
 
