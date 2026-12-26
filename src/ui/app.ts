@@ -1158,6 +1158,16 @@ export class OmniSudokuApp {
     this.renderMobileContextStrip();
   }
 
+  private toggleBatchTarget(): void {
+    if (this.pinnedCells.size === 0) return;
+    this.batchTargetActive = !this.batchTargetActive;
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderStatusBadge();
+    this.renderMobileContextStrip();
+  }
+
   private selectAllCellsWithDigit(digit: number): void {
     const active = this.session.puzzle.activeCells;
     this.pinnedCells.clear();
@@ -2025,13 +2035,25 @@ export class OmniSudokuApp {
       }
     }
 
-    // Normal single click/tap IMMEDIATELY replaces any previous multi-selection with ONLY this cell!
-    this.pinnedCells.clear();
-    this.batchTargetActive = false;
-    this.focusedCell = cellIdx;
-    this.normalDragStartCell = cellIdx;
-    this.normalDragTriggered = false;
-    this.dragSelectAction = 'add';
+    const isSticky = this.store.preferences.selectionMode === 'sticky';
+
+    if (isSticky) {
+      // Sticky additive mode: normal single click keeps existing blue boxes intact!
+      // Dragging from outside adds new boxes; re-dragging from inside an existing box erases it.
+      this.focusedCell = cellIdx;
+      this.batchTargetActive = false;
+      this.normalDragStartCell = cellIdx;
+      this.normalDragTriggered = false;
+      this.dragSelectAction = this.pinnedCells.has(cellIdx) ? 'remove' : 'add';
+    } else {
+      // SudokuPad mode: normal single click/tap IMMEDIATELY replaces any previous multi-selection with ONLY this cell!
+      this.pinnedCells.clear();
+      this.batchTargetActive = false;
+      this.focusedCell = cellIdx;
+      this.normalDragStartCell = cellIdx;
+      this.normalDragTriggered = false;
+      this.dragSelectAction = 'add';
+    }
 
     soundEngine.tap();
     this.renderBoard();
@@ -2066,14 +2088,28 @@ export class OmniSudokuApp {
 
     // 2. Direct mouse/touch drag across >= 2 cells smoothly builds multi-selection!
     if (this.normalDragStartCell >= 0) {
+      const isSticky = this.store.preferences.selectionMode === 'sticky';
       if (!this.normalDragTriggered) {
         if (cellIdx === this.normalDragStartCell) return;
         this.normalDragTriggered = true;
-        this.pinnedCells.clear();
-        this.pinnedCells.add(this.normalDragStartCell);
-        this.pinnedCells.add(cellIdx);
-        this.focusedCell = cellIdx;
-        this.batchTargetActive = true;
+        if (isSticky) {
+          if (this.dragSelectAction === 'add') {
+            this.pinnedCells.add(this.normalDragStartCell);
+            this.pinnedCells.add(cellIdx);
+            this.focusedCell = cellIdx;
+            this.batchTargetActive = true;
+          } else {
+            this.pinnedCells.delete(this.normalDragStartCell);
+            this.pinnedCells.delete(cellIdx);
+            if (this.pinnedCells.size === 0) this.batchTargetActive = false;
+          }
+        } else {
+          this.pinnedCells.clear();
+          this.pinnedCells.add(this.normalDragStartCell);
+          this.pinnedCells.add(cellIdx);
+          this.focusedCell = cellIdx;
+          this.batchTargetActive = true;
+        }
         soundEngine.tap();
         this.renderBoard();
         this.renderWorkbench();
@@ -2084,7 +2120,7 @@ export class OmniSudokuApp {
         if (!this.pinnedCells.has(cellIdx)) {
           this.pinnedCells.add(cellIdx);
           this.focusedCell = cellIdx;
-          this.batchTargetActive = this.pinnedCells.size > 1;
+          this.batchTargetActive = isSticky ? true : this.pinnedCells.size > 1;
           this.renderBoard();
           this.renderWorkbench();
           this.renderMobileDock();
@@ -2093,7 +2129,7 @@ export class OmniSudokuApp {
         }
       } else if (this.pinnedCells.has(cellIdx)) {
         this.pinnedCells.delete(cellIdx);
-        this.batchTargetActive = this.pinnedCells.size > 1;
+        this.batchTargetActive = isSticky ? this.pinnedCells.size > 0 : this.pinnedCells.size > 1;
         this.renderBoard();
         this.renderWorkbench();
         this.renderMobileDock();
@@ -3106,6 +3142,24 @@ export class OmniSudokuApp {
       this.statusBadgeEl
         .querySelector('#msb-exit-draw')
         ?.addEventListener('click', () => this.setDrawTool(null));
+      return;
+    }
+
+    const isSticky = this.store.preferences.selectionMode === 'sticky';
+    if (isSticky && this.pinnedCells.size > 0) {
+      this.stageFooterRowEl.classList.add('visible');
+      this.statusBadgeEl.className = 'multi-select-badge visible';
+      this.statusBadgeEl.innerHTML = `
+        <span>已框选 <strong>${this.pinnedCells.size}</strong> 格</span>
+        <button type="button" class="msb-clear" id="msb-batch-btn">${this.batchTargetActive ? '单格输入' : '批量填框'}</button>
+        <button type="button" class="msb-clear" id="msb-clear-btn">清除选框</button>
+      `;
+      this.statusBadgeEl
+        .querySelector('#msb-batch-btn')
+        ?.addEventListener('click', () => this.toggleBatchTarget());
+      this.statusBadgeEl
+        .querySelector('#msb-clear-btn')
+        ?.addEventListener('click', () => this.clearPinnedCells());
       return;
     }
 
@@ -4376,6 +4430,21 @@ export class OmniSudokuApp {
       return;
     }
 
+    const isSticky = this.store.preferences.selectionMode === 'sticky';
+    if (isSticky && this.pinnedCells.size > 0) {
+      el.classList.add('visible');
+      el.innerHTML = `
+        <div class="mobile-sel-pill">
+          <span>已框选 <strong>${this.pinnedCells.size}</strong> 格</span>
+          <button type="button" class="omni-btn ghost xs" id="mm-batch">${this.batchTargetActive ? '单格' : '批量'}</button>
+          <button type="button" class="omni-btn primary xs" id="mm-clear-pin">清框</button>
+        </div>
+      `;
+      el.querySelector('#mm-batch')?.addEventListener('click', () => this.toggleBatchTarget());
+      el.querySelector('#mm-clear-pin')?.addEventListener('click', () => this.clearPinnedCells());
+      return;
+    }
+
     if (this.pinnedCells.size > 1) {
       el.classList.add('visible');
       el.innerHTML = `<div class="mobile-sel-pill"><span>已选 <strong>${this.pinnedCells.size}</strong> 格</span></div>`;
@@ -4525,6 +4594,14 @@ export class OmniSudokuApp {
         </div>
 
         <div class="setting-group">
+          <div class="setting-label">多选框选规则</div>
+          <div class="qp-seg" id="st-sel-seg">
+            <button type="button" class="qp-seg-btn${(p.selectionMode ?? 'sudokupad') === 'sudokupad' ? ' active' : ''}" data-sel="sudokupad">自动替换（单点清旧框）</button>
+            <button type="button" class="qp-seg-btn${p.selectionMode === 'sticky' ? ' active' : ''}" data-sel="sticky">叠加保留（重拖原框擦除）</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
           <div class="setting-label">实时查错档位</div>
           <div class="qp-seg" id="st-err-seg">
             <button type="button" class="qp-seg-btn${p.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">关闭（纯硬核）</button>
@@ -4579,6 +4656,18 @@ export class OmniSudokuApp {
           saveStore(this.store);
           this.applyAppearance();
           soundEngine.tap();
+          renderSettings();
+        });
+      });
+
+      body.querySelectorAll('#st-sel-seg .qp-seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = (btn as HTMLElement).dataset.sel === 'sticky' ? 'sticky' : 'sudokupad';
+          this.store.preferences.selectionMode = mode;
+          saveStore(this.store);
+          soundEngine.tap();
+          this.renderStatusBadge();
+          this.renderMobileContextStrip();
           renderSettings();
         });
       });

@@ -43,6 +43,8 @@ export type ThemeId = 'paper' | 'bamboo' | 'night';
 
 export type ErrorCheckMode = 'off' | 'conflict' | 'solution';
 
+export type SelectionMode = 'sudokupad' | 'sticky';
+
 export type InputDirection = 'cell-first' | 'digit-first';
 
 export type EntryMode = 'value' | 'center' | 'corner' | 'color';
@@ -384,6 +386,8 @@ export interface UserPreferences {
   showMarginNotes: boolean;
   /** Optional: allow right-mouse button drag to pan canvas (default: false to avoid browser mouse gestures) */
   allowRightDragPan?: boolean;
+  /** Drag multi-selection mode: 'sudokupad' (single click clears old box) vs 'sticky' (additive drag & re-drag erase) */
+  selectionMode?: SelectionMode;
   /** Whether portrait mobile landscape-tip pill was dismissed */
   dismissedLandscapeTip?: boolean;
   /** Active workbench preset ('minimal' | 'recommended' | 'expanded' | 'custom') */
