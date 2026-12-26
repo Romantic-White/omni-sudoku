@@ -218,12 +218,10 @@ export class OmniSudokuApp {
 
   /** Normal active single-cell editing focus */
   private focusedCell = -1;
-  /** Persistent Ctrl-pinned selection boxes (NEVER cleared by normal clicking!) */
+  /** Persistent drag-pinned selection boxes (NEVER cleared by normal clicking or dragging elsewhere!) */
   private pinnedCells = new Set<number>();
-  /** True right after Ctrl-pinning or clicking batch pill; false after normal-clicking a single cell */
+  /** True right after drag-pinning or clicking batch pill; false after normal-clicking a single cell */
   private batchTargetActive = false;
-  /** Virtual Ctrl toggle for touch/mobile devices without a physical Ctrl key */
-  private virtualCtrlMode = false;
 
   private activeMarginNote: ActiveMarginNote | null = null;
   /** Primary keyboard entry mode (value / center / corner / color) */
@@ -243,7 +241,7 @@ export class OmniSudokuApp {
   private variantMenuOpen = false;
   private assistMenuOpen = false;
   private dragPaintValue: number | null = null;
-  private ctrlDragAction: 'add' | 'remove' | null = null;
+  private dragSelectAction: 'add' | 'remove' = 'add';
   private normalDragStartCell = -1;
   private normalDragTriggered = false;
   private edgeWallDragAdd = true;
@@ -295,7 +293,6 @@ export class OmniSudokuApp {
   private landscapeRailEl!: HTMLElement;
   private numpadMobileEl!: HTMLElement;
   private modeSwitchMobileEl!: HTMLElement;
-  private ctrlBtnMobileEl!: HTMLButtonElement;
   private toolRowMobileEl!: HTMLElement;
   private contextStripMobileEl!: HTMLElement;
   private pauseBtnDesktopEl!: HTMLButtonElement;
@@ -433,7 +430,6 @@ export class OmniSudokuApp {
         <!-- Mobile Portrait Bottom Dock -->
         <section class="mobile-dock">
           <div class="mobile-mode-row">
-            <button type="button" class="multi-toggle-btn compact" id="mobile-ctrl-btn" aria-pressed="false">Ctrl框选</button>
             <div class="entry-mode-tabs compact" id="mobile-entry-modes"></div>
           </div>
           <div class="mobile-tool-row" id="mobile-tool-row"></div>
@@ -465,7 +461,6 @@ export class OmniSudokuApp {
     this.landscapeRailEl = this.q('#landscape-rail');
     this.numpadMobileEl = this.q('#mobile-numpad');
     this.modeSwitchMobileEl = this.q('#mobile-entry-modes');
-    this.ctrlBtnMobileEl = this.q('#mobile-ctrl-btn') as HTMLButtonElement;
     this.toolRowMobileEl = this.q('#mobile-tool-row');
     this.contextStripMobileEl = this.q('#mobile-context-strip');
     this.pauseBtnDesktopEl = this.q('#desktop-pause-btn') as HTMLButtonElement;
@@ -524,8 +519,6 @@ export class OmniSudokuApp {
 
     this.pauseBtnDesktopEl.addEventListener('click', () => this.togglePause());
     this.pauseBtnMobileEl.addEventListener('click', () => this.togglePause());
-
-    this.ctrlBtnMobileEl.addEventListener('click', () => this.toggleVirtualCtrlMode());
 
     this.bindCanvasPanZoom();
     this.bindFloatingDrag();
@@ -757,7 +750,6 @@ export class OmniSudokuApp {
     });
     window.addEventListener('pointerup', () => {
       this.dragPaintValue = null;
-      this.ctrlDragAction = null;
       this.normalDragStartCell = -1;
       this.normalDragTriggered = false;
     });
@@ -935,27 +927,12 @@ export class OmniSudokuApp {
     this.renderWorkbench();
   }
 
-  // ==================== CTRL PERSISTENT SELECTION & FOCUS ====================
-
-  private toggleVirtualCtrlMode(force?: boolean): void {
-    this.virtualCtrlMode = force !== undefined ? force : !this.virtualCtrlMode;
-    if (this.virtualCtrlMode) {
-      this.activeMarginNote = null;
-      this.activeDrawTool = null;
-    }
-    soundEngine.tap();
-    this.renderMobileDock();
-    this.renderMobileContextStrip();
-    if (this.virtualCtrlMode) {
-      this.modals.toast('虚拟 Ctrl 开启：点格加入/取消蓝色选框；关闭后可正常填数且选框不消失', 'info', 2200);
-    }
-  }
+  // ==================== PERSISTENT DRAG SELECTION & FOCUS ====================
 
   private clearPinnedCells(): void {
     if (this.pinnedCells.size === 0 && !this.batchTargetActive) return;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
-    this.virtualCtrlMode = false;
     soundEngine.erase();
     this.renderBoard();
     this.renderWorkbench();
@@ -1226,7 +1203,6 @@ export class OmniSudokuApp {
     this.paused = false;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
-    this.virtualCtrlMode = false;
     this.activeMarginNote = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
@@ -1270,7 +1246,6 @@ export class OmniSudokuApp {
     this.paused = false;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
-    this.virtualCtrlMode = false;
     this.activeMarginNote = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
@@ -1357,7 +1332,6 @@ export class OmniSudokuApp {
     this.paused = false;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
-    this.virtualCtrlMode = false;
     this.activeMarginNote = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
@@ -1443,7 +1417,7 @@ export class OmniSudokuApp {
 
   // ==================== POINTER: DIRECT DRAG-SELECT + CTRL ADDITIVE/TOGGLE ====================
 
-  private handleCellPointerDown(cellIdx: number, ev: PointerEvent): void {
+  private handleCellPointerDown(cellIdx: number, _ev: PointerEvent): void {
     if (this.paused) return;
     if (this.variantMenuOpen) this.toggleVariantMenu(false);
     if (this.assistMenuOpen) this.toggleAssistMenu(false);
@@ -1451,29 +1425,8 @@ export class OmniSudokuApp {
     this.normalDragStartCell = -1;
     this.normalDragTriggered = false;
 
-    // 1. Ctrl / Cmd / Shift + Click (or Mobile Virtual Ctrl): additive toggle without clearing existing boxes!
-    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || this.virtualCtrlMode) {
-      if (this.pinnedCells.has(cellIdx)) {
-        this.pinnedCells.delete(cellIdx);
-        this.ctrlDragAction = 'remove';
-        if (this.pinnedCells.size === 0) this.batchTargetActive = false;
-      } else {
-        this.pinnedCells.add(cellIdx);
-        this.focusedCell = cellIdx;
-        this.batchTargetActive = true;
-        this.ctrlDragAction = 'add';
-      }
-      soundEngine.tap();
-      this.renderBoard();
-      this.renderWorkbench();
-      this.renderMobileDock();
-      this.renderStatusBadge();
-      this.renderMobileContextStrip();
-      return;
-    }
-
-    // 2. Normal Click (NO Ctrl): focuses single cell WITHOUT erasing existing blue selection boxes!
-    //    If user drags directly across >= 2 cells, handleCellPointerEnter replaces the selection box!
+    // Normal click focuses single cell WITHOUT erasing existing blue selection boxes!
+    // Dragging across >= 2 cells adds new boxes (or erases existing boxes if drag starts inside one).
     this.focusedCell = cellIdx;
     this.batchTargetActive = false;
 
@@ -1493,6 +1446,7 @@ export class OmniSudokuApp {
 
     this.normalDragStartCell = cellIdx;
     this.normalDragTriggered = false;
+    this.dragSelectAction = this.pinnedCells.has(cellIdx) ? 'remove' : 'add';
 
     soundEngine.tap();
     this.renderBoard();
@@ -1505,30 +1459,7 @@ export class OmniSudokuApp {
   private handleCellPointerEnter(cellIdx: number): void {
     if (this.paused) return;
 
-    // 1. Ctrl+Drag smoothly adds/removes cells in pinnedCells without clearing prior ones
-    if (this.ctrlDragAction === 'add') {
-      if (!this.pinnedCells.has(cellIdx)) {
-        this.pinnedCells.add(cellIdx);
-        this.focusedCell = cellIdx;
-        this.batchTargetActive = true;
-        this.renderBoard();
-        this.renderWorkbench();
-        this.renderStatusBadge();
-      }
-      return;
-    }
-    if (this.ctrlDragAction === 'remove') {
-      if (this.pinnedCells.has(cellIdx)) {
-        this.pinnedCells.delete(cellIdx);
-        if (this.pinnedCells.size === 0) this.batchTargetActive = false;
-        this.renderBoard();
-        this.renderWorkbench();
-        this.renderStatusBadge();
-      }
-      return;
-    }
-
-    // 2. Color brush drag painting (works on ANY cell: empty, candidate, given, or filled!)
+    // 1. Color brush drag painting (works on ANY cell: empty, candidate, given, or filled!)
     if (this.entryMode === 'color' && this.dragPaintValue !== null) {
       if (this.session.colors[cellIdx] !== this.dragPaintValue) {
         this.session.colors[cellIdx] = this.dragPaintValue;
@@ -1539,26 +1470,41 @@ export class OmniSudokuApp {
       return;
     }
 
-    // 3. Direct mouse drag-to-select (WITHOUT Ctrl): replaces previous selection box on >= 2 cells!
+    // 2. Direct mouse/touch drag-to-select (additive; re-dragging from inside an existing box erases it!)
     if (this.normalDragStartCell >= 0) {
       if (!this.normalDragTriggered) {
         if (cellIdx === this.normalDragStartCell) return;
         this.normalDragTriggered = true;
-        this.pinnedCells.clear();
-        this.pinnedCells.add(this.normalDragStartCell);
-        this.pinnedCells.add(cellIdx);
-        this.focusedCell = cellIdx;
-        this.batchTargetActive = true;
+        if (this.dragSelectAction === 'add') {
+          this.pinnedCells.add(this.normalDragStartCell);
+          this.pinnedCells.add(cellIdx);
+          this.focusedCell = cellIdx;
+          this.batchTargetActive = true;
+        } else {
+          this.pinnedCells.delete(this.normalDragStartCell);
+          this.pinnedCells.delete(cellIdx);
+          if (this.pinnedCells.size === 0) this.batchTargetActive = false;
+        }
         soundEngine.tap();
         this.renderBoard();
         this.renderWorkbench();
         this.renderMobileDock();
         this.renderStatusBadge();
         this.renderMobileContextStrip();
-      } else if (!this.pinnedCells.has(cellIdx)) {
-        this.pinnedCells.add(cellIdx);
-        this.focusedCell = cellIdx;
-        this.batchTargetActive = true;
+      } else if (this.dragSelectAction === 'add') {
+        if (!this.pinnedCells.has(cellIdx)) {
+          this.pinnedCells.add(cellIdx);
+          this.focusedCell = cellIdx;
+          this.batchTargetActive = true;
+          this.renderBoard();
+          this.renderWorkbench();
+          this.renderMobileDock();
+          this.renderStatusBadge();
+          this.renderMobileContextStrip();
+        }
+      } else if (this.pinnedCells.has(cellIdx)) {
+        this.pinnedCells.delete(cellIdx);
+        if (this.pinnedCells.size === 0) this.batchTargetActive = false;
         this.renderBoard();
         this.renderWorkbench();
         this.renderMobileDock();
@@ -1988,7 +1934,6 @@ export class OmniSudokuApp {
     this.activeHint = null;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
-    this.virtualCtrlMode = false;
     this.activeMarginNote = null;
     this.activeDrawTool = null;
 
@@ -3207,18 +3152,15 @@ export class OmniSudokuApp {
       <button type="button" class="lpop-btn" id="lp-undo" ${canUndo ? '' : 'disabled'}>↶</button>
       <button type="button" class="lpop-btn" id="lp-redo" ${canRedo ? '' : 'disabled'}>↷</button>
       <button type="button" class="lpop-btn" id="lp-erase">⌫</button>
-      <button type="button" class="lpop-btn${this.virtualCtrlMode || pinCount > 0 ? ' active' : ''}" id="lp-ctrl">${
-        pinCount > 0 ? `框${pinCount}` : 'Ctrl'
+      <button type="button" class="lpop-btn${pinCount > 0 ? ' active' : ''}" id="lp-clear-pin" ${pinCount > 0 ? '' : 'disabled'}>${
+        pinCount > 0 ? `清框(${pinCount})` : '无框'
       }</button>
       <button type="button" class="lpop-btn" id="lp-more">⚙</button>
     `;
     ops.querySelector('#lp-undo')?.addEventListener('click', () => this.undo());
     ops.querySelector('#lp-redo')?.addEventListener('click', () => this.redo());
     ops.querySelector('#lp-erase')?.addEventListener('click', () => this.eraseSelected());
-    ops.querySelector('#lp-ctrl')?.addEventListener('click', () => {
-      if (pinCount > 0 && !this.virtualCtrlMode) this.clearPinnedCells();
-      else this.toggleVirtualCtrlMode();
-    });
+    ops.querySelector('#lp-clear-pin')?.addEventListener('click', () => this.clearPinnedCells());
     ops.querySelector('#lp-more')?.addEventListener('click', () => this.openAssistModal());
     this.landscapePanelEl.appendChild(ops);
 
@@ -3242,17 +3184,6 @@ export class OmniSudokuApp {
   }
 
   private renderMobileDock(): void {
-    const pinCount = this.pinnedCells.size;
-    this.ctrlBtnMobileEl.textContent = this.virtualCtrlMode
-      ? pinCount > 0
-        ? `Ctrl(${pinCount})`
-        : 'Ctrl中'
-      : pinCount > 0
-        ? `框选(${pinCount})`
-        : 'Ctrl框选';
-    this.ctrlBtnMobileEl.classList.toggle('active', this.virtualCtrlMode || pinCount > 0);
-    this.ctrlBtnMobileEl.setAttribute('aria-pressed', String(this.virtualCtrlMode));
-
     const modes: Array<{ id: EntryMode; label: string }> = [
       { id: 'value', label: '填数' },
       { id: 'center', label: '候选' },
@@ -3422,7 +3353,7 @@ export class OmniSudokuApp {
       <div class="rule-tips-box">
         <div><strong>专业工作台操控说明：</strong></div>
         <ul>
-          <li><strong>Ctrl 持久框选</strong>：按住 <strong>Ctrl + 点击/拖拽</strong> 添加或取消单个蓝色选框；松开 Ctrl 后正常点击其他格直接填数，选框绝不消失！点「清除选框」一键全清。</li>
+          <li><strong>直接拖拽持久框选</strong>：按住鼠标或手指拖过格子即可画蓝色选框，在别处再拖会叠加保留原框；从已有蓝框内再次拖过即可擦除该框，单点其他格填数不消框，点「清除选框」一键全清。</li>
           <li><strong>四边直填手记框</strong>：棋盘上、下、左、右四边均配有独立手记框，支持输入数字或 <code>45-17-14</code> 自动显示 <code>=14</code>，框内右上角 <code>×</code> 可单独清空。</li>
           <li>右侧多栏工作台支持 <strong>简洁模式 ⇄ 全部展开</strong>，每个功能模块均可单独收起或展开。</li>
           <li>如需显示盘外 <code>A~I / 1~9</code> 坐标标尺，可在「设置」或「辅助工具」中开启。</li>
