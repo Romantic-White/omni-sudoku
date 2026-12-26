@@ -42,7 +42,10 @@ export type ToolPanelId =
   | 'cellColor'
   | 'marks'
   | 'drawing'
-  | 'calc45';
+  | 'calc45'
+  | 'scratchpad';
+
+export type ToolPresetMode = 'minimal' | 'recommended' | 'expanded' | 'custom';
 
 export type MarginSide = 'top' | 'bottom' | 'left' | 'right';
 
@@ -234,6 +237,10 @@ export interface GameSession {
   bottomNotes: string[];
   leftNotes: string[];
   rightNotes: string[];
+  /** Perimeter & concave-slot direct-input scratch notes for composite grids (key = "r,c") */
+  edgeScratchNotes: Record<string, string>;
+  /** Freehand scratchpad text note per session */
+  scratchpadText: string;
   /** Legacy optional fields kept for backwards-compatible save loading */
   rowNotes?: string[];
   colNotes?: string[];
@@ -296,6 +303,8 @@ export interface UserPreferences {
   showMarginNotes: boolean;
   /** Whether portrait mobile landscape-tip pill was dismissed */
   dismissedLandscapeTip?: boolean;
+  /** Active workbench preset ('minimal' | 'recommended' | 'expanded' | 'custom') */
+  toolPreset?: ToolPresetMode;
   /** Per-panel collapsed/expanded persistence */
   toolPanels: Record<ToolPanelId, boolean>;
 }
@@ -344,6 +353,10 @@ export interface VariantMeta {
   isGiant?: boolean;
   /** Composite multi-subgrid puzzle with void corners */
   isComposite?: boolean;
+  /** Variant-tailored recommended workbench tools (all tools remain universally available) */
+  recommendedTools: readonly ToolPanelId[];
+  /** Concise tip explaining why these tools shine for this variant */
+  recommendedNoteTip: string;
 }
 
 export interface DifficultyMeta {

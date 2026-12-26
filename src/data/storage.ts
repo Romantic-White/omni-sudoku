@@ -11,10 +11,11 @@ import type {
   QuickMarkSymbol,
   RecordEntry,
   ToolPanelId,
+  ToolPresetMode,
   UserPreferences,
   VariantId,
 } from '../core/types.ts';
-import { APP_VERSION, VARIANTS } from '../core/variants.ts';
+import { APP_VERSION, VARIANT_MAP, VARIANTS } from '../core/variants.ts';
 
 export const STORAGE_KEY = 'omni_sudoku_store_v1';
 
@@ -26,6 +27,7 @@ export const ALL_TOOL_PANEL_IDS: readonly ToolPanelId[] = [
   'marks',
   'drawing',
   'calc45',
+  'scratchpad',
 ] as const;
 
 export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
@@ -37,7 +39,16 @@ export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
     marks: false,
     drawing: false,
     calc45: false,
+    scratchpad: false,
   };
+}
+
+export function createRecommendedToolPanels(variant: VariantId): Record<ToolPanelId, boolean> {
+  const panels = createDefaultToolPanels();
+  for (const id of ALL_TOOL_PANEL_IDS) panels[id] = false;
+  const rec = VARIANT_MAP[variant]?.recommendedTools ?? ['input', 'candidates'];
+  for (const id of rec) panels[id] = true;
+  return panels;
 }
 
 export function createDefaultPreferences(): UserPreferences {
@@ -54,6 +65,7 @@ export function createDefaultPreferences(): UserPreferences {
     lastDifficulty: 'intermediate',
     showRulers: false,
     showMarginNotes: true,
+    toolPreset: 'minimal',
     toolPanels: createDefaultToolPanels(),
   };
 }
@@ -189,6 +201,18 @@ function sanitizeCellMarks(raw: unknown, cellCount: number): Record<number, Cell
   return out;
 }
 
+function sanitizeEdgeScratchNotes(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^-?\d+,-?\d+$/.test(k)) continue;
+    if (typeof v === 'string' && v.length > 0) {
+      out[k] = v.slice(0, 20);
+    }
+  }
+  return out;
+}
+
 export function normalizeSessionNotes(session: GameSession): GameSession {
   const size = session.puzzle.size;
   const maxDigit = session.puzzle.maxDigit ?? (size === 4 || size === 6 || size === 12 ? size : 9);
@@ -198,6 +222,8 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
     bottomNotes?: unknown;
     leftNotes?: unknown;
     rightNotes?: unknown;
+    edgeScratchNotes?: unknown;
+    scratchpadText?: unknown;
     rowNotes?: unknown;
     colNotes?: unknown;
     candidateColors?: unknown;
@@ -243,6 +269,8 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
     session.bottomNotes = new Array<string>(size).fill('');
   }
 
+  session.edgeScratchNotes = sanitizeEdgeScratchNotes(raw.edgeScratchNotes);
+  session.scratchpadText = typeof raw.scratchpadText === 'string' ? raw.scratchpadText.slice(0, 2000) : '';
   session.candidateColors = sanitizeCandidateColors(raw.candidateColors, cellCount, maxDigit);
   session.links = sanitizeLinks(raw.links, cellCount);
   session.edgeWalls = sanitizeEdgeWalls(raw.edgeWalls, cellCount);
@@ -268,6 +296,8 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     bottomNotes: new Array<string>(puzzle.size).fill(''),
     leftNotes: new Array<string>(puzzle.size).fill(''),
     rightNotes: new Array<string>(puzzle.size).fill(''),
+    edgeScratchNotes: {},
+    scratchpadText: '',
     undoStack: [],
     redoStack: [],
     bookmark: null,
@@ -338,6 +368,13 @@ function sanitizePreferences(raw: unknown): UserPreferences {
     showRulers: typeof r.showRulers === 'boolean' ? r.showRulers : def.showRulers,
     showMarginNotes: typeof r.showMarginNotes === 'boolean' ? r.showMarginNotes : def.showMarginNotes,
     dismissedLandscapeTip: typeof r.dismissedLandscapeTip === 'boolean' ? r.dismissedLandscapeTip : false,
+    toolPreset:
+      r.toolPreset === 'minimal' ||
+      r.toolPreset === 'recommended' ||
+      r.toolPreset === 'expanded' ||
+      r.toolPreset === 'custom'
+        ? (r.toolPreset as ToolPresetMode)
+        : def.toolPreset,
     toolPanels: sanitizeToolPanels(r.toolPanels),
   };
 }

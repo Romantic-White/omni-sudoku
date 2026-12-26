@@ -125,6 +125,8 @@ export interface BoardRenderParams {
   pinnedCells: ReadonlySet<number>;
   batchTargetActive: boolean;
   activeMarginNote: ActiveMarginNote | null;
+  activeEdgeScratchKey?: string | null;
+  focusedSubgridIndex?: number;
   showRulers: boolean;
   showMarginNotes: boolean;
   highlightedDigits: ReadonlySet<number>;
@@ -146,6 +148,8 @@ export interface BoardInteractionHandlers {
   onCornerRulerClick: () => void;
   onMarginNoteClick: (side: MarginSide, index: number) => void;
   onMarginNoteClearSingle: (side: MarginSide, index: number) => void;
+  onEdgeScratchClick?: (key: string) => void;
+  onEdgeScratchClearSingle?: (key: string) => void;
   onChainLinkCreate: (from: number, to: number) => void;
   onEdgeWallAction: (a: number, b: number, isStart: boolean) => void;
 }
@@ -174,13 +178,14 @@ export class BoardRenderer {
   private dynamicOverlaySvg: SVGSVGElement;
   private pauseCurtain: HTMLElement;
 
-  private cellEls: HTMLButtonElement[] = [];
+  private cellEls: Array<HTMLElement | null> = [];
   private colLabelEls: HTMLButtonElement[] = [];
   private rowLabelEls: HTMLButtonElement[] = [];
   private topNoteEls: HTMLElement[] = [];
   private bottomNoteEls: HTMLElement[] = [];
   private leftNoteEls: HTMLElement[] = [];
   private rightNoteEls: HTMLElement[] = [];
+  private edgeScratchEls = new Map<string, HTMLElement>();
   private skyTopEls: HTMLElement[] = [];
   private skyBottomEls: HTMLElement[] = [];
   private skyLeftEls: HTMLElement[] = [];
@@ -521,6 +526,42 @@ export class BoardRenderer {
     return box;
   }
 
+  private makeEdgeScratchBox(key: string, isConcave: boolean): HTMLElement {
+    const box = document.createElement('div');
+    box.className = `margin-note-cell edge-scratch-box${isConcave ? ' is-concave-slot' : ''}`;
+    box.setAttribute('role', 'button');
+    box.setAttribute('tabindex', '0');
+    box.setAttribute('aria-label', `边缘手记格 ${key}`);
+    box.addEventListener('pointerdown', (e) => e.stopPropagation());
+    box.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onEdgeScratchClick?.(key);
+    });
+
+    const textEl = document.createElement('span');
+    textEl.className = 'mnc-text';
+
+    const evalEl = document.createElement('span');
+    evalEl.className = 'mnc-eval';
+
+    const clearX = document.createElement('button');
+    clearX.type = 'button';
+    clearX.className = 'mnc-clear-x';
+    clearX.setAttribute('aria-label', `清空边缘手记格 ${key}`);
+    clearX.textContent = '×';
+    clearX.addEventListener('pointerdown', (e) => e.stopPropagation());
+    clearX.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onEdgeScratchClearSingle?.(key);
+    });
+
+    box.appendChild(textEl);
+    box.appendChild(evalEl);
+    box.appendChild(clearX);
+    this.edgeScratchEls.set(key, box);
+    return box;
+  }
+
   private rebuildStructure(session: GameSession): void {
     const { puzzle } = session;
     const n = puzzle.size;
@@ -649,7 +690,7 @@ export class BoardRenderer {
       this.rowLabelEls.push(btn);
     }
 
-    // 4-Side Editable Margin Note Boxes (disabled on composite twin/samurai grids)
+    // 4-Side Editable Margin Note Boxes (normal grids) OR Outer Perimeter Scratch Cells (composite twin/samurai)
     this.topNotesRailEl.innerHTML = '';
     this.bottomNotesRailEl.innerHTML = '';
     this.leftNotesRailEl.innerHTML = '';
@@ -658,10 +699,14 @@ export class BoardRenderer {
     this.bottomNoteEls = [];
     this.leftNoteEls = [];
     this.rightNoteEls = [];
+    this.edgeScratchEls.clear();
+
+    this.topNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    this.bottomNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    this.leftNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    this.rightNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
 
     if (!isComposite) {
-      this.topNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-      this.bottomNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
       for (let c = 0; c < n; c++) {
         const tBox = this.makeMarginNoteBox('top', c);
         const bBox = this.makeMarginNoteBox('bottom', c);
@@ -671,8 +716,6 @@ export class BoardRenderer {
         this.bottomNoteEls.push(bBox);
       }
 
-      this.leftNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
-      this.rightNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
       for (let r = 0; r < n; r++) {
         const lBox = this.makeMarginNoteBox('left', r);
         const rBox = this.makeMarginNoteBox('right', r);
@@ -680,6 +723,29 @@ export class BoardRenderer {
         this.rightNotesRailEl.appendChild(rBox);
         this.leftNoteEls.push(lBox);
         this.rightNoteEls.push(rBox);
+      }
+    } else {
+      const activeMask = this.ctx.activeMask;
+      const makeSpacer = (): HTMLElement => {
+        const sp = document.createElement('div');
+        sp.className = 'margin-void-spacer';
+        return sp;
+      };
+      for (let c = 0; c < n; c++) {
+        this.topNotesRailEl.appendChild(
+          activeMask[c] ? this.makeEdgeScratchBox(`-1,${c}`, false) : makeSpacer()
+        );
+        this.bottomNotesRailEl.appendChild(
+          activeMask[(n - 1) * n + c] ? this.makeEdgeScratchBox(`${n},${c}`, false) : makeSpacer()
+        );
+      }
+      for (let r = 0; r < n; r++) {
+        this.leftNotesRailEl.appendChild(
+          activeMask[r * n] ? this.makeEdgeScratchBox(`${r},-1`, false) : makeSpacer()
+        );
+        this.rightNotesRailEl.appendChild(
+          activeMask[r * n + (n - 1)] ? this.makeEdgeScratchBox(`${r},${n}`, false) : makeSpacer()
+        );
       }
     }
 
@@ -692,22 +758,40 @@ export class BoardRenderer {
     this.gridEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
     this.gridEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
 
+    const hasOrthogonalActiveNeighbor = (r: number, c: number): boolean => {
+      const m = this.ctx!.activeMask;
+      if (r > 0 && m[(r - 1) * n + c]) return true;
+      if (r + 1 < n && m[(r + 1) * n + c]) return true;
+      if (c > 0 && m[r * n + (c - 1)]) return true;
+      if (c + 1 < n && m[r * n + (c + 1)]) return true;
+      return false;
+    };
+
     this.cellEls = [];
     for (let i = 0; i < n * n; i++) {
       const active = this.ctx.activeMask[i] === 1;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = active ? 'board-cell' : 'board-cell is-void-cell';
-      btn.dataset.idx = String(i);
       const r = Math.floor(i / n);
       const c = i % n;
+
       if (!active) {
-        btn.tabIndex = -1;
-        btn.setAttribute('aria-hidden', 'true');
-        this.gridEl.appendChild(btn);
-        this.cellEls.push(btn);
+        if (isComposite && hasOrthogonalActiveNeighbor(r, c)) {
+          const slot = this.makeEdgeScratchBox(`${r},${c}`, true);
+          this.gridEl.appendChild(slot);
+          this.cellEls.push(null);
+        } else {
+          const voidBtn = document.createElement('div');
+          voidBtn.className = 'board-cell is-void-cell';
+          voidBtn.setAttribute('aria-hidden', 'true');
+          this.gridEl.appendChild(voidBtn);
+          this.cellEls.push(null);
+        }
         continue;
       }
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'board-cell';
+      btn.dataset.idx = String(i);
 
       btn.setAttribute('aria-label', `第${r + 1}行第${getColLabel(c)}列`);
       btn.addEventListener('pointerdown', (e) => {
@@ -1347,6 +1431,8 @@ export class BoardRenderer {
     pinnedCells: ReadonlySet<number>,
     batchTargetActive: boolean,
     activeMarginNote: ActiveMarginNote | null,
+    activeEdgeScratchKey: string | null,
+    focusedSubgridIndex: number,
     highlightPeers: boolean,
     paused: boolean
   ): void {
@@ -1355,10 +1441,27 @@ export class BoardRenderer {
 
     const viewSize = n * 100;
 
-    // 1. Always keep Ctrl-pinned selection boxes visibly rendered with unified continuous blue contour!
+    // 0. Subtle active subgrid perimeter focus frame on Twin / Samurai when focused on one 9x9 subgrid
+    if (this.ctx?.isComposite && focusedSubgridIndex >= 0 && focusedSubgridIndex < this.ctx.subgrids.length) {
+      const sg = this.ctx.subgrids[focusedSubgridIndex];
+      this.dynamicOverlaySvg.appendChild(
+        svgEl('rect', {
+          x: sg.c0 * 100 + 3,
+          y: sg.r0 * 100 + 3,
+          width: 894,
+          height: 894,
+          rx: 6,
+          class: 'svg-subgrid-focus-frame',
+        })
+      );
+    }
+
+    // 1. Always keep pinned selection boxes visibly rendered with unified continuous blue contour!
     if (pinnedCells.size > 0) {
       this.renderContiguousSelectionContour(pinnedCells, n, batchTargetActive);
     }
+
+    if (activeEdgeScratchKey) return;
 
     // 2. Active margin note linked full row / full col band
     if (activeMarginNote) {
@@ -1440,6 +1543,8 @@ export class BoardRenderer {
       pinnedCells,
       batchTargetActive,
       activeMarginNote,
+      activeEdgeScratchKey = null,
+      focusedSubgridIndex = -1,
       showRulers,
       showMarginNotes,
       highlightedDigits,
@@ -1465,7 +1570,7 @@ export class BoardRenderer {
     }
     const ctx = this.ctx!;
     const effectiveRulers = showRulers && !ctx.isComposite;
-    const effectiveMargins = showMarginNotes && !ctx.isComposite;
+    const effectiveMargins = showMarginNotes;
     this.container.classList.toggle('hide-rulers', !effectiveRulers);
     this.container.classList.toggle('hide-margins', !effectiveMargins);
 
@@ -1479,6 +1584,7 @@ export class BoardRenderer {
       bottomNotes,
       leftNotes,
       rightNotes,
+      edgeScratchNotes,
     } = session;
     const n = puzzle.size;
     const maxD = ctx.maxDigit;
@@ -1515,26 +1621,26 @@ export class BoardRenderer {
     this.renderQuickMarks(session);
     this.renderAnnotations(session);
 
-    // Update ALL 4 Sides Editable Margin Note Boxes + per-box `×` + auto-eval `=N`
-    if (!ctx.isComposite) {
-      const updateMarginBox = (el: HTMLElement, txt: string, isFocused: boolean): void => {
-        el.classList.toggle('active', isFocused);
-        el.classList.toggle('has-value', txt.length > 0);
-        const textEl = el.children[0] as HTMLElement | undefined;
-        const evalEl = el.children[1] as HTMLElement | undefined;
-        if (textEl) textEl.textContent = txt;
-        const evalVal = evaluateMarginMath(txt);
-        if (evalEl) {
-          if (evalVal !== null) {
-            evalEl.textContent = `=${evalVal}`;
-            evalEl.classList.add('visible');
-          } else {
-            evalEl.textContent = '';
-            evalEl.classList.remove('visible');
-          }
+    // Update Margin Note Boxes (normal 4-sides) OR Composite Perimeter/Concave Edge Scratch Boxes
+    const updateMarginBox = (el: HTMLElement, txt: string, isFocused: boolean): void => {
+      el.classList.toggle('active', isFocused);
+      el.classList.toggle('has-value', txt.length > 0);
+      const textEl = el.children[0] as HTMLElement | undefined;
+      const evalEl = el.children[1] as HTMLElement | undefined;
+      if (textEl) textEl.textContent = txt;
+      const evalVal = evaluateMarginMath(txt);
+      if (evalEl) {
+        if (evalVal !== null) {
+          evalEl.textContent = `=${evalVal}`;
+          evalEl.classList.add('visible');
+        } else {
+          evalEl.textContent = '';
+          evalEl.classList.remove('visible');
         }
-      };
+      }
+    };
 
+    if (!ctx.isComposite) {
       this.topNoteEls.forEach((el, i) =>
         updateMarginBox(el, topNotes[i] ?? '', !paused && activeMarginNote?.side === 'top' && activeMarginNote.index === i)
       );
@@ -1547,6 +1653,11 @@ export class BoardRenderer {
       this.rightNoteEls.forEach((el, i) =>
         updateMarginBox(el, rightNotes[i] ?? '', !paused && activeMarginNote?.side === 'right' && activeMarginNote.index === i)
       );
+    } else {
+      const notesMap = edgeScratchNotes ?? {};
+      this.edgeScratchEls.forEach((el, key) => {
+        updateMarginBox(el, notesMap[key] ?? '', !paused && activeEdgeScratchKey === key);
+      });
     }
 
     // Update optional coordinate rulers
@@ -1588,21 +1699,25 @@ export class BoardRenderer {
       focusedCell,
       pinnedCells,
       batchTargetActive,
-      effectiveMargins ? activeMarginNote : null,
+      !ctx.isComposite && effectiveMargins ? activeMarginNote : null,
+      ctx.isComposite && effectiveMargins ? activeEdgeScratchKey : null,
+      focusedSubgridIndex,
       highlightPeers,
       paused
     );
 
+    const anyScratchFocused = activeMarginNote !== null || activeEdgeScratchKey !== null;
+
     const related =
-      !activeMarginNote && !batchTargetActive && highlightPeers && focusedCell >= 0 && focusedCell < ctx.cellCount
+      !anyScratchFocused && !batchTargetActive && highlightPeers && focusedCell >= 0 && focusedCell < ctx.cellCount
         ? getRelatedHighlights(ctx, focusedCell)
         : { standardPeers: new Set<number>(), variantPeers: new Set<number>() };
 
-    const selRow = !activeMarginNote && !batchTargetActive && focusedCell >= 0 ? Math.floor(focusedCell / n) : -1;
-    const selCol = !activeMarginNote && !batchTargetActive && focusedCell >= 0 ? focusedCell % n : -1;
+    const selRow = !anyScratchFocused && !batchTargetActive && focusedCell >= 0 ? Math.floor(focusedCell / n) : -1;
+    const selCol = !anyScratchFocused && !batchTargetActive && focusedCell >= 0 ? focusedCell % n : -1;
 
     const activeDigitSet = new Set<number>(highlightedDigits);
-    if (!activeMarginNote && highlightSameDigit) {
+    if (!anyScratchFocused && highlightSameDigit) {
       if (focusedCell >= 0 && values[focusedCell] > 0) {
         activeDigitSet.add(values[focusedCell]);
       }
@@ -1624,19 +1739,21 @@ export class BoardRenderer {
 
     for (const i of ctx.activeIndices) {
       const el = this.cellEls[i];
+      if (!el) continue;
       const val = values[i];
       const r = Math.floor(i / n);
       const c = i % n;
       const isGiven = puzzle.givens[i] !== 0;
       const isMarginLinked =
+        !ctx.isComposite &&
         effectiveMargins &&
         activeMarginNote !== null &&
         (((activeMarginNote.side === 'left' || activeMarginNote.side === 'right') && r === activeMarginNote.index) ||
           ((activeMarginNote.side === 'top' || activeMarginNote.side === 'bottom') && c === activeMarginNote.index));
       const isPinned = pinnedCells.has(i);
-      const isFocused = !activeMarginNote && !batchTargetActive && i === focusedCell;
+      const isFocused = !anyScratchFocused && !batchTargetActive && i === focusedCell;
       const isCrosshairAxis =
-        !activeMarginNote &&
+        !anyScratchFocused &&
         !batchTargetActive &&
         highlightPeers &&
         focusedCell >= 0 &&

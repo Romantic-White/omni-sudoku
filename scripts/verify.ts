@@ -199,6 +199,9 @@ sClassic.rightNotes[7] = '258';
 store.preferences.toolPanels.cellColor = true;
 store.preferences.toolPanels.drawing = true;
 store.preferences.toolPanels.calc45 = true;
+store.preferences.toolPanels.scratchpad = true;
+store.preferences.toolPreset = 'recommended';
+sClassic.scratchpadText = 'R2C3=5或7，中宫注意排除';
 store.sessions.classic = sClassic;
 store.sessions.killer = createFreshSession(pKiller);
 const pMega12 = generatePuzzle('mega12', 'beginner', { seed: 'save-test-mega12' });
@@ -206,7 +209,11 @@ const pSamurai = generatePuzzle('samurai', 'beginner', { seed: 'save-test-samura
 const sMega12 = createFreshSession(pMega12);
 sMega12.candidateColors['0:12'] = 4;
 store.sessions.mega12 = sMega12;
-store.sessions.samurai = createFreshSession(pSamurai);
+const sSamurai = createFreshSession(pSamurai);
+sSamurai.edgeScratchNotes['9,3'] = '14+9';
+sSamurai.edgeScratchNotes['-1,0'] = '27';
+sSamurai.scratchpadText = '左上盘推进至中盘';
+store.sessions.samurai = sSamurai;
 addCompletionRecord(store, {
   id: 'rec-1',
   variant: 'classic',
@@ -239,6 +246,9 @@ if (decoded.ok) {
   assert(decoded.store.preferences.toolPanels.cellColor === true, 'toolPanels.cellColor lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');
+  assert(decoded.store.preferences.toolPanels.scratchpad === true, 'toolPanels.scratchpad lost after roundtrip');
+  assert(decoded.store.preferences.toolPreset === 'recommended', 'toolPreset lost after roundtrip');
+  assert(decoded.store.sessions.classic?.scratchpadText === 'R2C3=5或7，中宫注意排除', 'scratchpadText lost after roundtrip');
   assert(decoded.store.sessions.classic?.colors[firstEmpty] === 7, '9-color cell tint lost after roundtrip');
   assert(decoded.store.sessions.classic?.candidateColors[`${firstEmpty}:5`] === 3, 'candidateColors lost after roundtrip');
   assert(decoded.store.sessions.classic?.links.length === 1 && decoded.store.sessions.classic.links[0].kind === 'solid-arrow', 'links lost after roundtrip');
@@ -258,8 +268,12 @@ if (decoded.ok) {
     'Mega12 session or 12-symbol candidateColor lost after roundtrip'
   );
   assert(
-    Boolean(decoded.store.sessions.samurai) && decoded.store.sessions.samurai?.puzzle.size === 21,
-    'Samurai 21x21 session lost after roundtrip'
+    Boolean(decoded.store.sessions.samurai) &&
+      decoded.store.sessions.samurai?.puzzle.size === 21 &&
+      decoded.store.sessions.samurai?.edgeScratchNotes['9,3'] === '14+9' &&
+      decoded.store.sessions.samurai?.edgeScratchNotes['-1,0'] === '27' &&
+      decoded.store.sessions.samurai?.scratchpadText === '左上盘推进至中盘',
+    'Samurai 21x21 session, edgeScratchNotes or scratchpadText lost after roundtrip'
   );
   assert(getTopRecords(decoded.store, 'classic', 'beginner', 50).length === 1, 'Top record lost after roundtrip');
   assert(Boolean(decoded.store.dailyCompleted['2026-12-25']), 'Daily check-in lost after roundtrip');
@@ -352,7 +366,23 @@ assert(
   !/centerNotes\[p\]\s*&=/.test(appSource) && !/cornerNotes\[p\]\s*&=/.test(appSource),
   'app.ts MUST NEVER auto-delete peer candidates when placing a digit'
 );
-console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native alert/confirm/prompt/title/<select>, peer candidates preserved`);
+const forbiddenRuleUiWords = /(悬浮|画布缩放|物理键盘|工作台|拆分速查|自动高亮|坐标标尺|四边手记)/;
+for (const v of VARIANTS) {
+  assert(
+    v.recommendedTools.length >= 2 && v.recommendedNoteTip.length >= 6,
+    `${v.id}: missing recommendedTools or recommendedNoteTip`
+  );
+  assert(
+    !forbiddenRuleUiWords.test(v.ruleSummary) && !forbiddenRuleUiWords.test(v.ruleDetail),
+    `${v.id}: variant rule text must NOT contain UI/system jargon`
+  );
+}
+const ruleSheetSource = readFileSync(join(rootDir, 'src/ui/ruleSheet.ts'), 'utf8');
+assert(
+  !forbiddenRuleUiWords.test(ruleSheetSource),
+  'ruleSheet.ts must contain 100% pure gameplay rules with ZERO UI/system talk'
+);
+console.log(`  [PASS] Scanned ${filesToScan.length} source files: 0 native dialogs/title/select, pure gameplay rules & 19 recommendedTools verified`);
 
 console.log(`\n========================================`);
 console.log(`TOTAL ASSERTIONS: ${passed} passed, ${failed} failed`);
