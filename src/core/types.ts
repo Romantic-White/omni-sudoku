@@ -42,8 +42,7 @@ export type ToolPanelId =
   | 'cellColor'
   | 'marks'
   | 'drawing'
-  | 'calc45'
-  | 'scratchpad';
+  | 'calc45';
 
 export type ToolPresetMode = 'minimal' | 'recommended' | 'expanded' | 'custom';
 
@@ -54,9 +53,15 @@ export type DrawToolId =
   | 'dashed-arrow'
   | 'solid-link'
   | 'dashed-link'
-  | 'edge-wall';
+  | 'edge-wall'
+  | 'joint-note';
 
 export type DrawInkColor = 'red' | 'blue' | 'green' | 'amber';
+
+export interface JointNoteItem {
+  text: string;
+  color: DrawInkColor;
+}
 
 export type QuickMarkSymbol = 'circle' | 'cross' | 'box' | 'diamond' | 'slash' | 'star';
 
@@ -193,6 +198,8 @@ export interface BoardSnapshot {
   links?: ChainLink[];
   /** Drawn cell-edge walls */
   edgeWalls?: EdgeWall[];
+  /** Edge midpoint & corner intersection tiny note pins keyed by half-grid "gy,gx" */
+  jointNotes?: Record<string, JointNoteItem>;
   /** Quick-draw cell marks keyed by cell index */
   cellMarks?: Record<number, CellMark>;
   /** Killer combo strikethrough state: cageId -> array of combo key strings e.g. "1+2+4" */
@@ -229,6 +236,8 @@ export interface GameSession {
   links: ChainLink[];
   /** Drawn bold walls along edges between adjacent cells */
   edgeWalls: EdgeWall[];
+  /** Edge midpoint & corner intersection tiny note pins keyed by half-grid "gy,gx" */
+  jointNotes: Record<string, JointNoteItem>;
   /** Translucent quick-draw symbols stamped onto cells */
   cellMarks: Record<number, CellMark>;
   killerEliminated: Record<number, string[]>;
@@ -239,9 +248,8 @@ export interface GameSession {
   rightNotes: string[];
   /** Perimeter & concave-slot direct-input scratch notes for composite grids (key = "r,c") */
   edgeScratchNotes: Record<string, string>;
-  /** Freehand scratchpad text note per session */
-  scratchpadText: string;
   /** Legacy optional fields kept for backwards-compatible save loading */
+  scratchpadText?: string;
   rowNotes?: string[];
   colNotes?: string[];
   scratchpad?: ScratchpadData;

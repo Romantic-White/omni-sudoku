@@ -1336,9 +1336,16 @@ button:disabled {
   background: var(--board-bg);
   border: 2.5px solid var(--grid-thick);
   border-radius: 12px;
-  overflow: hidden;
+  overflow: visible;
   box-shadow: var(--shadow-soft);
   touch-action: none;
+}
+
+.board-stage:not(.is-composite-board) .board-underlay,
+.board-stage:not(.is-composite-board) .board-grid,
+.board-stage:not(.is-composite-board) .board-pause-curtain {
+  border-radius: 9.5px;
+  overflow: hidden;
 }
 
 .board-stage.is-composite-board {
@@ -1455,10 +1462,163 @@ button:disabled {
 .board-annotations-layer { z-index: 5; }
 .board-dynamic-overlay { z-index: 6; }
 
+/* Edge Midpoint & 4-Cell Corner Intersection Tiny Note Pins (⌖ 边角标) */
+.board-joint-notes-layer {
+  position: absolute;
+  inset: -1.5px;
+  z-index: 9;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.joint-pills-host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.joint-note-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: var(--board-bg);
+  border: 1.25px solid #2563eb;
+  color: #1d4ed8;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+}
+
+.joint-note-pill.is-giant-pill {
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2.5px;
+  font-size: 8px;
+}
+
+.joint-note-pill.ink-red { border-color: #d64545; color: #c43030; }
+.joint-note-pill.ink-blue { border-color: #2563eb; color: #1d4ed8; }
+.joint-note-pill.ink-green { border-color: #1e9e63; color: #167a4b; }
+.joint-note-pill.ink-amber { border-color: #d98218; color: #ad600b; }
+
+.joint-note-pill.is-editable {
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16), 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.joint-note-pill.is-editing {
+  opacity: 0;
+}
+
+.joint-hover-reticle {
+  display: none;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(37, 99, 235, 0.14);
+  border: 2px solid var(--reticle-color, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.joint-hover-reticle.visible {
+  display: block;
+}
+
+.joint-hover-reticle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--reticle-color, #2563eb);
+  transform: translate(-50%, -50%);
+}
+
+.joint-editor-popover {
+  display: none;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  align-items: center;
+  gap: 3px;
+  padding: 2.5px 4px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1.8px solid var(--accent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  pointer-events: auto;
+  z-index: 15;
+}
+
+.joint-editor-popover.open {
+  display: inline-flex;
+}
+
+.joint-editor-popover.align-left { transform: translate(-8%, -50%); }
+.joint-editor-popover.align-right { transform: translate(-92%, -50%); }
+.joint-editor-popover.align-top { transform: translate(-50%, -10%); }
+.joint-editor-popover.align-bottom { transform: translate(-50%, -90%); }
+.joint-editor-popover.align-left.align-top { transform: translate(-8%, -10%); }
+.joint-editor-popover.align-right.align-top { transform: translate(-92%, -10%); }
+.joint-editor-popover.align-left.align-bottom { transform: translate(-8%, -90%); }
+.joint-editor-popover.align-right.align-bottom { transform: translate(-92%, -90%); }
+
+.joint-editor-input {
+  width: 48px;
+  height: 20px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+  outline: none;
+}
+
+.joint-editor-del {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  background: var(--ink-secondary);
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.joint-editor-del:hover {
+  background: var(--accent);
+}
+
 .board-stage.draw-mode-active {
   cursor: crosshair;
 }
-.board-stage.edge-wall-mode .board-cell {
+.board-stage.edge-wall-mode .board-cell,
+.board-stage.joint-note-mode .board-cell {
   cursor: crosshair;
 }
 

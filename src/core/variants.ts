@@ -133,8 +133,8 @@ export const VARIANTS: readonly VariantMeta[] = [
     ruleDetail: '在 12×12 棋盘中填入 1~9 与 A、B、C 共 12 种符号，使每一行、每一列及每一个 3×4 宫内符号均不重复。',
     accentIcon: '▦',
     isGiant: true,
-    recommendedTools: ['input', 'candidates', 'highlight', 'cellColor', 'scratchpad'],
-    recommendedNoteTip: '大盘符号多，推荐用「数字高亮 + 整格涂色 + 随笔」分区记录',
+    recommendedTools: ['input', 'candidates', 'highlight', 'cellColor', 'drawing'],
+    recommendedNoteTip: '大盘符号多，推荐用「数字高亮 + 整格涂色 + 边角标」分区记录',
   },
 
   // 2. 连体拼接巨型数独
@@ -154,8 +154,8 @@ export const VARIANTS: readonly VariantMeta[] = [
     accentIcon: '⧉',
     isGiant: true,
     isComposite: true,
-    recommendedTools: ['input', 'candidates', 'highlight', 'cellColor', 'scratchpad'],
-    recommendedNoteTip: '推荐用「随笔 + 涂色 + 凹槽边栏记数 + 分盘速切」追踪双盘联动',
+    recommendedTools: ['input', 'candidates', 'highlight', 'cellColor', 'drawing'],
+    recommendedNoteTip: '推荐用「边角标 + 整格涂色 + 凹槽边栏记数 + 分盘速切」追踪双盘联动',
   },
   {
     id: 'samurai',
@@ -173,8 +173,8 @@ export const VARIANTS: readonly VariantMeta[] = [
     accentIcon: '⚔',
     isGiant: true,
     isComposite: true,
-    recommendedTools: ['input', 'candidates', 'highlight', 'cellColor', 'scratchpad'],
-    recommendedNoteTip: '推荐用「分盘速切 + 随笔 + 凹槽边栏记数 + 高亮」从容驾驭五连盘',
+    recommendedTools: ['input', 'candidates', 'highlight', 'cellColor', 'drawing'],
+    recommendedNoteTip: '推荐用「分盘速切 + 边角标 + 凹槽边栏记数 + 数字高亮」驾驭五连盘',
   },
 
   // 3. 经典与区域异形
@@ -226,8 +226,8 @@ export const VARIANTS: readonly VariantMeta[] = [
     ruleSummary: '每行、每列、每个不规则 9 格彩色区域 1~9 不重复',
     ruleDetail: '用 9 个形状各异的 9 格不规则粗线彩色区域替代传统 3×3 方宫，每行、每列及每个锯齿区域内 1~9 不重复。',
     accentIcon: '❖',
-    recommendedTools: ['input', 'candidates', 'cellColor', 'drawing', 'marks', 'scratchpad'],
-    recommendedNoteTip: '推荐用「整格涂色 + 格边墙 + 随笔」做不规则等价区域映射',
+    recommendedTools: ['input', 'candidates', 'cellColor', 'drawing', 'marks'],
+    recommendedNoteTip: '推荐用「整格涂色 + 格边墙 + 边角标」做不规则等价区域映射',
   },
   {
     id: 'windoku',
@@ -296,8 +296,8 @@ export const VARIANTS: readonly VariantMeta[] = [
     ruleSummary: '虚线笼内数字不重复，且之和等于左上角数字',
     ruleDetail: '除标准规则外，每个虚线笼内的数字不能重复，且相加之和必须等于笼子左上角标注的目标和。',
     accentIcon: '∑',
-    recommendedTools: ['input', 'candidates', 'calc45', 'cellColor', 'scratchpad'],
-    recommendedNoteTip: '强烈推荐「计算 + 凑数拆分 + 整格涂色 + 随笔」算笼和差值',
+    recommendedTools: ['input', 'candidates', 'calc45', 'cellColor', 'drawing'],
+    recommendedNoteTip: '强烈推荐「计算 + 凑数拆分 + 边角标 + 整格涂色」算笼和差值',
   },
   {
     id: 'skyscraper',
@@ -313,8 +313,8 @@ export const VARIANTS: readonly VariantMeta[] = [
     ruleSummary: '盘外数字表示从该方向望去能看到的高楼栋数（高数遮挡矮数）',
     ruleDetail: '把 1~9 视为高度为 1~9 层的高楼，盘外四边标注的数字表示从该方向沿该行/列望去能看到的楼栋数量（较高的楼会挡住后面较矮的楼）。',
     accentIcon: '🏙',
-    recommendedTools: ['input', 'candidates', 'drawing', 'marks', 'scratchpad'],
-    recommendedNoteTip: '推荐用「画链箭头 + 快速符号 + 随笔」标出高低遮挡关系',
+    recommendedTools: ['input', 'candidates', 'drawing', 'marks'],
+    recommendedNoteTip: '推荐用「边角标 + 画链箭头 + 快速符号」标出高低遮挡关系',
   },
   {
     id: 'sandwich',
@@ -330,8 +330,8 @@ export const VARIANTS: readonly VariantMeta[] = [
     ruleSummary: '盘外上边与左边数字表示该行/列夹在 1 和 9 之间的所有数字之和',
     ruleDetail: '除标准规则外，棋盘上边与左边标注的线索数等于该列/该行中严格夹在数字 1 与数字 9 之间的所有数字之和（线索 0 表示 1 和 9 紧邻）。',
     accentIcon: '🥪',
-    recommendedTools: ['input', 'candidates', 'calc45', 'cellColor', 'scratchpad'],
-    recommendedNoteTip: '推荐用「计算 + 凑数拆分 + 涂色」拆解 1 与 9 之间的夹和组合',
+    recommendedTools: ['input', 'candidates', 'calc45', 'cellColor', 'drawing'],
+    recommendedNoteTip: '推荐用「计算 + 凑数拆分 + 边角标」拆解 1 与 9 之间的夹和组合',
   },
   {
     id: 'thermo',

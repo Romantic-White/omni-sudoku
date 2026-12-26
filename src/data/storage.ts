@@ -6,6 +6,7 @@ import type {
   DrawInkColor,
   EdgeWall,
   GameSession,
+  JointNoteItem,
   PersistedStore,
   PuzzleData,
   QuickMarkSymbol,
@@ -27,7 +28,6 @@ export const ALL_TOOL_PANEL_IDS: readonly ToolPanelId[] = [
   'marks',
   'drawing',
   'calc45',
-  'scratchpad',
 ] as const;
 
 export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
@@ -39,7 +39,6 @@ export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
     marks: false,
     drawing: false,
     calc45: false,
-    scratchpad: false,
   };
 }
 
@@ -213,6 +212,31 @@ function sanitizeEdgeScratchNotes(raw: unknown): Record<string, string> {
   return out;
 }
 
+function sanitizeJointNotes(raw: unknown, size: number): Record<string, JointNoteItem> {
+  const out: Record<string, JointNoteItem> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const maxHalf = size * 2;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const m = /^(\d+),(\d+)$/.exec(k);
+    if (!m) continue;
+    const gy = Number(m[1]);
+    const gx = Number(m[2]);
+    if (gy < 0 || gy > maxHalf || gx < 0 || gx > maxHalf) continue;
+    if (gy % 2 === 1 && gx % 2 === 1) continue; // Exclude cell centers
+    if (!v || typeof v !== 'object') continue;
+    const obj = v as Record<string, unknown>;
+    const text = typeof obj.text === 'string' ? obj.text.trim().slice(0, 6) : '';
+    const color =
+      typeof obj.color === 'string' && VALID_INK_COLORS.has(obj.color)
+        ? (obj.color as DrawInkColor)
+        : 'blue';
+    if (text.length > 0) {
+      out[k] = { text, color };
+    }
+  }
+  return out;
+}
+
 export function normalizeSessionNotes(session: GameSession): GameSession {
   const size = session.puzzle.size;
   const maxDigit = session.puzzle.maxDigit ?? (size === 4 || size === 6 || size === 12 ? size : 9);
@@ -223,6 +247,7 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
     leftNotes?: unknown;
     rightNotes?: unknown;
     edgeScratchNotes?: unknown;
+    jointNotes?: unknown;
     scratchpadText?: unknown;
     rowNotes?: unknown;
     colNotes?: unknown;
@@ -270,7 +295,10 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
   }
 
   session.edgeScratchNotes = sanitizeEdgeScratchNotes(raw.edgeScratchNotes);
-  session.scratchpadText = typeof raw.scratchpadText === 'string' ? raw.scratchpadText.slice(0, 2000) : '';
+  session.jointNotes = sanitizeJointNotes(raw.jointNotes, size);
+  if (typeof raw.scratchpadText === 'string' && raw.scratchpadText.length > 0) {
+    session.scratchpadText = raw.scratchpadText.slice(0, 2000);
+  }
   session.candidateColors = sanitizeCandidateColors(raw.candidateColors, cellCount, maxDigit);
   session.links = sanitizeLinks(raw.links, cellCount);
   session.edgeWalls = sanitizeEdgeWalls(raw.edgeWalls, cellCount);
@@ -290,6 +318,7 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     candidateColors: {},
     links: [],
     edgeWalls: [],
+    jointNotes: {},
     cellMarks: {},
     killerEliminated: {},
     topNotes: new Array<string>(puzzle.size).fill(''),
@@ -297,7 +326,6 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     leftNotes: new Array<string>(puzzle.size).fill(''),
     rightNotes: new Array<string>(puzzle.size).fill(''),
     edgeScratchNotes: {},
-    scratchpadText: '',
     undoStack: [],
     redoStack: [],
     bookmark: null,

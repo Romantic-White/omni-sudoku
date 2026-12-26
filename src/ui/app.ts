@@ -10,6 +10,7 @@ import type {
   ErrorCheckMode,
   GameSession,
   HintResult,
+  JointNoteItem,
   MarginSide,
   PersistedStore,
   QuickMarkSymbol,
@@ -69,7 +70,7 @@ const MAX_MARGIN_NOTE_LEN = 18;
 const ZOOM_MIN = 0.45;
 const ZOOM_MAX = 2.6;
 
-type LandscapeTabId = 'input' | 'candidates' | 'highlight' | 'cellColor' | 'drawing' | 'calc45' | 'scratchpad';
+type LandscapeTabId = 'input' | 'candidates' | 'highlight' | 'cellColor' | 'drawing' | 'calc45';
 
 const CELL_SWATCHES = [
   { id: 1, name: '天青蓝' },
@@ -96,6 +97,7 @@ const DRAW_TOOLS: ReadonlyArray<{ id: DrawToolId; icon: string; label: string }>
   { id: 'solid-link', icon: '—', label: '强链' },
   { id: 'dashed-link', icon: '---', label: '弱链' },
   { id: 'edge-wall', icon: '┃', label: '格边墙' },
+  { id: 'joint-note', icon: '⌖', label: '边角标' },
 ];
 
 const QUICK_MARKS: ReadonlyArray<{ id: QuickMarkSymbol; icon: string; label: string }> = [
@@ -159,6 +161,14 @@ function cloneCellMarks(src: Record<number, CellMark>): Record<number, CellMark>
   return out;
 }
 
+function cloneJointNotes(src: Record<string, JointNoteItem>): Record<string, JointNoteItem> {
+  const out: Record<string, JointNoteItem> = {};
+  for (const [k, v] of Object.entries(src)) {
+    out[k] = { text: v.text, color: v.color };
+  }
+  return out;
+}
+
 function captureSnapshot(session: GameSession): BoardSnapshot {
   return {
     values: session.values.slice(),
@@ -168,6 +178,7 @@ function captureSnapshot(session: GameSession): BoardSnapshot {
     candidateColors: { ...session.candidateColors },
     links: session.links.map((l) => ({ ...l })),
     edgeWalls: session.edgeWalls.map((w) => ({ ...w })),
+    jointNotes: cloneJointNotes(session.jointNotes),
     cellMarks: cloneCellMarks(session.cellMarks),
     killerEliminated: cloneKillerEliminated(session.killerEliminated),
   };
@@ -181,6 +192,7 @@ function applySnapshot(session: GameSession, snap: BoardSnapshot): void {
   session.candidateColors = snap.candidateColors ? { ...snap.candidateColors } : {};
   session.links = snap.links ? snap.links.map((l) => ({ ...l })) : [];
   session.edgeWalls = snap.edgeWalls ? snap.edgeWalls.map((w) => ({ ...w })) : [];
+  session.jointNotes = snap.jointNotes ? cloneJointNotes(snap.jointNotes) : {};
   session.cellMarks = snap.cellMarks ? cloneCellMarks(snap.cellMarks) : {};
   session.killerEliminated = snap.killerEliminated
     ? cloneKillerEliminated(snap.killerEliminated)
@@ -202,7 +214,7 @@ function hasSessionProgress(session: GameSession): boolean {
     session.leftNotes?.some((s) => s.length > 0) ||
     session.rightNotes?.some((s) => s.length > 0) ||
     Object.keys(session.edgeScratchNotes ?? {}).length > 0 ||
-    (session.scratchpadText?.trim().length ?? 0) > 0 ||
+    Object.keys(session.jointNotes ?? {}).length > 0 ||
     session.links.length > 0 ||
     session.edgeWalls.length > 0 ||
     Object.keys(session.cellMarks).length > 0 ||
@@ -231,6 +243,7 @@ export class OmniSudokuApp {
 
   private activeMarginNote: ActiveMarginNote | null = null;
   private activeEdgeScratchKey: string | null = null;
+  private activeJointKey: string | null = null;
   /** Primary keyboard entry mode (value / center / corner / color) */
   private entryMode: EntryMode = 'value';
   /** Candidate pad sub-mode ('center' vs 'corner') */
@@ -489,6 +502,9 @@ export class OmniSudokuApp {
       onMarginNoteClearSingle: (side, idx) => this.clearSingleMarginNote(side, idx),
       onEdgeScratchClick: (key) => this.focusEdgeScratch(key),
       onEdgeScratchClearSingle: (key) => this.clearSingleEdgeScratch(key),
+      onJointNoteSelect: (key) => this.handleJointNoteSelect(key),
+      onJointNoteCommit: (key, text) => this.handleJointNoteCommit(key, text),
+      onJointNoteCancel: () => this.handleJointNoteCancel(),
       onChainLinkCreate: (from, to) => this.toggleChainLink(from, to),
       onEdgeWallAction: (a, b, isStart) => this.handleEdgeWallAction(a, b, isStart),
     });
@@ -824,11 +840,25 @@ export class OmniSudokuApp {
 
   private bindGlobalClickClose(): void {
     window.addEventListener('pointerdown', (e) => {
+      const tgt = e.target as HTMLElement | null;
       if (this.variantMenuOpen && !this.dropdownWrapEl.contains(e.target as Node)) {
         this.toggleVariantMenu(false);
       }
       if (this.assistMenuOpen && !this.assistDropdownWrapEl.contains(e.target as Node)) {
         this.toggleAssistMenu(false);
+      }
+      if (
+        this.activeJointKey &&
+        tgt &&
+        !tgt.closest('.joint-editor-popover') &&
+        !tgt.closest('.board-stage') &&
+        !tgt.closest('.tile-num-key') &&
+        !tgt.closest('.num-key') &&
+        !tgt.closest('#wb-top-erase') &&
+        !tgt.closest('#lp-erase') &&
+        !tgt.closest('.mobile-tool-btn')
+      ) {
+        this.boardRenderer.commitActiveJointEditor();
       }
     });
     window.addEventListener('pointerup', () => {
@@ -1041,6 +1071,7 @@ export class OmniSudokuApp {
     if (this.paused) return;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
+    this.activeJointKey = null;
     this.activeDrawTool = null;
     const n = this.session.puzzle.size;
     for (let c = 0; c < n; c++) this.pinnedCells.add(r * n + c);
@@ -1057,6 +1088,7 @@ export class OmniSudokuApp {
     if (this.paused) return;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
+    this.activeJointKey = null;
     this.activeDrawTool = null;
     const n = this.session.puzzle.size;
     for (let r = 0; r < n; r++) this.pinnedCells.add(r * n + c);
@@ -1070,7 +1102,11 @@ export class OmniSudokuApp {
   }
 
   private setDrawTool(tool: DrawToolId | null): void {
+    if (this.activeJointKey) {
+      this.boardRenderer.commitActiveJointEditor();
+    }
     this.activeDrawTool = this.activeDrawTool === tool ? null : tool;
+    this.activeJointKey = null;
     if (this.activeDrawTool) {
       this.activeMarginNote = null;
       this.activeEdgeScratchKey = null;
@@ -1082,10 +1118,55 @@ export class OmniSudokuApp {
     this.renderMobileContextStrip();
   }
 
-  // ==================== CHAINS, ARROWS, EDGE WALLS & QUICK MARKS ====================
+  // ==================== CHAINS, ARROWS, EDGE WALLS, JOINT NOTES & QUICK MARKS ====================
+
+  private handleJointNoteSelect(key: string): void {
+    if (this.paused || this.activeDrawTool !== 'joint-note') return;
+    this.activeJointKey = key;
+    soundEngine.tap();
+    this.renderBoard();
+  }
+
+  private handleJointNoteCommit(key: string, rawText: string): void {
+    const cleaned = rawText.trim().slice(0, 6);
+    const prev = this.session.jointNotes[key];
+    this.activeJointKey = null;
+
+    if (cleaned.length === 0) {
+      if (prev) {
+        this.pushUndo();
+        delete this.session.jointNotes[key];
+        soundEngine.erase();
+        this.persist();
+      }
+    } else if (!prev || prev.text !== cleaned || prev.color !== this.activeDrawColor) {
+      this.pushUndo();
+      this.session.jointNotes[key] = { text: cleaned, color: this.activeDrawColor };
+      soundEngine.note();
+      this.persist();
+    }
+
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+  }
+
+  private handleJointNoteCancel(): void {
+    if (!this.activeJointKey) return;
+    this.activeJointKey = null;
+    soundEngine.tap();
+    this.renderBoard();
+  }
 
   private toggleChainLink(from: number, to: number): void {
-    if (this.paused || !this.activeDrawTool || this.activeDrawTool === 'edge-wall') return;
+    if (
+      this.paused ||
+      !this.activeDrawTool ||
+      this.activeDrawTool === 'edge-wall' ||
+      this.activeDrawTool === 'joint-note'
+    ) {
+      return;
+    }
     const kind = this.activeDrawTool;
     const color = this.activeDrawColor;
 
@@ -1144,15 +1225,18 @@ export class OmniSudokuApp {
   }
 
   private clearAllDrawingAnnotations(): void {
-    if (this.session.links.length === 0 && this.session.edgeWalls.length === 0) return;
+    const hasJoints = Object.keys(this.session.jointNotes).length > 0;
+    if (this.session.links.length === 0 && this.session.edgeWalls.length === 0 && !hasJoints) return;
+    this.activeJointKey = null;
     this.pushUndo();
     this.session.links = [];
     this.session.edgeWalls = [];
+    this.session.jointNotes = {};
     soundEngine.erase();
     this.persist();
     this.renderBoard();
     this.renderWorkbench();
-    this.modals.toast('已清空全部画链与格边墙', 'info', 1600);
+    this.modals.toast('已清空全部画链、格边墙与边角标', 'info', 1600);
   }
 
   private stampQuickMark(symbol: QuickMarkSymbol): void {
@@ -1351,6 +1435,7 @@ export class OmniSudokuApp {
     this.batchTargetActive = false;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
+    this.activeJointKey = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
     this.calcMinuend = '';
@@ -1403,6 +1488,7 @@ export class OmniSudokuApp {
     this.batchTargetActive = false;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
+    this.activeJointKey = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
     this.calcMinuend = '';
@@ -1498,6 +1584,7 @@ export class OmniSudokuApp {
     this.batchTargetActive = false;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
+    this.activeJointKey = null;
     this.activeDrawTool = null;
     this.highlightedDigits.clear();
     this.calcMinuend = '';
@@ -1541,6 +1628,10 @@ export class OmniSudokuApp {
   private togglePause(force?: boolean): void {
     if (this.session.completed) return;
     this.paused = force !== undefined ? force : !this.paused;
+    if (this.paused && this.activeJointKey) {
+      this.boardRenderer.commitActiveJointEditor();
+      this.activeJointKey = null;
+    }
     soundEngine.tap();
     this.renderBoard();
     this.updatePauseButtons();
@@ -1696,6 +1787,12 @@ export class OmniSudokuApp {
 
   private handleDigitAction(digit: number, forcedMode?: EntryMode): void {
     if (this.paused) return;
+
+    if (this.activeJointKey) {
+      this.boardRenderer.appendToJointEditor(formatSymbol(digit));
+      soundEngine.note();
+      return;
+    }
 
     if (this.activeMarginNote) {
       this.appendToActiveMarginNote(formatSymbol(digit));
@@ -1897,6 +1994,11 @@ export class OmniSudokuApp {
 
   private eraseSelected(): void {
     if (this.paused) return;
+    if (this.activeJointKey) {
+      this.boardRenderer.backspaceJointEditor();
+      soundEngine.erase();
+      return;
+    }
     if (this.activeMarginNote) {
       this.backspaceActiveMarginNote(false);
       return;
@@ -2043,6 +2145,7 @@ export class OmniSudokuApp {
     if (this.paused || this.session.completed) return;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
+    this.activeJointKey = null;
     this.activeDrawTool = null;
 
     if (this.activeHint) {
@@ -2116,6 +2219,7 @@ export class OmniSudokuApp {
     this.batchTargetActive = false;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
+    this.activeJointKey = null;
     this.activeDrawTool = null;
 
     const maxD = getPuzzleMaxDigit(puzzle);
@@ -2631,7 +2735,9 @@ export class OmniSudokuApp {
       const hint =
         this.activeDrawTool === 'edge-wall'
           ? '点击或沿格边拖拽画墙，重复即擦除'
-          : '拖拽或点两格画链，重复即擦除';
+          : this.activeDrawTool === 'joint-note'
+            ? '点任意格边中点或四角交点写小标，Enter 保存'
+            : '拖拽或点两格画链，重复即擦除';
       this.statusBadgeEl.className = 'multi-select-badge visible is-draw-badge';
       this.statusBadgeEl.innerHTML = `
         <span>✏ <strong>${meta?.label ?? '绘制'}</strong> · ${hint}</span>
@@ -2676,6 +2782,7 @@ export class OmniSudokuApp {
       batchTargetActive: this.batchTargetActive,
       activeMarginNote: this.activeMarginNote,
       activeEdgeScratchKey: this.activeEdgeScratchKey,
+      activeJointKey: this.activeJointKey,
       focusedSubgridIndex: this.focusedSubgridIndex,
       showRulers: this.store.preferences.showRulers,
       showMarginNotes: this.store.preferences.showMarginNotes,
@@ -2903,12 +3010,15 @@ export class OmniSudokuApp {
       buildBody: (body) => this.buildQuickMarksTile(body, rerenderHost),
     });
 
-    const drawCount = this.session.links.length + this.session.edgeWalls.length;
+    const drawCount =
+      this.session.links.length +
+      this.session.edgeWalls.length +
+      Object.keys(this.session.jointNotes).length;
     const activeDrawMeta = DRAW_TOOLS.find((t) => t.id === this.activeDrawTool);
     modules.push({
       id: 'drawing',
       icon: '⤢',
-      title: '画链 / 画墙',
+      title: '画链 / 标线',
       statusTag: activeDrawMeta ? activeDrawMeta.label : drawCount > 0 ? `${drawCount}` : '',
       recommended: isRec('drawing'),
       buildBody: (body) => this.buildDrawingTile(body, rerenderHost),
@@ -2924,38 +3034,19 @@ export class OmniSudokuApp {
       buildBody: (body) => this.buildCalcTile(body),
     });
 
-    const noteLen = this.session.scratchpadText.trim().length;
-    modules.push({
-      id: 'scratchpad',
-      icon: '📝',
-      title: '随笔',
-      statusTag: noteLen > 0 ? `${noteLen}字` : '',
-      recommended: isRec('scratchpad'),
-      buildBody: (body) => this.buildScratchpadTile(body),
-    });
-
     const openMods = modules.filter((m) => panels[m.id]);
     const collapsedMods = modules.filter((m) => !panels[m.id]);
 
-    // 1. Multi-column Open Modules Grid (8 balanced modules; when all 8 open in 3-col, 计算 spans 2 + 随笔 sits in col 3!)
+    // 1. Multi-column Open Modules Grid (7 clean normal play modules; in 3-col grid, 计算 spans full bottom bar!)
     if (openMods.length > 0) {
       const openGrid = document.createElement('div');
       const cols = isMobileModal ? 1 : this.floatingTools ? Math.min(2, openMods.length) : openMods.length <= 2 ? 2 : 3;
       openGrid.className = `wb-open-grid cols-${cols}`;
 
-      const hasCalcOpen = openMods.some((m) => m.id === 'calc45');
       for (const mod of openMods) {
         const tile = document.createElement('div');
-        const spanFull =
-          !isMobileModal &&
-          cols === 3 &&
-          openMods.length % 3 === 1 &&
-          (mod.id === 'calc45' || (!hasCalcOpen && mod.id === 'scratchpad'));
-        const spanTwo =
-          !isMobileModal &&
-          cols === 3 &&
-          openMods.length % 3 === 2 &&
-          (mod.id === 'calc45' || (!hasCalcOpen && mod.id === 'scratchpad'));
+        const spanFull = !isMobileModal && cols === 3 && openMods.length % 3 === 1 && mod.id === 'calc45';
+        const spanTwo = !isMobileModal && cols === 3 && openMods.length % 3 === 2 && mod.id === 'calc45';
         tile.className = `panel-card wb-tile tile-${mod.id}${spanFull ? ' span-3' : spanTwo ? ' span-2' : ''}`;
 
         const head = document.createElement('button');
@@ -3279,7 +3370,10 @@ export class OmniSudokuApp {
     clearBtn.type = 'button';
     clearBtn.className = 'wb-mini-btn';
     clearBtn.textContent = '清空';
-    clearBtn.disabled = this.session.links.length === 0 && this.session.edgeWalls.length === 0;
+    clearBtn.disabled =
+      this.session.links.length === 0 &&
+      this.session.edgeWalls.length === 0 &&
+      Object.keys(this.session.jointNotes).length === 0;
     clearBtn.addEventListener('click', () => {
       this.clearAllDrawingAnnotations();
       rerender();
@@ -3459,51 +3553,6 @@ export class OmniSudokuApp {
     if (this.calcComboOpen) renderComboList();
   }
 
-  private buildScratchpadTile(body: HTMLElement): void {
-    const vMeta = VARIANT_MAP[this.session.puzzle.variant];
-    body.innerHTML = `
-      <textarea
-        class="scratchpad-textarea"
-        id="wb-scratchpad-ta"
-        rows="3"
-        maxlength="1200"
-        placeholder="随手记录推理思路（如：左上盘7必在第3行、R4C2+R4C5=11）..."
-      ></textarea>
-      <div class="scratchpad-foot">
-        <span class="scratchpad-hint" id="wb-sp-count">${
-          this.session.scratchpadText.trim().length > 0
-            ? `已记 ${this.session.scratchpadText.trim().length} 字`
-            : vMeta.shortName + '草稿自动保存'
-        }</span>
-        <button type="button" class="wb-mini-btn" id="wb-sp-clear" ${
-          this.session.scratchpadText.length > 0 ? '' : 'disabled'
-        }>清空</button>
-      </div>
-    `;
-    const ta = body.querySelector('#wb-scratchpad-ta') as HTMLTextAreaElement | null;
-    const countEl = body.querySelector('#wb-sp-count') as HTMLElement | null;
-    const clearBtn = body.querySelector('#wb-sp-clear') as HTMLButtonElement | null;
-    if (ta) {
-      ta.value = this.session.scratchpadText;
-      ta.addEventListener('input', () => {
-        this.session.scratchpadText = ta.value;
-        this.persist();
-        const len = ta.value.trim().length;
-        if (countEl) countEl.textContent = len > 0 ? `已记 ${len} 字` : vMeta.shortName + '草稿自动保存';
-        if (clearBtn) clearBtn.disabled = ta.value.length === 0;
-      });
-    }
-    clearBtn?.addEventListener('click', () => {
-      if (!this.session.scratchpadText) return;
-      this.session.scratchpadText = '';
-      if (ta) ta.value = '';
-      if (countEl) countEl.textContent = vMeta.shortName + '草稿自动保存';
-      clearBtn.disabled = true;
-      soundEngine.erase();
-      this.persist();
-    });
-  }
-
   private renderWorkbench(): void {
     this.buildWorkbenchPanels(this.rightWorkbenchEl, false);
     this.renderLandscapeControls();
@@ -3527,9 +3576,8 @@ export class OmniSudokuApp {
       { id: 'candidates', icon: '123', label: '候选' },
       { id: 'highlight', icon: '✦', label: '高亮' },
       { id: 'cellColor', icon: '🎨', label: '涂色' },
-      { id: 'drawing', icon: '↗', label: '画链' },
+      { id: 'drawing', icon: '↗', label: '标线' },
       { id: 'calc45', icon: '🧮', label: '计算' },
-      { id: 'scratchpad', icon: '📝', label: '随笔' },
     ];
 
     this.landscapeRailEl.innerHTML = '';
@@ -3610,8 +3658,6 @@ export class OmniSudokuApp {
       this.buildCellColorTile(body, rerender);
     } else if (this.landscapeTab === 'drawing') {
       this.buildDrawingTile(body, rerender);
-    } else if (this.landscapeTab === 'scratchpad') {
-      this.buildScratchpadTile(body);
     } else {
       this.buildCalcTile(body);
     }
@@ -3707,10 +3753,14 @@ export class OmniSudokuApp {
     // Never pop an extra banner when focusing a margin box (zero layout shift!)
     if (this.activeDrawTool) {
       const meta = DRAW_TOOLS.find((t) => t.id === this.activeDrawTool);
+      const mobHint =
+        this.activeDrawTool === 'joint-note'
+          ? '点格边中点或四角交点写小标'
+          : '拖动或点击绘制';
       el.classList.add('visible');
       el.innerHTML = `
         <div class="mobile-margin-banner">
-          <span>✏ <strong>${meta?.label ?? '绘制'}</strong>中 · 拖动或点击绘制</span>
+          <span>✏ <strong>${meta?.label ?? '绘制'}</strong>中 · ${mobHint}</span>
           <button type="button" class="omni-btn primary xs" id="mm-exit-draw">退出</button>
         </div>
       `;
@@ -4093,7 +4143,7 @@ export class OmniSudokuApp {
 
     body.innerHTML = `
       <div class="transfer-section">
-        <div class="ts-title">导出全量存档（${VARIANTS.length} 变体残局 + 画链/墙/涂色 + 四边手记 + Top 50 + 设置）</div>
+        <div class="ts-title">导出全量存档（${VARIANTS.length} 变体残局 + 画链/墙/边角标/涂色 + 四边手记 + Top 50 + 设置）</div>
         <textarea class="omni-textarea" id="tr-export-code" readonly rows="3">${saveCode}</textarea>
         <div class="ts-actions">
           <button type="button" class="omni-btn primary sm" id="tr-copy-btn">复制 OMNI1: 存档码</button>

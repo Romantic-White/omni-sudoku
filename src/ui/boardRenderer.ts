@@ -126,6 +126,7 @@ export interface BoardRenderParams {
   batchTargetActive: boolean;
   activeMarginNote: ActiveMarginNote | null;
   activeEdgeScratchKey?: string | null;
+  activeJointKey?: string | null;
   focusedSubgridIndex?: number;
   showRulers: boolean;
   showMarginNotes: boolean;
@@ -150,6 +151,9 @@ export interface BoardInteractionHandlers {
   onMarginNoteClearSingle: (side: MarginSide, index: number) => void;
   onEdgeScratchClick?: (key: string) => void;
   onEdgeScratchClearSingle?: (key: string) => void;
+  onJointNoteSelect?: (key: string) => void;
+  onJointNoteCommit?: (key: string, text: string) => void;
+  onJointNoteCancel?: () => void;
   onChainLinkCreate: (from: number, to: number) => void;
   onEdgeWallAction: (a: number, b: number, isStart: boolean) => void;
 }
@@ -176,7 +180,14 @@ export class BoardRenderer {
   private overlaySvg: SVGSVGElement;
   private annotationsSvg: SVGSVGElement;
   private dynamicOverlaySvg: SVGSVGElement;
+  private jointNotesLayerEl: HTMLElement;
+  private jointPillsHostEl: HTMLElement;
+  private jointReticleEl: HTMLElement;
+  private jointPopoverEl: HTMLElement;
+  private jointInputEl: HTMLInputElement;
+  private jointDelBtnEl: HTMLButtonElement;
   private pauseCurtain: HTMLElement;
+  private editingJointKey: string | null = null;
 
   private cellEls: Array<HTMLElement | null> = [];
   private colLabelEls: HTMLButtonElement[] = [];
@@ -281,6 +292,61 @@ export class BoardRenderer {
       'aria-hidden': 'true',
     });
 
+    // Edge Midpoint & Corner Intersection Tiny Note Pins Layer (zoom-locked % coords inside boardStage)
+    this.jointNotesLayerEl = document.createElement('div');
+    this.jointNotesLayerEl.className = 'board-joint-notes-layer';
+
+    this.jointPillsHostEl = document.createElement('div');
+    this.jointPillsHostEl.className = 'joint-pills-host';
+
+    this.jointReticleEl = document.createElement('div');
+    this.jointReticleEl.className = 'joint-hover-reticle';
+
+    this.jointPopoverEl = document.createElement('div');
+    this.jointPopoverEl.className = 'joint-editor-popover';
+    this.jointPopoverEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.jointPopoverEl.addEventListener('click', (e) => e.stopPropagation());
+
+    this.jointInputEl = document.createElement('input');
+    this.jointInputEl.type = 'text';
+    this.jointInputEl.maxLength = 6;
+    this.jointInputEl.placeholder = '小标';
+    this.jointInputEl.className = 'joint-editor-input';
+    this.jointInputEl.setAttribute('aria-label', '边角小标输入');
+    this.jointInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.commitActiveJointEditor();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.editingJointKey = null;
+        this.jointPopoverEl.classList.remove('open');
+        this.handlers.onJointNoteCancel?.();
+      }
+    });
+
+    this.jointDelBtnEl = document.createElement('button');
+    this.jointDelBtnEl.type = 'button';
+    this.jointDelBtnEl.className = 'joint-editor-del';
+    this.jointDelBtnEl.setAttribute('aria-label', '删除此边角标');
+    this.jointDelBtnEl.textContent = '×';
+    this.jointDelBtnEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!this.editingJointKey) return;
+      const k = this.editingJointKey;
+      this.editingJointKey = null;
+      this.jointPopoverEl.classList.remove('open');
+      this.handlers.onJointNoteCommit?.(k, '');
+    });
+
+    this.jointPopoverEl.appendChild(this.jointInputEl);
+    this.jointPopoverEl.appendChild(this.jointDelBtnEl);
+
+    this.jointNotesLayerEl.appendChild(this.jointPillsHostEl);
+    this.jointNotesLayerEl.appendChild(this.jointReticleEl);
+    this.jointNotesLayerEl.appendChild(this.jointPopoverEl);
+
     this.pauseCurtain = document.createElement('div');
     this.pauseCurtain.className = 'board-pause-curtain';
     this.pauseCurtain.innerHTML = `
@@ -298,6 +364,7 @@ export class BoardRenderer {
     this.boardStageEl.appendChild(this.overlaySvg);
     this.boardStageEl.appendChild(this.annotationsSvg);
     this.boardStageEl.appendChild(this.dynamicOverlaySvg);
+    this.boardStageEl.appendChild(this.jointNotesLayerEl);
     this.boardStageEl.appendChild(this.pauseCurtain);
 
     this.centerSlotEl.appendChild(this.skyTopEl);
@@ -349,10 +416,112 @@ export class BoardRenderer {
     return null;
   }
 
+  /** Public helper so on-screen numpad / outside clicks can interact with open joint popover cleanly */
+  commitActiveJointEditor(): void {
+    if (!this.editingJointKey) return;
+    const key = this.editingJointKey;
+    const val = this.jointInputEl.value.trim();
+    this.editingJointKey = null;
+    this.jointPopoverEl.classList.remove('open');
+    this.handlers.onJointNoteCommit?.(key, val);
+  }
+
+  appendToJointEditor(ch: string): void {
+    if (!this.editingJointKey) return;
+    if (this.jointInputEl.value.length >= 6) return;
+    this.jointInputEl.value += ch;
+    this.jointInputEl.focus();
+  }
+
+  backspaceJointEditor(): void {
+    if (!this.editingJointKey) return;
+    if (this.jointInputEl.value.length === 0) return;
+    this.jointInputEl.value = this.jointInputEl.value.slice(0, -1);
+    this.jointInputEl.focus();
+  }
+
+  /**
+   * Snaps pointer coordinates to the nearest valid half-grid edge midpoint or corner intersection:
+   * - (even, even) = 4-cell corner / outer corner
+   * - (even, odd)  = horizontal edge midpoint
+   * - (odd, even)  = vertical edge midpoint
+   * Excludes cell centers (odd, odd) and requires touching >= 1 active cell on sparse grids.
+   */
+  private detectNearestJoint(clientX: number, clientY: number): { gy: number; gx: number; key: string } | null {
+    const rect = this.boardStageEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const n = this.currentSize;
+    const maxH = n * 2;
+    const hx = ((clientX - rect.left) / rect.width) * maxH;
+    const hy = ((clientY - rect.top) / rect.height) * maxH;
+    if (hx < -0.65 || hx > maxH + 0.65 || hy < -0.65 || hy > maxH + 0.65) return null;
+
+    let gx = Math.min(maxH, Math.max(0, Math.round(hx)));
+    let gy = Math.min(maxH, Math.max(0, Math.round(hy)));
+
+    // If snapped to a cell center (odd, odd), redirect to nearest surrounding edge midpoint
+    if (gx % 2 === 1 && gy % 2 === 1) {
+      const cands: Array<[number, number]> = [
+        [gy, gx - 1],
+        [gy, gx + 1],
+        [gy - 1, gx],
+        [gy + 1, gx],
+      ];
+      let bestDist = Infinity;
+      for (const [cy, cx] of cands) {
+        if (cy < 0 || cy > maxH || cx < 0 || cx > maxH) continue;
+        const d = Math.hypot(hx - cx, hy - cy);
+        if (d < bestDist) {
+          bestDist = d;
+          gy = cy;
+          gx = cx;
+        }
+      }
+    }
+
+    if (Math.hypot(hx - gx, hy - gy) > 0.78) return null;
+
+    // Sparse/composite grid guard: joint must touch at least one active Sudoku cell
+    if (this.ctx) {
+      const rMin = Math.max(0, Math.floor((gy - 1) / 2));
+      const rMax = Math.min(n - 1, Math.floor(gy / 2));
+      const cMin = Math.max(0, Math.floor((gx - 1) / 2));
+      const cMax = Math.min(n - 1, Math.floor(gx / 2));
+      let touchesActive = false;
+      for (let r = rMin; r <= rMax && !touchesActive; r++) {
+        for (let c = cMin; c <= cMax; c++) {
+          if (this.ctx.activeMask[r * n + c] === 1) {
+            touchesActive = true;
+            break;
+          }
+        }
+      }
+      if (!touchesActive) return null;
+    }
+
+    return { gy, gx, key: `${gy},${gx}` };
+  }
+
   private bindBoardPointers(): void {
     this.boardStageEl.addEventListener('pointerdown', (e) => {
       if (this.panModeActive) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+      if (this.activeDrawTool === 'joint-note') {
+        if ((e.target as HTMLElement).closest('.joint-editor-popover')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.editingJointKey) {
+          this.commitActiveJointEditor();
+        }
+        const joint = this.detectNearestJoint(e.clientX, e.clientY);
+        if (joint) {
+          this.jointReticleEl.classList.remove('visible');
+          this.handlers.onJointNoteSelect?.(joint.key);
+        }
+        return;
+      }
+
       if (this.activeDrawTool === 'edge-wall') {
         e.preventDefault();
         e.stopPropagation();
@@ -366,7 +535,29 @@ export class BoardRenderer {
       }
     });
 
+    this.boardStageEl.addEventListener('pointerleave', () => {
+      this.jointReticleEl.classList.remove('visible');
+    });
+
     this.boardStageEl.addEventListener('pointermove', (e) => {
+      if (this.activeDrawTool === 'joint-note' && !this.panModeActive) {
+        if (this.editingJointKey) {
+          this.jointReticleEl.classList.remove('visible');
+          return;
+        }
+        const joint = this.detectNearestJoint(e.clientX, e.clientY);
+        if (joint) {
+          const maxH = this.currentSize * 2;
+          this.jointReticleEl.style.left = `${(joint.gx / maxH) * 100}%`;
+          this.jointReticleEl.style.top = `${(joint.gy / maxH) * 100}%`;
+          this.jointReticleEl.style.setProperty('--reticle-color', INK_HEX[this.activeDrawColor]);
+          this.jointReticleEl.classList.add('visible');
+        } else {
+          this.jointReticleEl.classList.remove('visible');
+        }
+        return;
+      }
+
       if (!this.isPointerDown) return;
 
       if (this.activeDrawTool === 'edge-wall') {
@@ -402,7 +593,12 @@ export class BoardRenderer {
     });
 
     const endDrag = (): void => {
-      if (this.activeDrawTool && this.activeDrawTool !== 'edge-wall' && this.dragLinkFrom >= 0) {
+      if (
+        this.activeDrawTool &&
+        this.activeDrawTool !== 'edge-wall' &&
+        this.activeDrawTool !== 'joint-note' &&
+        this.dragLinkFrom >= 0
+      ) {
         const from = this.dragLinkFrom;
         const to = this.dragLinkHover;
         this.dragLinkFrom = -1;
@@ -447,7 +643,8 @@ export class BoardRenderer {
       this.dragLinkHover >= 0 &&
       this.dragLinkFrom !== this.dragLinkHover &&
       this.activeDrawTool &&
-      this.activeDrawTool !== 'edge-wall'
+      this.activeDrawTool !== 'edge-wall' &&
+      this.activeDrawTool !== 'joint-note'
     ) {
       this.appendLinkGeometry(g, this.activeDrawTool, this.dragLinkFrom, this.dragLinkHover, color, n, true);
     } else if (this.pendingLinkStart >= 0) {
@@ -797,7 +994,7 @@ export class BoardRenderer {
       btn.addEventListener('pointerdown', (e) => {
         if (this.panModeActive) return;
         if (e.button !== 0 && e.pointerType === 'mouse') return;
-        if (this.activeDrawTool === 'edge-wall') return;
+        if (this.activeDrawTool === 'edge-wall' || this.activeDrawTool === 'joint-note') return;
         e.preventDefault();
         this.isPointerDown = true;
         this.lastDragCell = i;
@@ -1536,6 +1733,75 @@ export class BoardRenderer {
     }
   }
 
+  private renderJointNotes(
+    session: GameSession,
+    activeJointKey: string | null,
+    isJointMode: boolean,
+    paused: boolean
+  ): void {
+    const n = session.puzzle.size;
+    const maxH = n * 2;
+
+    if (!isJointMode || paused) {
+      this.jointReticleEl.classList.remove('visible');
+    }
+
+    // 1. Render ONLY populated tiny note pills (ZERO visual clutter when empty/idle!)
+    this.jointPillsHostEl.innerHTML = '';
+    if (!paused) {
+      const notes = session.jointNotes ?? {};
+      for (const [key, item] of Object.entries(notes)) {
+        if (!item?.text) continue;
+        const [gyStr, gxStr] = key.split(',');
+        const gy = Number(gyStr);
+        const gx = Number(gxStr);
+        if (!Number.isInteger(gy) || !Number.isInteger(gx)) continue;
+        const pill = document.createElement('span');
+        pill.className = `joint-note-pill ink-${item.color}${
+          isJointMode ? ' is-editable' : ''
+        }${activeJointKey === key ? ' is-editing' : ''}${
+          n >= 15 ? ' is-giant-pill' : ''
+        }`;
+        pill.style.left = `${(gx / maxH) * 100}%`;
+        pill.style.top = `${(gy / maxH) * 100}%`;
+        pill.textContent = item.text;
+        this.jointPillsHostEl.appendChild(pill);
+      }
+    }
+
+    // 2. Anchored floating mini input popover (only when a joint is actively clicked in joint-note mode!)
+    if (!paused && isJointMode && activeJointKey) {
+      if (this.editingJointKey !== activeJointKey) {
+        this.editingJointKey = activeJointKey;
+        const [gyStr, gxStr] = activeJointKey.split(',');
+        const gy = Number(gyStr);
+        const gx = Number(gxStr);
+        const leftPct = (gx / maxH) * 100;
+        const topPct = (gy / maxH) * 100;
+
+        this.jointPopoverEl.style.left = `${leftPct}%`;
+        this.jointPopoverEl.style.top = `${topPct}%`;
+        this.jointPopoverEl.classList.toggle('align-left', leftPct < 14);
+        this.jointPopoverEl.classList.toggle('align-right', leftPct > 86);
+        this.jointPopoverEl.classList.toggle('align-top', topPct < 14);
+        this.jointPopoverEl.classList.toggle('align-bottom', topPct > 86);
+
+        const curText = session.jointNotes?.[activeJointKey]?.text ?? '';
+        this.jointInputEl.value = curText;
+        this.jointDelBtnEl.style.display = curText.length > 0 ? 'inline-flex' : 'none';
+        this.jointPopoverEl.classList.add('open');
+
+        window.requestAnimationFrame(() => {
+          this.jointInputEl.focus();
+          this.jointInputEl.select();
+        });
+      }
+    } else if (this.editingJointKey !== null) {
+      this.editingJointKey = null;
+      this.jointPopoverEl.classList.remove('open');
+    }
+  }
+
   render(params: BoardRenderParams): void {
     const {
       session,
@@ -1544,6 +1810,7 @@ export class BoardRenderer {
       batchTargetActive,
       activeMarginNote,
       activeEdgeScratchKey = null,
+      activeJointKey = null,
       focusedSubgridIndex = -1,
       showRulers,
       showMarginNotes,
@@ -1564,6 +1831,7 @@ export class BoardRenderer {
     if (!activeDrawTool) this.pendingLinkStart = -1;
     this.boardStageEl.classList.toggle('draw-mode-active', activeDrawTool !== null && !this.panModeActive);
     this.boardStageEl.classList.toggle('edge-wall-mode', activeDrawTool === 'edge-wall' && !this.panModeActive);
+    this.boardStageEl.classList.toggle('joint-note-mode', activeDrawTool === 'joint-note' && !this.panModeActive);
 
     if (session.puzzle.id !== this.currentPuzzleId || !this.ctx) {
       this.rebuildStructure(session);
@@ -1620,6 +1888,7 @@ export class BoardRenderer {
 
     this.renderQuickMarks(session);
     this.renderAnnotations(session);
+    this.renderJointNotes(session, activeJointKey, activeDrawTool === 'joint-note' && !this.panModeActive, paused);
 
     // Update Margin Note Boxes (normal 4-sides) OR Composite Perimeter/Concave Edge Scratch Boxes
     const updateMarginBox = (el: HTMLElement, txt: string, isFocused: boolean): void => {

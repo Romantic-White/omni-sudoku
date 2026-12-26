@@ -190,6 +190,9 @@ sClassic.colors[firstEmpty] = 7;
 sClassic.candidateColors[`${firstEmpty}:5`] = 3;
 sClassic.links.push({ kind: 'solid-arrow', from: 0, to: 10, color: 'blue' });
 sClassic.edgeWalls.push({ a: 4, b: 5, color: 'red' });
+sClassic.jointNotes['0,1'] = { text: '11', color: 'amber' };
+sClassic.jointNotes['2,2'] = { text: '47', color: 'blue' };
+sClassic.jointNotes['18,17'] = { text: '3', color: 'red' };
 sClassic.cellMarks[12] = { symbol: 'star', color: 'amber' };
 sClassic.topNotes[2] = '13+11';
 sClassic.bottomNotes[1] = '4+7';
@@ -199,9 +202,7 @@ sClassic.rightNotes[7] = '258';
 store.preferences.toolPanels.cellColor = true;
 store.preferences.toolPanels.drawing = true;
 store.preferences.toolPanels.calc45 = true;
-store.preferences.toolPanels.scratchpad = true;
 store.preferences.toolPreset = 'recommended';
-sClassic.scratchpadText = 'R2C3=5或7，中宫注意排除';
 store.sessions.classic = sClassic;
 store.sessions.killer = createFreshSession(pKiller);
 const pMega12 = generatePuzzle('mega12', 'beginner', { seed: 'save-test-mega12' });
@@ -212,7 +213,7 @@ store.sessions.mega12 = sMega12;
 const sSamurai = createFreshSession(pSamurai);
 sSamurai.edgeScratchNotes['9,3'] = '14+9';
 sSamurai.edgeScratchNotes['-1,0'] = '27';
-sSamurai.scratchpadText = '左上盘推进至中盘';
+sSamurai.jointNotes['12,12'] = { text: '9', color: 'green' };
 store.sessions.samurai = sSamurai;
 addCompletionRecord(store, {
   id: 'rec-1',
@@ -246,13 +247,18 @@ if (decoded.ok) {
   assert(decoded.store.preferences.toolPanels.cellColor === true, 'toolPanels.cellColor lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');
-  assert(decoded.store.preferences.toolPanels.scratchpad === true, 'toolPanels.scratchpad lost after roundtrip');
   assert(decoded.store.preferences.toolPreset === 'recommended', 'toolPreset lost after roundtrip');
-  assert(decoded.store.sessions.classic?.scratchpadText === 'R2C3=5或7，中宫注意排除', 'scratchpadText lost after roundtrip');
   assert(decoded.store.sessions.classic?.colors[firstEmpty] === 7, '9-color cell tint lost after roundtrip');
   assert(decoded.store.sessions.classic?.candidateColors[`${firstEmpty}:5`] === 3, 'candidateColors lost after roundtrip');
   assert(decoded.store.sessions.classic?.links.length === 1 && decoded.store.sessions.classic.links[0].kind === 'solid-arrow', 'links lost after roundtrip');
   assert(decoded.store.sessions.classic?.edgeWalls.length === 1 && decoded.store.sessions.classic.edgeWalls[0].a === 4, 'edgeWalls lost after roundtrip');
+  assert(
+    decoded.store.sessions.classic?.jointNotes['0,1']?.text === '11' &&
+      decoded.store.sessions.classic?.jointNotes['0,1']?.color === 'amber' &&
+      decoded.store.sessions.classic?.jointNotes['2,2']?.text === '47' &&
+      decoded.store.sessions.classic?.jointNotes['18,17']?.text === '3',
+    'jointNotes lost after roundtrip'
+  );
   assert(decoded.store.sessions.classic?.cellMarks[12]?.symbol === 'star', 'cellMarks lost after roundtrip');
   assert(
     decoded.store.sessions.classic?.topNotes[2] === '13+11' &&
@@ -272,8 +278,9 @@ if (decoded.ok) {
       decoded.store.sessions.samurai?.puzzle.size === 21 &&
       decoded.store.sessions.samurai?.edgeScratchNotes['9,3'] === '14+9' &&
       decoded.store.sessions.samurai?.edgeScratchNotes['-1,0'] === '27' &&
-      decoded.store.sessions.samurai?.scratchpadText === '左上盘推进至中盘',
-    'Samurai 21x21 session, edgeScratchNotes or scratchpadText lost after roundtrip'
+      decoded.store.sessions.samurai?.jointNotes['12,12']?.text === '9' &&
+      decoded.store.sessions.samurai?.jointNotes['12,12']?.color === 'green',
+    'Samurai 21x21 session, edgeScratchNotes or jointNotes lost after roundtrip'
   );
   assert(getTopRecords(decoded.store, 'classic', 'beginner', 50).length === 1, 'Top record lost after roundtrip');
   assert(Boolean(decoded.store.dailyCompleted['2026-12-25']), 'Daily check-in lost after roundtrip');
@@ -289,13 +296,14 @@ delete legacySession.topNotes;
 delete legacySession.bottomNotes;
 delete legacySession.leftNotes;
 delete legacySession.rightNotes;
+delete legacySession.jointNotes;
 const legacyRawPayload = {
   app: 'omni-sudoku',
   schemaVersion: 1,
   appVersion: 'v0.1.0',
   preferences: {
     theme: 'paper',
-    toolPanels: { input: true, coloring: true },
+    toolPanels: { input: true, coloring: true, scratchpad: true },
   },
   sessions: { classic: legacySession },
   dailySession: null,
@@ -318,8 +326,9 @@ if (legacyRes.ok) {
       migSess?.topNotes.length === 9 &&
       migSess?.leftNotes.length === 9 &&
       migSess?.topNotes[0] === '' &&
-      migSess?.leftNotes[0] === '',
-    'Legacy rowNotes/colNotes migration to 4-side notes failed'
+      migSess?.leftNotes[0] === '' &&
+      Object.keys(migSess?.jointNotes ?? {}).length === 0,
+    'Legacy rowNotes/colNotes migration to 4-side notes & empty jointNotes failed'
   );
 }
 
