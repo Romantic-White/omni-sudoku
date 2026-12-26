@@ -1,21 +1,22 @@
-import type { PuzzleConstraints, VariantId } from './types.ts';
+import type { GridSize, MaxDigit, PuzzleConstraints, SubgridSpec, VariantId } from './types.ts';
 import type { Rng } from './prng.ts';
+import { buildActiveMask, getSubgridsForVariant, VARIANT_MAP } from './variants.ts';
 
 export const ODD_MASK = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 7) | (1 << 9);
 export const EVEN_MASK = (1 << 2) | (1 << 4) | (1 << 6) | (1 << 8);
 export const BLACK_KROPKI_MASK = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 6) | (1 << 8);
 
-/** Bit count for 10-bit masks (bits 1..9 used, indices 0..1023) */
-const POPCOUNT = new Uint8Array(1024);
-for (let m = 1; m < 1024; m++) {
+/** Bit count for 13-bit masks (bits 1..12 used, indices 0..8191) */
+const POPCOUNT = new Uint8Array(8192);
+for (let m = 1; m < 8192; m++) {
   POPCOUNT[m] = POPCOUNT[m >> 1] + (m & 1);
 }
 
-/** Precomputed range masks: RANGE_MASK[lo][hi] has bits lo..hi set (1 <= lo <= hi <= 9), else 0 */
-const RANGE_MASK: number[][] = Array.from({ length: 12 }, () => new Array<number>(12).fill(0));
-for (let lo = 1; lo <= 9; lo++) {
+/** Precomputed range masks: RANGE_MASK[lo][hi] has bits lo..hi set (1 <= lo <= hi <= 12), else 0 */
+const RANGE_MASK: number[][] = Array.from({ length: 15 }, () => new Array<number>(15).fill(0));
+for (let lo = 1; lo <= 12; lo++) {
   let acc = 0;
-  for (let hi = lo; hi <= 9; hi++) {
+  for (let hi = lo; hi <= 12; hi++) {
     acc |= 1 << hi;
     RANGE_MASK[lo][hi] = acc;
   }
@@ -45,20 +46,25 @@ for (let mask9 = 0; mask9 < 512; mask9++) {
   }
 }
 
+/** Precomputed min/max sum of `k` distinct digits from {2..8} (k = 0..7) for Sandwich bounds */
+const SANDWICH_MIN_K = [0, 2, 5, 9, 14, 20, 27, 35];
+const SANDWICH_MAX_K = [0, 8, 15, 21, 26, 30, 33, 35];
+const SANDWICH_MID_MASK9 = 0b011111110; // digits 2..8 in 0-based bitmask (bits 1..7, since bit d-1 = digit d)
+
 export function popcount(mask: number): number {
-  return POPCOUNT[mask & 1023];
+  return POPCOUNT[mask & 8191];
 }
 
-export function maskToDigits(mask: number, size: number = 9): number[] {
+export function maskToDigits(mask: number, maxDigit: number = 9): number[] {
   const res: number[] = [];
-  for (let d = 1; d <= size; d++) {
+  for (let d = 1; d <= maxDigit; d++) {
     if (mask & (1 << d)) res.push(d);
   }
   return res;
 }
 
-export function fullDigitMask(size: 6 | 9): number {
-  return size === 6 ? 0b1111110 : 0b1111111110;
+export function fullDigitMask(maxDigit: number): number {
+  return ((1 << (maxDigit + 1)) - 2) & 8191;
 }
 
 /** Windoku 4 windows (0-indexed rows 1..3 / 5..7 x cols 1..3 / 5..7) */
@@ -81,6 +87,24 @@ export const WINDOKU_WINDOWS: readonly number[][] = (() => {
   }
   return wins;
 })();
+
+/** Disjoint Groups (9 sets of 9 cells sharing the same (r%3, c%3) offset across all 9 boxes) */
+export const DISJOINT_GROUPS: readonly number[][] = (() => {
+  const groups: number[][] = Array.from({ length: 9 }, () => []);
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const gid = (r % 3) * 3 + (c % 3);
+      groups[gid].push(r * 9 + c);
+    }
+  }
+  return groups;
+})();
+
+export function getDisjointGroupIndex(cell: number): number {
+  const r = Math.floor(cell / 9);
+  const c = cell % 9;
+  return (r % 3) * 3 + (c % 3);
+}
 
 export function getWindokuWindowIndex(cell: number): number {
   const r = Math.floor(cell / 9);
@@ -117,16 +141,27 @@ export function getKnightCells(cell: number, size: number = 9): number[] {
 
 export interface CompiledContext {
   variant: VariantId;
-  size: 6 | 9;
+  size: GridSize;
+  maxDigit: MaxDigit;
   boxRows: 2 | 3;
-  boxCols: 3;
+  boxCols: 2 | 3 | 4;
   cellCount: number;
   fullMask: number;
+  /** 1 = active cell, 0 = inactive void cell (for twin/samurai) */
+  activeMask: Uint8Array;
+  activeIndices: number[];
+  /** Subgrid origins (length 1 for single-board, 2 for twin, 5 for samurai) */
+  subgrids: SubgridSpec[];
+  isComposite: boolean;
+  /** True if all constraints are pure distinct-digit peer relations (enables ultra-fast solver path) */
+  isPurePeer: boolean;
+  /** Distinct-digit houses (rows, cols, boxes, plus variant units) */
+  units: number[][];
   /** Standard + variant distinct-digit peer list per cell (deduplicated, excluding self) */
   peers: number[][];
-  /** Box or Jigsaw region index per cell */
+  /** Box or Jigsaw region index per cell (-1 for void or composite) */
   regionOf: number[];
-  /** Cells in each region */
+  /** Cells in each box/jigsaw region */
   regions: number[][];
   /** Killer cage index per cell (-1 if none) */
   cageOf: number[];
@@ -145,31 +180,103 @@ export interface CompiledContext {
 
 export function compileContext(
   variant: VariantId,
-  size: 6 | 9,
+  size: GridSize,
   constraints: PuzzleConstraints = {}
 ): CompiledContext {
-  const boxRows: 2 | 3 = size === 6 ? 2 : 3;
-  const boxCols = 3;
+  const meta = VARIANT_MAP[variant];
+  const maxDigit: MaxDigit = meta ? meta.maxDigit : size === 4 || size === 6 || size === 12 ? size : 9;
+  const boxRows: 2 | 3 = meta ? meta.boxRows : size === 4 || size === 6 ? 2 : 3;
+  const boxCols: 2 | 3 | 4 = meta ? meta.boxCols : size === 4 ? 2 : size === 12 ? 4 : 3;
   const cellCount = size * size;
-  const fullMask = fullDigitMask(size);
+  const fullMask = fullDigitMask(maxDigit);
 
-  const regionOf = new Array<number>(cellCount).fill(0);
-  const regions: number[][] = Array.from({ length: size }, () => []);
+  const subgrids = getSubgridsForVariant(variant) ?? [{ r0: 0, c0: 0 }];
+  const isComposite = Boolean(meta?.isComposite);
+  const rawActive = isComposite ? buildActiveMask(size, subgrids) : undefined;
+  const activeMask = new Uint8Array(cellCount);
+  const activeIndices: number[] = [];
+  for (let i = 0; i < cellCount; i++) {
+    const ok = !rawActive || rawActive[i];
+    activeMask[i] = ok ? 1 : 0;
+    if (ok) activeIndices.push(i);
+  }
 
-  if (variant === 'jigsaw' && constraints.jigsawRegions && constraints.jigsawRegions.length === cellCount) {
-    for (let i = 0; i < cellCount; i++) {
-      const reg = constraints.jigsawRegions[i];
-      regionOf[i] = reg;
-      regions[reg].push(i);
+  const regionOf = new Array<number>(cellCount).fill(-1);
+  const regions: number[][] = [];
+  const units: number[][] = [];
+
+  if (isComposite) {
+    // Each subgrid is a standard 9x9 Sudoku (9 rows, 9 cols, 9 boxes); deduplicate shared boxes
+    const seenBoxKeys = new Set<string>();
+    for (const sg of subgrids) {
+      for (let dr = 0; dr < 9; dr++) {
+        const rowCells: number[] = [];
+        for (let dc = 0; dc < 9; dc++) rowCells.push((sg.r0 + dr) * size + (sg.c0 + dc));
+        units.push(rowCells);
+      }
+      for (let dc = 0; dc < 9; dc++) {
+        const colCells: number[] = [];
+        for (let dr = 0; dr < 9; dr++) colCells.push((sg.r0 + dr) * size + (sg.c0 + dc));
+        units.push(colCells);
+      }
+      for (let br = 0; br < 3; br++) {
+        for (let bc = 0; bc < 3; bc++) {
+          const boxKey = `${sg.r0 + br * 3},${sg.c0 + bc * 3}`;
+          if (seenBoxKeys.has(boxKey)) continue;
+          seenBoxKeys.add(boxKey);
+          const boxCells: number[] = [];
+          const regIdx = regions.length;
+          for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+              const cell = (sg.r0 + br * 3 + r) * size + (sg.c0 + bc * 3 + c);
+              boxCells.push(cell);
+              regionOf[cell] = regIdx;
+            }
+          }
+          regions.push(boxCells);
+          units.push(boxCells);
+        }
+      }
     }
   } else {
-    const boxesPerRow = size / boxCols;
-    for (let i = 0; i < cellCount; i++) {
-      const r = Math.floor(i / size);
-      const c = i % size;
-      const b = Math.floor(r / boxRows) * boxesPerRow + Math.floor(c / boxCols);
-      regionOf[i] = b;
-      regions[b].push(i);
+    // Single-board grid (4x4, 6x6, 9x9, 12x12)
+    for (let k = 0; k < size; k++) regions.push([]);
+    if (variant === 'jigsaw' && constraints.jigsawRegions && constraints.jigsawRegions.length === cellCount) {
+      for (let i = 0; i < cellCount; i++) {
+        const reg = constraints.jigsawRegions[i];
+        regionOf[i] = reg;
+        regions[reg].push(i);
+      }
+    } else {
+      const boxesPerRow = size / boxCols;
+      for (let i = 0; i < cellCount; i++) {
+        const r = Math.floor(i / size);
+        const c = i % size;
+        const b = Math.floor(r / boxRows) * boxesPerRow + Math.floor(c / boxCols);
+        regionOf[i] = b;
+        regions[b].push(i);
+      }
+    }
+
+    for (let r = 0; r < size; r++) {
+      units.push(Array.from({ length: size }, (_, c) => r * size + c));
+    }
+    for (let c = 0; c < size; c++) {
+      units.push(Array.from({ length: size }, (_, r) => r * size + c));
+    }
+    for (const reg of regions) {
+      units.push(reg);
+    }
+
+    if (variant === 'diagonal') {
+      units.push(Array.from({ length: size }, (_, k) => k * size + k));
+      units.push(Array.from({ length: size }, (_, k) => k * size + (size - 1 - k)));
+    }
+    if (variant === 'windoku') {
+      for (const win of WINDOKU_WINDOWS) units.push(win);
+    }
+    if (variant === 'disjoint') {
+      for (const grp of DISJOINT_GROUPS) units.push(grp);
     }
   }
 
@@ -182,48 +289,32 @@ export function compileContext(
     });
   }
 
-  const peers: number[][] = Array.from({ length: cellCount }, (_, i) => {
-    const set = new Set<number>();
-    const r = Math.floor(i / size);
-    const c = i % size;
-    // Row & Col
-    for (let k = 0; k < size; k++) {
-      set.add(r * size + k);
-      set.add(k * size + c);
-    }
-    // Box or Jigsaw region
-    for (const cell of regions[regionOf[i]]) {
-      set.add(cell);
-    }
-    // Diagonal
-    if (variant === 'diagonal') {
-      if (r === c) {
-        for (let k = 0; k < size; k++) set.add(k * size + k);
-      }
-      if (r + c === size - 1) {
-        for (let k = 0; k < size; k++) set.add(k * size + (size - 1 - k));
+  // Build peer sets from all units + variant extra peer edges (Anti-Knight, Killer distinctness)
+  const peerSets: Array<Set<number>> = Array.from({ length: cellCount }, () => new Set<number>());
+  for (const unit of units) {
+    for (let a = 0; a < unit.length; a++) {
+      const ca = unit[a];
+      const set = peerSets[ca];
+      for (let b = 0; b < unit.length; b++) {
+        if (a !== b) set.add(unit[b]);
       }
     }
-    // Windoku
-    if (variant === 'windoku') {
-      const wIdx = getWindokuWindowIndex(i);
-      if (wIdx >= 0) {
-        for (const cell of WINDOKU_WINDOWS[wIdx]) set.add(cell);
+  }
+  if (variant === 'antiknight') {
+    for (let i = 0; i < cellCount; i++) {
+      for (const kc of getKnightCells(i, size)) peerSets[i].add(kc);
+    }
+  }
+  if (variant === 'killer' && constraints.killerCages) {
+    for (const cage of constraints.killerCages) {
+      for (const a of cage.cells) {
+        for (const b of cage.cells) {
+          if (a !== b) peerSets[a].add(b);
+        }
       }
     }
-    // Anti-Knight
-    if (variant === 'antiknight') {
-      for (const kc of getKnightCells(i, size)) set.add(kc);
-    }
-    // Killer cage distinctness
-    if (variant === 'killer' && cageOf[i] >= 0 && constraints.killerCages) {
-      for (const cell of constraints.killerCages[cageOf[i]].cells) {
-        set.add(cell);
-      }
-    }
-    set.delete(i);
-    return Array.from(set);
-  });
+  }
+  const peers = peerSets.map((s) => Array.from(s));
 
   const kropkiAdj: Array<Array<{ other: number; kind: 'white' | 'black' }>> = Array.from(
     { length: cellCount },
@@ -270,13 +361,30 @@ export function compileContext(
     }
   }
 
+  const isPurePeer =
+    !constraints.oddEven &&
+    !constraints.killerCages &&
+    !constraints.kropkiDots &&
+    !constraints.thermos &&
+    !constraints.arrows &&
+    !constraints.greaterSigns &&
+    !constraints.skyscraper &&
+    !constraints.sandwich;
+
   return {
     variant,
     size,
+    maxDigit,
     boxRows,
     boxCols,
     cellCount,
     fullMask,
+    activeMask,
+    activeIndices,
+    subgrids,
+    isComposite,
+    isPurePeer,
+    units,
     peers,
     regionOf,
     regions,
@@ -289,6 +397,8 @@ export function compileContext(
     constraints,
   };
 }
+
+// ==================== SKYSCRAPER EVALUATION ====================
 
 export function countVisibleSkyscrapers(seq: readonly number[]): number {
   let maxH = 0;
@@ -303,12 +413,9 @@ export function countVisibleSkyscrapers(seq: readonly number[]): number {
   return visible;
 }
 
-export type SkyscraperLineStatus = 'neutral' | 'satisfied' | 'violated';
+export type LineClueStatus = 'neutral' | 'satisfied' | 'violated';
+export type SkyscraperLineStatus = LineClueStatus;
 
-/**
- * Evaluates a partial or full 9-cell line against a Skyscraper clue (1..9).
- * 100% sound (never falsely flags a valid partial line) and complete on full lines.
- */
 export function evaluateSkyscraperLine(seq: readonly number[], clue: number): SkyscraperLineStatus {
   if (clue <= 0) return 'neutral';
   const n = seq.length;
@@ -329,7 +436,6 @@ export function evaluateSkyscraperLine(seq: readonly number[], clue: number): Sk
     return countVisibleSkyscrapers(seq) === clue ? 'satisfied' : 'violated';
   }
 
-  // Contiguous prefix visibility check
   let maxH = 0;
   let seen = 0;
   let prefixEnd = 0;
@@ -383,14 +489,125 @@ export function evaluateAllSkyscraperClues(
   return { top, bottom, left, right };
 }
 
+// ==================== SANDWICH EVALUATION ====================
+
+export function computeSandwichSum(seq: readonly number[]): number {
+  let p1 = -1;
+  let p9 = -1;
+  for (let i = 0; i < seq.length; i++) {
+    if (seq[i] === 1) p1 = i;
+    else if (seq[i] === 9) p9 = i;
+  }
+  if (p1 < 0 || p9 < 0) return -1;
+  const lo = Math.min(p1, p9) + 1;
+  const hi = Math.max(p1, p9) - 1;
+  let sum = 0;
+  for (let i = lo; i <= hi; i++) sum += seq[i];
+  return sum;
+}
+
+export function evaluateSandwichLine(seq: readonly number[], clue: number): LineClueStatus {
+  if (clue < 0) return 'neutral';
+  const n = seq.length; // 9
+  let p1 = -1;
+  let p9 = -1;
+  let usedMidMask9 = 0;
+  for (let i = 0; i < n; i++) {
+    const v = seq[i];
+    if (v === 1) p1 = i;
+    else if (v === 9) p9 = i;
+    else if (v >= 2 && v <= 8) usedMidMask9 |= 1 << (v - 1);
+  }
+
+  if (p1 >= 0 && p9 >= 0) {
+    const lo = Math.min(p1, p9) + 1;
+    const hi = Math.max(p1, p9) - 1;
+    let sum = 0;
+    let empties = 0;
+    for (let i = lo; i <= hi; i++) {
+      if (seq[i] === 0) empties++;
+      else sum += seq[i];
+    }
+    if (empties === 0) return sum === clue ? 'satisfied' : 'violated';
+    const rem = clue - sum;
+    if (rem <= 0) return 'violated';
+    const availMid = SANDWICH_MID_MASK9 & ~usedMidMask9;
+    const idx = availMid * 10 + empties;
+    const minS = KILLER_MIN_SUM[idx];
+    const maxS = KILLER_MAX_SUM[idx];
+    if (rem < minS || rem > maxS) return 'violated';
+    return 'neutral';
+  }
+
+  // If only one of 1 or 9 is placed, check if any empty slot can hold the other with feasible distance
+  const anchor = p1 >= 0 ? p1 : p9;
+  if (anchor >= 0) {
+    for (let pos = 0; pos < n; pos++) {
+      if (seq[pos] !== 0) continue;
+      const k = Math.abs(pos - anchor) - 1;
+      if (clue >= SANDWICH_MIN_K[k] && clue <= SANDWICH_MAX_K[k]) {
+        // Quick sum feasibility on already-filled cells strictly between anchor and pos
+        const lo = Math.min(anchor, pos) + 1;
+        const hi = Math.max(anchor, pos) - 1;
+        let sum = 0;
+        let empties = 0;
+        for (let i = lo; i <= hi; i++) {
+          if (seq[i] === 0) empties++;
+          else sum += seq[i];
+        }
+        if (empties === 0) {
+          if (sum === clue) return 'neutral';
+        } else {
+          const rem = clue - sum;
+          const availMid = SANDWICH_MID_MASK9 & ~usedMidMask9;
+          const idx = availMid * 10 + empties;
+          if (rem >= KILLER_MIN_SUM[idx] && rem <= KILLER_MAX_SUM[idx]) return 'neutral';
+        }
+      }
+    }
+    return 'violated';
+  }
+
+  return 'neutral';
+}
+
+export interface SandwichClueStatuses {
+  top: LineClueStatus[];
+  left: LineClueStatus[];
+}
+
+export function evaluateAllSandwichClues(
+  board: readonly number[],
+  clues: NonNullable<PuzzleConstraints['sandwich']>,
+  size: number = 9
+): SandwichClueStatuses {
+  const top: LineClueStatus[] = new Array(size);
+  const left: LineClueStatus[] = new Array(size);
+  const buf = new Array<number>(size);
+
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) buf[c] = board[r * size + c];
+    left[r] = evaluateSandwichLine(buf, clues.left[r] ?? -1);
+  }
+  for (let c = 0; c < size; c++) {
+    for (let r = 0; r < size; r++) buf[r] = board[r * size + c];
+    top[c] = evaluateSandwichLine(buf, clues.top[c] ?? -1);
+  }
+  return { top, left };
+}
+
+// ==================== LEGAL CANDIDATE MASK ====================
+
 /**
- * Computes the bitmask of legal digits (bits 1..size) for empty cell `cell` given current board state.
+ * Computes the bitmask of legal digits (bits 1..maxDigit) for empty active cell `cell`.
  */
 export function getLegalMask(ctx: CompiledContext, board: readonly number[], cell: number): number {
+  if (!ctx.activeMask[cell]) return 0;
   let mask = ctx.fullMask;
+  const maxD = ctx.maxDigit;
   const size = ctx.size;
 
-  // 1. Peer exclusion (Row, Col, Box/Jigsaw, Diagonal, Windoku, Anti-Knight, Killer cage distinctness)
+  // 1. Peer exclusion
   const peers = ctx.peers[cell];
   for (let i = 0; i < peers.length; i++) {
     const v = board[peers[i]];
@@ -398,7 +615,7 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
       mask &= ~(1 << v);
     }
   }
-  if (mask === 0) return 0;
+  if (mask === 0 || ctx.isPurePeer) return mask;
 
   // 2. Odd-Even
   const oe = ctx.constraints.oddEven;
@@ -428,12 +645,12 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
     const target = cage.sum;
     if (emptyOthers === 0) {
       const need = target - sumSoFar;
-      if (need < 1 || need > size) return 0;
+      if (need < 1 || need > maxD) return 0;
       mask &= 1 << need;
     } else {
       let filtered = 0;
-      const full9 = (1 << size) - 1;
-      for (let d = 1; d <= size; d++) {
+      const full9 = (1 << maxD) - 1;
+      for (let d = 1; d <= maxD; d++) {
         const bit = 1 << d;
         if ((mask & bit) === 0) continue;
         const remSum = target - sumSoFar - d;
@@ -461,9 +678,9 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
         let allowed = 0;
         if (edge.kind === 'white') {
           if (ov > 1) allowed |= 1 << (ov - 1);
-          if (ov < size) allowed |= 1 << (ov + 1);
+          if (ov < maxD) allowed |= 1 << (ov + 1);
         } else {
-          if (ov * 2 <= size) allowed |= 1 << (ov * 2);
+          if (ov * 2 <= maxD) allowed |= 1 << (ov * 2);
           if ((ov & 1) === 0) allowed |= 1 << (ov >> 1);
         }
         mask &= allowed;
@@ -482,7 +699,7 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
       const { thermoIdx, pos } = tList[i];
       const path = thermos[thermoIdx];
       let lo = pos + 1;
-      let hi = size - (path.length - 1 - pos);
+      let hi = maxD - (path.length - 1 - pos);
       for (let p = 0; p < pos; p++) {
         const v = board[path[p]];
         if (v !== 0) {
@@ -497,8 +714,8 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
           if (bound < hi) hi = bound;
         }
       }
-      if (lo > hi || lo > size || hi < 1) return 0;
-      mask &= RANGE_MASK[Math.max(1, lo)][Math.min(size, hi)];
+      if (lo > hi || lo > maxD || hi < 1) return 0;
+      mask &= RANGE_MASK[Math.max(1, lo)][Math.min(maxD, hi)];
       if (mask === 0) return 0;
     }
   }
@@ -517,8 +734,8 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
         else emptyCnt++;
       }
       const lo = filledSum + emptyCnt;
-      const hi = Math.min(size, filledSum + emptyCnt * size);
-      if (lo > hi || lo > size || hi < 1) return 0;
+      const hi = Math.min(maxD, filledSum + emptyCnt * maxD);
+      if (lo > hi || lo > maxD || hi < 1) return 0;
       mask &= RANGE_MASK[Math.max(1, lo)][hi];
       if (mask === 0) return 0;
     }
@@ -537,12 +754,12 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
       }
       const bulbVal = board[arr.bulb];
       if (bulbVal !== 0) {
-        const lo = Math.max(1, bulbVal - filledSum - otherEmpty * size);
-        const hi = Math.min(size, bulbVal - filledSum - otherEmpty);
-        if (lo > hi || lo > size || hi < 1) return 0;
+        const lo = Math.max(1, bulbVal - filledSum - otherEmpty * maxD);
+        const hi = Math.min(maxD, bulbVal - filledSum - otherEmpty);
+        if (lo > hi || lo > maxD || hi < 1) return 0;
         mask &= RANGE_MASK[lo][hi];
       } else {
-        const hi = Math.min(size, size - filledSum - otherEmpty);
+        const hi = Math.min(maxD, maxD - filledSum - otherEmpty);
         if (hi < 1) return 0;
         mask &= RANGE_MASK[1][hi];
       }
@@ -558,24 +775,24 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
       const ov = board[edge.other];
       if (ov !== 0) {
         if (edge.mustBeGreater) {
-          if (ov >= size) return 0;
-          mask &= RANGE_MASK[ov + 1][size];
+          if (ov >= maxD) return 0;
+          mask &= RANGE_MASK[ov + 1][maxD];
         } else {
           if (ov <= 1) return 0;
           mask &= RANGE_MASK[1][ov - 1];
         }
       } else {
         if (edge.mustBeGreater) {
-          mask &= RANGE_MASK[2][size];
+          mask &= RANGE_MASK[2][maxD];
         } else {
-          mask &= RANGE_MASK[1][size - 1];
+          mask &= RANGE_MASK[1][maxD - 1];
         }
       }
       if (mask === 0) return 0;
     }
   }
 
-  // 8. Skyscraper visibility clues (top, bottom, left, right)
+  // 8. Skyscraper visibility clues
   const sky = ctx.constraints.skyscraper;
   if (sky) {
     const r = Math.floor(cell / size);
@@ -585,7 +802,6 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
     const cTop = sky.top[c] ?? 0;
     const cBottom = sky.bottom[c] ?? 0;
 
-    // Fast O(1) static distance bounds
     const applyStaticBound = (clue: number, pos: number): void => {
       if (clue <= 0 || mask === 0) return;
       if (clue === 1 && pos === 0) {
@@ -606,7 +822,6 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
     applyStaticBound(cBottom, size - 1 - r);
     if (mask === 0) return 0;
 
-    // Dynamic partial/full line check for each remaining candidate digit
     if (cLeft > 0 || cRight > 0 || cTop > 0 || cBottom > 0) {
       const rowFwd = new Array<number>(size);
       const rowRev = new Array<number>(size);
@@ -657,6 +872,37 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
     }
   }
 
+  // 9. Sandwich between-1-and-9 sum clues
+  const sand = ctx.constraints.sandwich;
+  if (sand) {
+    const r = Math.floor(cell / size);
+    const c = cell % size;
+    const rowClue = sand.left[r] ?? -1;
+    const colClue = sand.top[c] ?? -1;
+    if (rowClue >= 0 || colClue >= 0) {
+      const rowBuf = rowClue >= 0 ? Array.from({ length: size }, (_, k) => board[r * size + k]) : null;
+      const colBuf = colClue >= 0 ? Array.from({ length: size }, (_, k) => board[k * size + c]) : null;
+      let filtered = 0;
+      let m = mask;
+      while (m !== 0) {
+        const bit = m & -m;
+        m ^= bit;
+        const d = 31 - Math.clz32(bit);
+        let ok = true;
+        if (rowBuf) {
+          rowBuf[c] = d;
+          if (evaluateSandwichLine(rowBuf, rowClue) === 'violated') ok = false;
+        }
+        if (ok && colBuf) {
+          colBuf[r] = d;
+          if (evaluateSandwichLine(colBuf, colClue) === 'violated') ok = false;
+        }
+        if (ok) filtered |= bit;
+      }
+      mask = filtered;
+    }
+  }
+
   return mask;
 }
 
@@ -675,6 +921,140 @@ export interface SolveResult {
 }
 
 /**
+ * Ultra-fast incremental peer-mask MRV backtracking solver for pure peer variants
+ * (classic, mini4, mini6, mega12, twin, samurai, diagonal, jigsaw, windoku, disjoint, antiknight).
+ */
+function solvePurePeerFast(
+  ctx: CompiledContext,
+  initialBoard: readonly number[],
+  limit: number,
+  maxNodes: number,
+  rng: Rng | undefined,
+  captureSolution: boolean
+): SolveResult {
+  const board = initialBoard.slice();
+  const cellCount = ctx.cellCount;
+  const maxD = ctx.maxDigit;
+  const stride = maxD + 1;
+  const peerBlockCnt = new Uint8Array(cellCount * stride);
+  const availMask = new Uint16Array(cellCount);
+
+  const empties: number[] = [];
+  for (let i = 0; i < ctx.activeIndices.length; i++) {
+    const cell = ctx.activeIndices[i];
+    availMask[cell] = ctx.fullMask;
+  }
+
+  for (let i = 0; i < ctx.activeIndices.length; i++) {
+    const cell = ctx.activeIndices[i];
+    const v = board[cell];
+    if (v === 0) {
+      empties.push(cell);
+    } else {
+      const bit = 1 << v;
+      const peers = ctx.peers[cell];
+      for (let p = 0; p < peers.length; p++) {
+        const pc = peers[p];
+        const off = pc * stride + v;
+        if (peerBlockCnt[off]++ === 0) {
+          availMask[pc] &= ~bit;
+        }
+      }
+    }
+  }
+
+  let count = 0;
+  let nodes = 0;
+  let aborted = false;
+  let firstSolution: number[] | undefined;
+
+  function place(cell: number, d: number): void {
+    board[cell] = d;
+    const bit = 1 << d;
+    const peers = ctx.peers[cell];
+    for (let p = 0; p < peers.length; p++) {
+      const pc = peers[p];
+      const off = pc * stride + d;
+      if (peerBlockCnt[off]++ === 0) {
+        availMask[pc] &= ~bit;
+      }
+    }
+  }
+
+  function unplace(cell: number, d: number): void {
+    board[cell] = 0;
+    const bit = 1 << d;
+    const peers = ctx.peers[cell];
+    for (let p = 0; p < peers.length; p++) {
+      const pc = peers[p];
+      const off = pc * stride + d;
+      if (--peerBlockCnt[off] === 0) {
+        availMask[pc] |= bit;
+      }
+    }
+  }
+
+  function dfs(remaining: number): void {
+    if (count >= limit || aborted) return;
+    if (remaining === 0) {
+      count++;
+      if (captureSolution && !firstSolution) firstSolution = board.slice();
+      return;
+    }
+    if (++nodes > maxNodes) {
+      aborted = true;
+      return;
+    }
+
+    let bestIdx = -1;
+    let bestMask = 0;
+    let bestCount = 100;
+
+    for (let i = 0; i < empties.length; i++) {
+      const cell = empties[i];
+      if (board[cell] !== 0) continue;
+      const m = availMask[cell];
+      if (m === 0) return;
+      const c = POPCOUNT[m];
+      if (c < bestCount) {
+        bestCount = c;
+        bestIdx = cell;
+        bestMask = m;
+        if (c === 1) break;
+      }
+    }
+
+    if (bestIdx === -1) return;
+
+    if (rng && bestCount > 1) {
+      const digits = maskToDigits(bestMask, maxD);
+      rng.shuffle(digits);
+      for (let i = 0; i < digits.length; i++) {
+        const d = digits[i];
+        place(bestIdx, d);
+        dfs(remaining - 1);
+        unplace(bestIdx, d);
+        if (count >= limit || aborted) return;
+      }
+    } else {
+      let m = bestMask;
+      while (m !== 0) {
+        const bit = m & -m;
+        m ^= bit;
+        const d = 31 - Math.clz32(bit);
+        place(bestIdx, d);
+        dfs(remaining - 1);
+        unplace(bestIdx, d);
+        if (count >= limit || aborted) return;
+      }
+    }
+  }
+
+  dfs(empties.length);
+  return { count, nodes, aborted, solution: firstSolution };
+}
+
+/**
  * Ultra-fast MRV bitmask backtracking solver & solution counter.
  */
 export function solveWithContext(
@@ -687,14 +1067,17 @@ export function solveWithContext(
   const rng = options.rng;
   const captureSolution = options.captureSolution ?? false;
 
-  const board = initialBoard.slice();
-  const cellCount = ctx.cellCount;
-  const size = ctx.size;
+  if (ctx.isPurePeer) {
+    return solvePurePeerFast(ctx, initialBoard, limit, maxNodes, rng, captureSolution);
+  }
 
-  // Quick list of empty cells
+  const board = initialBoard.slice();
+  const maxD = ctx.maxDigit;
+
   const empties: number[] = [];
-  for (let i = 0; i < cellCount; i++) {
-    if (board[i] === 0) empties.push(i);
+  for (let i = 0; i < ctx.activeIndices.length; i++) {
+    const cell = ctx.activeIndices[i];
+    if (board[cell] === 0) empties.push(cell);
   }
 
   let count = 0;
@@ -716,7 +1099,6 @@ export function solveWithContext(
       return;
     }
 
-    // MRV: choose empty cell with fewest legal candidates
     let bestIdx = -1;
     let bestMask = 0;
     let bestCount = 100;
@@ -725,7 +1107,7 @@ export function solveWithContext(
       const cell = empties[i];
       if (board[cell] !== 0) continue;
       const m = getLegalMask(ctx, board, cell);
-      if (m === 0) return; // Dead end!
+      if (m === 0) return;
       const c = POPCOUNT[m];
       if (c < bestCount) {
         bestCount = c;
@@ -738,7 +1120,7 @@ export function solveWithContext(
     if (bestIdx === -1) return;
 
     if (rng && bestCount > 1) {
-      const digits = maskToDigits(bestMask, size);
+      const digits = maskToDigits(bestMask, maxD);
       rng.shuffle(digits);
       for (let i = 0; i < digits.length; i++) {
         board[bestIdx] = digits[i];
@@ -751,7 +1133,6 @@ export function solveWithContext(
       while (m !== 0) {
         const bit = m & -m;
         m ^= bit;
-        // bit is 1 << d, find d via Math.clz32
         const d = 31 - Math.clz32(bit);
         board[bestIdx] = d;
         dfs(remaining - 1);
@@ -774,7 +1155,7 @@ export function solveWithContext(
 export function countSolutions(
   board: readonly number[],
   variant: VariantId,
-  size: 6 | 9,
+  size: GridSize,
   constraints: PuzzleConstraints = {},
   limit: number = 2,
   maxNodes: number = 120000
@@ -786,14 +1167,16 @@ export function countSolutions(
 }
 
 /**
- * Returns the set of cell indices that currently violate rules on a partially or fully filled board.
+ * Returns the set of active cell indices that currently violate rules on a partially or fully filled board.
  */
 export function findRuleConflicts(ctx: CompiledContext, board: readonly number[]): Set<number> {
   const conflicts = new Set<number>();
   const size = ctx.size;
+  const maxD = ctx.maxDigit;
 
   // 1. Peer duplicate checks
-  for (let i = 0; i < ctx.cellCount; i++) {
+  for (let idx = 0; idx < ctx.activeIndices.length; idx++) {
+    const i = ctx.activeIndices[idx];
     const v = board[i];
     if (v === 0) continue;
     const peers = ctx.peers[i];
@@ -859,8 +1242,7 @@ export function findRuleConflicts(ctx: CompiledContext, board: readonly number[]
       for (let i = 0; i < path.length; i++) {
         const vi = board[path[i]];
         if (vi === 0) continue;
-        // Also check impossibility bounds along path
-        if (vi < i + 1 || vi > size - (path.length - 1 - i)) {
+        if (vi < i + 1 || vi > maxD - (path.length - 1 - i)) {
           conflicts.add(path[i]);
         }
         for (let j = i + 1; j < path.length; j++) {
@@ -891,7 +1273,7 @@ export function findRuleConflicts(ctx: CompiledContext, board: readonly number[]
             if (board[sc] !== 0) conflicts.add(sc);
           }
         }
-      } else if (sum + emptyStem > size) {
+      } else if (sum + emptyStem > maxD) {
         for (const sc of arr.stem) {
           if (board[sc] !== 0) conflicts.add(sc);
         }
@@ -933,28 +1315,50 @@ export function findRuleConflicts(ctx: CompiledContext, board: readonly number[]
     }
   }
 
+  // 9. Sandwich violations
+  if (ctx.constraints.sandwich) {
+    const statuses = evaluateAllSandwichClues(board, ctx.constraints.sandwich, size);
+    for (let r = 0; r < size; r++) {
+      if (statuses.left[r] === 'violated') {
+        for (let c = 0; c < size; c++) {
+          if (board[r * size + c] !== 0) conflicts.add(r * size + c);
+        }
+      }
+    }
+    for (let c = 0; c < size; c++) {
+      if (statuses.top[c] === 'violated') {
+        for (let r = 0; r < size; r++) {
+          if (board[r * size + c] !== 0) conflicts.add(r * size + c);
+        }
+      }
+    }
+  }
+
   return conflicts;
 }
 
 /**
- * Independent full-board validator verifying all digits 1..size are placed and every variant constraint holds.
+ * Independent full-board validator verifying all active cells hold 1..maxDigit and every constraint holds.
  */
 export function validateCompletedBoard(
   board: readonly number[],
   variant: VariantId,
-  size: 6 | 9,
+  size: GridSize,
   constraints: PuzzleConstraints = {}
 ): { valid: boolean; reason?: string } {
-  const cellCount = size * size;
-  if (board.length !== cellCount) {
+  const ctx = compileContext(variant, size, constraints);
+  if (board.length !== ctx.cellCount) {
     return { valid: false, reason: 'Invalid board length' };
   }
-  for (let i = 0; i < cellCount; i++) {
-    if (board[i] < 1 || board[i] > size) {
+  for (let i = 0; i < ctx.cellCount; i++) {
+    if (!ctx.activeMask[i]) {
+      if (board[i] !== 0) return { valid: false, reason: `Void cell ${i} must be 0` };
+      continue;
+    }
+    if (board[i] < 1 || board[i] > ctx.maxDigit) {
       return { valid: false, reason: `Cell ${i} has invalid value ${board[i]}` };
     }
   }
-  const ctx = compileContext(variant, size, constraints);
   const conflicts = findRuleConflicts(ctx, board);
   if (conflicts.size > 0) {
     return { valid: false, reason: `Conflicts at cells: ${Array.from(conflicts).join(',')}` };
@@ -973,16 +1377,25 @@ export interface RelatedHighlight {
 export function getRelatedHighlights(ctx: CompiledContext, cell: number): RelatedHighlight {
   const standardPeers = new Set<number>();
   const variantPeers = new Set<number>();
+  if (!ctx.activeMask[cell]) return { standardPeers, variantPeers };
+
   const size = ctx.size;
   const r = Math.floor(cell / size);
   const c = cell % size;
+
+  if (ctx.isComposite) {
+    for (const p of ctx.peers[cell]) standardPeers.add(p);
+    return { standardPeers, variantPeers };
+  }
 
   for (let k = 0; k < size; k++) {
     standardPeers.add(r * size + k);
     standardPeers.add(k * size + c);
   }
-  for (const rc of ctx.regions[ctx.regionOf[cell]]) {
-    standardPeers.add(rc);
+  if (ctx.regionOf[cell] >= 0) {
+    for (const rc of ctx.regions[ctx.regionOf[cell]]) {
+      standardPeers.add(rc);
+    }
   }
   standardPeers.delete(cell);
 
@@ -998,6 +1411,9 @@ export function getRelatedHighlights(ctx: CompiledContext, cell: number): Relate
     if (wIdx >= 0) {
       for (const wc of WINDOKU_WINDOWS[wIdx]) variantPeers.add(wc);
     }
+  } else if (ctx.variant === 'disjoint') {
+    const gid = getDisjointGroupIndex(cell);
+    for (const dc of DISJOINT_GROUPS[gid]) variantPeers.add(dc);
   } else if (ctx.variant === 'antiknight') {
     for (const kc of getKnightCells(cell, size)) variantPeers.add(kc);
   } else if (ctx.variant === 'killer' && ctx.cageOf[cell] >= 0 && ctx.constraints.killerCages) {

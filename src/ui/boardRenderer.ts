@@ -3,22 +3,37 @@ import type {
   DrawToolId,
   ErrorCheckMode,
   GameSession,
+  GridSize,
   HintResult,
   MarginSide,
   QuickMarkSymbol,
 } from '../core/types.ts';
 import {
   compileContext,
+  evaluateAllSandwichClues,
   evaluateAllSkyscraperClues,
   findRuleConflicts,
+  getDisjointGroupIndex,
   getRelatedHighlights,
   getWindokuWindowIndex,
   popcount,
   type CompiledContext,
 } from '../core/solver.ts';
+import { formatSymbol, getColLabel, getPuzzleMaxDigit } from '../core/variants.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const COL_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'] as const;
+
+const DISJOINT_DOT_COLORS = [
+  '#d64545',
+  '#2563eb',
+  '#1e9e63',
+  '#d98218',
+  '#7c3aed',
+  '#0891b2',
+  '#db2777',
+  '#65a30d',
+  '#78553a',
+] as const;
 
 const INK_HEX: Record<DrawInkColor, string> = {
   red: '#D64545',
@@ -122,6 +137,7 @@ export interface BoardRenderParams {
   activeHint: HintResult | null;
   activeDrawTool: DrawToolId | null;
   activeDrawColor: DrawInkColor;
+  panModeActive?: boolean;
   paused: boolean;
 }
 
@@ -174,13 +190,14 @@ export class BoardRenderer {
   private skyRightEls: HTMLElement[] = [];
 
   private currentPuzzleId = '';
-  private currentSize: 6 | 9 = 9;
+  private currentSize: GridSize = 9;
   private ctx: CompiledContext | null = null;
   private killerSumAnchors = new Set<number>();
   private handlers: BoardInteractionHandlers;
 
   private activeDrawTool: DrawToolId | null = null;
   private activeDrawColor: DrawInkColor = 'blue';
+  private panModeActive = false;
   private isPointerDown = false;
   private lastDragCell = -1;
   private dragLinkFrom = -1;
@@ -314,19 +331,25 @@ export class BoardRenderer {
     const dy = Math.abs(gy - nearRowLine);
 
     const threshold = 0.34;
+    const isActive = (idx: number): boolean => !this.ctx || this.ctx.activeMask[idx] === 1;
     if (dx <= dy && dx <= threshold && nearColLine >= 1 && nearColLine <= n - 1) {
       const r = Math.min(n - 1, Math.max(0, Math.floor(gy)));
-      return { a: r * n + (nearColLine - 1), b: r * n + nearColLine };
+      const a = r * n + (nearColLine - 1);
+      const b = r * n + nearColLine;
+      return isActive(a) && isActive(b) ? { a, b } : null;
     }
     if (dy < dx && dy <= threshold && nearRowLine >= 1 && nearRowLine <= n - 1) {
       const c = Math.min(n - 1, Math.max(0, Math.floor(gx)));
-      return { a: (nearRowLine - 1) * n + c, b: nearRowLine * n + c };
+      const a = (nearRowLine - 1) * n + c;
+      const b = nearRowLine * n + c;
+      return isActive(a) && isActive(b) ? { a, b } : null;
     }
     return null;
   }
 
   private bindBoardPointers(): void {
     this.boardStageEl.addEventListener('pointerdown', (e) => {
+      if (this.panModeActive) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (this.activeDrawTool === 'edge-wall') {
         e.preventDefault();
@@ -359,7 +382,7 @@ export class BoardRenderer {
       const hit = document
         .elementFromPoint(e.clientX, e.clientY)
         ?.closest('.board-cell') as HTMLElement | null;
-      if (!hit || hit.dataset.idx === undefined) return;
+      if (!hit || hit.dataset.idx === undefined || hit.classList.contains('is-void-cell')) return;
       const idx = Number(hit.dataset.idx);
 
       if (this.activeDrawTool && this.dragLinkFrom >= 0) {
@@ -470,9 +493,9 @@ export class BoardRenderer {
     box.setAttribute('tabindex', '0');
     const desc =
       side === 'top'
-        ? `顶部第 ${COL_LABELS[index]} 列手记框`
+        ? `顶部第 ${getColLabel(index)} 列手记框`
         : side === 'bottom'
-          ? `底部第 ${COL_LABELS[index]} 列手记框`
+          ? `底部第 ${getColLabel(index)} 列手记框`
           : side === 'left'
             ? `左侧第 ${index + 1} 行手记框`
             : `右侧第 ${index + 1} 行手记框`;
@@ -504,13 +527,16 @@ export class BoardRenderer {
   private rebuildStructure(session: GameSession): void {
     const { puzzle } = session;
     const n = puzzle.size;
+    const maxD = getPuzzleMaxDigit(puzzle);
     const viewSize = n * 100;
     const isSky = puzzle.variant === 'skyscraper';
+    const isSandwich = puzzle.variant === 'sandwich';
 
     this.currentPuzzleId = puzzle.id;
     this.currentSize = n;
     this.pendingLinkStart = -1;
     this.ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
+    const isComposite = this.ctx.isComposite;
     this.killerSumAnchors.clear();
     if (puzzle.variant === 'killer' && puzzle.constraints.killerCages) {
       for (const cage of puzzle.constraints.killerCages) {
@@ -519,7 +545,12 @@ export class BoardRenderer {
     }
 
     this.container.classList.toggle('has-skyscraper', isSky);
+    this.container.classList.toggle('has-sandwich', isSandwich);
+    this.container.classList.toggle('is-composite-grid', isComposite);
+    this.container.classList.toggle('is-mega12-grid', n === 12);
     this.centerSlotEl.classList.toggle('has-skyscraper', isSky);
+    this.centerSlotEl.classList.toggle('has-sandwich', isSandwich);
+    this.boardStageEl.classList.toggle('is-composite-board', isComposite);
 
     for (const svg of [
       this.underlaySvg,
@@ -532,7 +563,7 @@ export class BoardRenderer {
       svg.innerHTML = '';
     }
 
-    // Build Skyscraper 4-edge strips
+    // Build Skyscraper (4 edges) or Sandwich (top & left edges) outside clue strips
     this.skyTopEl.innerHTML = '';
     this.skyBottomEl.innerHTML = '';
     this.skyLeftEl.innerHTML = '';
@@ -570,6 +601,26 @@ export class BoardRenderer {
         this.skyLeftEls.push(lEl);
         this.skyRightEls.push(rEl);
       }
+    } else if (isSandwich && puzzle.constraints.sandwich) {
+      const sand = puzzle.constraints.sandwich;
+      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+
+      const makeSandCell = (val: number): HTMLElement => {
+        const el = document.createElement('div');
+        el.className = `sky-clue sandwich-clue${val >= 0 ? ' has-clue' : ''}`;
+        el.textContent = val >= 0 ? String(val) : '';
+        return el;
+      };
+
+      for (let i = 0; i < n; i++) {
+        const tEl = makeSandCell(sand.top[i] ?? -1);
+        const lEl = makeSandCell(sand.left[i] ?? -1);
+        this.skyTopEl.appendChild(tEl);
+        this.skyLeftEl.appendChild(lEl);
+        this.skyTopEls.push(tEl);
+        this.skyLeftEls.push(lEl);
+      }
     }
 
     // Optional Coordinate Rulers
@@ -580,8 +631,8 @@ export class BoardRenderer {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ruler-btn';
-      btn.textContent = COL_LABELS[c];
-      btn.setAttribute('aria-label', `框选第 ${COL_LABELS[c]} 列`);
+      btn.textContent = getColLabel(c);
+      btn.setAttribute('aria-label', `框选第 ${getColLabel(c)} 列`);
       btn.addEventListener('click', () => this.handlers.onColRulerClick(c));
       this.colRulerEl.appendChild(btn);
       this.colLabelEls.push(btn);
@@ -601,54 +652,69 @@ export class BoardRenderer {
       this.rowLabelEls.push(btn);
     }
 
-    // 4-Side Editable Margin Note Boxes
+    // 4-Side Editable Margin Note Boxes (disabled on composite twin/samurai grids)
     this.topNotesRailEl.innerHTML = '';
-    this.topNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-    this.topNoteEls = [];
     this.bottomNotesRailEl.innerHTML = '';
-    this.bottomNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-    this.bottomNoteEls = [];
-    for (let c = 0; c < n; c++) {
-      const tBox = this.makeMarginNoteBox('top', c);
-      const bBox = this.makeMarginNoteBox('bottom', c);
-      this.topNotesRailEl.appendChild(tBox);
-      this.bottomNotesRailEl.appendChild(bBox);
-      this.topNoteEls.push(tBox);
-      this.bottomNoteEls.push(bBox);
-    }
-
     this.leftNotesRailEl.innerHTML = '';
-    this.leftNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
-    this.leftNoteEls = [];
     this.rightNotesRailEl.innerHTML = '';
-    this.rightNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    this.topNoteEls = [];
+    this.bottomNoteEls = [];
+    this.leftNoteEls = [];
     this.rightNoteEls = [];
-    for (let r = 0; r < n; r++) {
-      const lBox = this.makeMarginNoteBox('left', r);
-      const rBox = this.makeMarginNoteBox('right', r);
-      this.leftNotesRailEl.appendChild(lBox);
-      this.rightNotesRailEl.appendChild(rBox);
-      this.leftNoteEls.push(lBox);
-      this.rightNoteEls.push(rBox);
+
+    if (!isComposite) {
+      this.topNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      this.bottomNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      for (let c = 0; c < n; c++) {
+        const tBox = this.makeMarginNoteBox('top', c);
+        const bBox = this.makeMarginNoteBox('bottom', c);
+        this.topNotesRailEl.appendChild(tBox);
+        this.bottomNotesRailEl.appendChild(bBox);
+        this.topNoteEls.push(tBox);
+        this.bottomNoteEls.push(bBox);
+      }
+
+      this.leftNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+      this.rightNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+      for (let r = 0; r < n; r++) {
+        const lBox = this.makeMarginNoteBox('left', r);
+        const rBox = this.makeMarginNoteBox('right', r);
+        this.leftNotesRailEl.appendChild(lBox);
+        this.rightNotesRailEl.appendChild(rBox);
+        this.leftNoteEls.push(lBox);
+        this.rightNoteEls.push(rBox);
+      }
     }
 
     // Main Board Grid
     this.gridEl.innerHTML = '';
     this.gridEl.dataset.size = String(n);
+    this.gridEl.dataset.maxDigit = String(maxD);
     this.gridEl.classList.toggle('is-killer', puzzle.variant === 'killer');
+    this.gridEl.classList.toggle('is-composite', isComposite);
     this.gridEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
     this.gridEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
 
     this.cellEls = [];
     for (let i = 0; i < n * n; i++) {
+      const active = this.ctx.activeMask[i] === 1;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'board-cell';
+      btn.className = active ? 'board-cell' : 'board-cell is-void-cell';
       btn.dataset.idx = String(i);
       const r = Math.floor(i / n);
       const c = i % n;
-      btn.setAttribute('aria-label', `第${r + 1}行第${COL_LABELS[c]}列`);
+      if (!active) {
+        btn.tabIndex = -1;
+        btn.setAttribute('aria-hidden', 'true');
+        this.gridEl.appendChild(btn);
+        this.cellEls.push(btn);
+        continue;
+      }
+
+      btn.setAttribute('aria-label', `第${r + 1}行第${getColLabel(c)}列`);
       btn.addEventListener('pointerdown', (e) => {
+        if (this.panModeActive) return;
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (this.activeDrawTool === 'edge-wall') return;
         e.preventDefault();
@@ -667,7 +733,7 @@ export class BoardRenderer {
       cornerEl.className = 'cell-corner-notes';
 
       const centerEl = document.createElement('div');
-      centerEl.className = `cell-center-notes size-${n}`;
+      centerEl.className = `cell-center-notes size-${maxD}`;
 
       const valEl = document.createElement('span');
       valEl.className = 'cell-value';
@@ -731,6 +797,58 @@ export class BoardRenderer {
         this.underlaySvg.appendChild(
           svgEl('rect', { x: c0 * 100 + 3, y: r0 * 100 + 3, width: 294, height: 294, rx: 10, class: 'svg-windoku-window' })
         );
+      }
+    }
+
+    if (puzzle.variant === 'disjoint') {
+      for (let i = 0; i < n * n; i++) {
+        const r = Math.floor(i / n);
+        const c = i % n;
+        const gid = getDisjointGroupIndex(i);
+        const col = DISJOINT_DOT_COLORS[gid];
+        this.underlaySvg.appendChild(
+          svgEl('circle', {
+            cx: c * 100 + 86,
+            cy: r * 100 + 86,
+            r: 5.5,
+            fill: col,
+            opacity: 0.48,
+          })
+        );
+      }
+    }
+
+    if (this.ctx?.isComposite) {
+      // Draw crisp card backdrop under every active subgrid + subtle tint on shared 3x3 overlap boxes
+      const overlapCount = new Uint8Array(n * n);
+      for (const sg of this.ctx.subgrids) {
+        this.underlaySvg.appendChild(
+          svgEl('rect', {
+            x: sg.c0 * 100,
+            y: sg.r0 * 100,
+            width: 900,
+            height: 900,
+            class: 'svg-subgrid-bg',
+          })
+        );
+        for (let dr = 0; dr < 9; dr++) {
+          for (let dc = 0; dc < 9; dc++) {
+            overlapCount[(sg.r0 + dr) * n + (sg.c0 + dc)]++;
+          }
+        }
+      }
+      for (let i = 0; i < n * n; i++) {
+        if (overlapCount[i] > 1) {
+          this.underlaySvg.appendChild(
+            svgEl('rect', {
+              x: (i % n) * 100,
+              y: Math.floor(i / n) * 100,
+              width: 100,
+              height: 100,
+              class: 'svg-overlap-box-tint',
+            })
+          );
+        }
       }
     }
 
@@ -828,7 +946,42 @@ export class BoardRenderer {
     const n = puzzle.size;
     const viewSize = n * 100;
 
-    if (puzzle.variant === 'jigsaw' && puzzle.constraints.jigsawRegions) {
+    if (this.ctx?.isComposite) {
+      for (const sg of this.ctx.subgrids) {
+        const x0 = sg.c0 * 100;
+        const y0 = sg.r0 * 100;
+        // Outer crisp 9x9 subgrid frame
+        this.overlaySvg.appendChild(
+          svgEl('rect', {
+            x: x0 + 2,
+            y: y0 + 2,
+            width: 896,
+            height: 896,
+            class: 'svg-subgrid-outer-frame',
+          })
+        );
+        for (let k = 3; k < 9; k += 3) {
+          this.overlaySvg.appendChild(
+            svgEl('line', {
+              x1: x0 + k * 100,
+              y1: y0,
+              x2: x0 + k * 100,
+              y2: y0 + 900,
+              class: 'svg-thick-border',
+            })
+          );
+          this.overlaySvg.appendChild(
+            svgEl('line', {
+              x1: x0,
+              y1: y0 + k * 100,
+              x2: x0 + 900,
+              y2: y0 + k * 100,
+              class: 'svg-thick-border',
+            })
+          );
+        }
+      }
+    } else if (puzzle.variant === 'jigsaw' && puzzle.constraints.jigsawRegions) {
       const reg = puzzle.constraints.jigsawRegions;
       for (let r = 0; r < n; r++) {
         for (let c = 0; c < n; c++) {
@@ -1239,16 +1392,43 @@ export class BoardRenderer {
     }
 
     // 3. Normal single-cell focus crosshair & accent border (even while pinnedCells remain visible!)
-    if (!batchTargetActive && focusedCell >= 0) {
+    if (!batchTargetActive && focusedCell >= 0 && this.ctx?.activeMask[focusedCell]) {
       const r = Math.floor(focusedCell / n);
       const c = focusedCell % n;
       if (highlightPeers) {
-        this.dynamicOverlaySvg.appendChild(
-          svgEl('rect', { x: 2, y: r * 100 + 2, width: viewSize - 4, height: 96, rx: 4, class: 'svg-crosshair-band' })
-        );
-        this.dynamicOverlaySvg.appendChild(
-          svgEl('rect', { x: c * 100 + 2, y: 2, width: 96, height: viewSize - 4, rx: 4, class: 'svg-crosshair-band' })
-        );
+        if (this.ctx.isComposite) {
+          for (const sg of this.ctx.subgrids) {
+            if (r >= sg.r0 && r < sg.r0 + 9 && c >= sg.c0 && c < sg.c0 + 9) {
+              this.dynamicOverlaySvg.appendChild(
+                svgEl('rect', {
+                  x: sg.c0 * 100 + 2,
+                  y: r * 100 + 2,
+                  width: 896,
+                  height: 96,
+                  rx: 4,
+                  class: 'svg-crosshair-band',
+                })
+              );
+              this.dynamicOverlaySvg.appendChild(
+                svgEl('rect', {
+                  x: c * 100 + 2,
+                  y: sg.r0 * 100 + 2,
+                  width: 96,
+                  height: 896,
+                  rx: 4,
+                  class: 'svg-crosshair-band',
+                })
+              );
+            }
+          }
+        } else {
+          this.dynamicOverlaySvg.appendChild(
+            svgEl('rect', { x: 2, y: r * 100 + 2, width: viewSize - 4, height: 96, rx: 4, class: 'svg-crosshair-band' })
+          );
+          this.dynamicOverlaySvg.appendChild(
+            svgEl('rect', { x: c * 100 + 2, y: 2, width: 96, height: viewSize - 4, rx: 4, class: 'svg-crosshair-band' })
+          );
+        }
       }
       this.dynamicOverlaySvg.appendChild(
         svgEl('rect', { x: c * 100 + 4, y: r * 100 + 4, width: 92, height: 92, rx: 6, class: 'svg-primary-focus-frame' })
@@ -1274,22 +1454,26 @@ export class BoardRenderer {
       activeHint,
       activeDrawTool,
       activeDrawColor,
+      panModeActive,
       paused,
     } = params;
 
     this.activeDrawTool = activeDrawTool;
     this.activeDrawColor = activeDrawColor;
+    this.panModeActive = Boolean(panModeActive);
     if (!activeDrawTool) this.pendingLinkStart = -1;
-    this.boardStageEl.classList.toggle('draw-mode-active', activeDrawTool !== null);
-    this.boardStageEl.classList.toggle('edge-wall-mode', activeDrawTool === 'edge-wall');
-
-    this.container.classList.toggle('hide-rulers', !showRulers);
-    this.container.classList.toggle('hide-margins', !showMarginNotes);
+    this.boardStageEl.classList.toggle('draw-mode-active', activeDrawTool !== null && !this.panModeActive);
+    this.boardStageEl.classList.toggle('edge-wall-mode', activeDrawTool === 'edge-wall' && !this.panModeActive);
 
     if (session.puzzle.id !== this.currentPuzzleId || !this.ctx) {
       this.rebuildStructure(session);
     }
     const ctx = this.ctx!;
+    const effectiveRulers = showRulers && !ctx.isComposite;
+    const effectiveMargins = showMarginNotes && !ctx.isComposite;
+    this.container.classList.toggle('hide-rulers', !effectiveRulers);
+    this.container.classList.toggle('hide-margins', !effectiveMargins);
+
     const {
       puzzle,
       values,
@@ -1303,10 +1487,11 @@ export class BoardRenderer {
       rightNotes,
     } = session;
     const n = puzzle.size;
+    const maxD = ctx.maxDigit;
 
     this.pauseCurtain.classList.toggle('visible', paused);
 
-    // Update Skyscraper live clue statuses
+    // Update Skyscraper or Sandwich live clue statuses
     if (puzzle.variant === 'skyscraper' && puzzle.constraints.skyscraper) {
       const statuses = evaluateAllSkyscraperClues(values, puzzle.constraints.skyscraper, n);
       const showErr = errorCheckMode !== 'off';
@@ -1320,45 +1505,58 @@ export class BoardRenderer {
       applyStatus(this.skyBottomEls, statuses.bottom);
       applyStatus(this.skyLeftEls, statuses.left);
       applyStatus(this.skyRightEls, statuses.right);
+    } else if (puzzle.variant === 'sandwich' && puzzle.constraints.sandwich) {
+      const statuses = evaluateAllSandwichClues(values, puzzle.constraints.sandwich, n);
+      const showErr = errorCheckMode !== 'off';
+      this.skyTopEls.forEach((el, idx) => {
+        el.classList.toggle('is-satisfied', statuses.top[idx] === 'satisfied');
+        el.classList.toggle('is-violated', showErr && statuses.top[idx] === 'violated');
+      });
+      this.skyLeftEls.forEach((el, idx) => {
+        el.classList.toggle('is-satisfied', statuses.left[idx] === 'satisfied');
+        el.classList.toggle('is-violated', showErr && statuses.left[idx] === 'violated');
+      });
     }
 
     this.renderQuickMarks(session);
     this.renderAnnotations(session);
 
     // Update ALL 4 Sides Editable Margin Note Boxes + per-box `×` + auto-eval `=N`
-    const updateMarginBox = (el: HTMLElement, txt: string, isFocused: boolean): void => {
-      el.classList.toggle('active', isFocused);
-      el.classList.toggle('has-value', txt.length > 0);
-      const textEl = el.children[0] as HTMLElement | undefined;
-      const evalEl = el.children[1] as HTMLElement | undefined;
-      if (textEl) textEl.textContent = txt;
-      const evalVal = evaluateMarginMath(txt);
-      if (evalEl) {
-        if (evalVal !== null) {
-          evalEl.textContent = `=${evalVal}`;
-          evalEl.classList.add('visible');
-        } else {
-          evalEl.textContent = '';
-          evalEl.classList.remove('visible');
+    if (!ctx.isComposite) {
+      const updateMarginBox = (el: HTMLElement, txt: string, isFocused: boolean): void => {
+        el.classList.toggle('active', isFocused);
+        el.classList.toggle('has-value', txt.length > 0);
+        const textEl = el.children[0] as HTMLElement | undefined;
+        const evalEl = el.children[1] as HTMLElement | undefined;
+        if (textEl) textEl.textContent = txt;
+        const evalVal = evaluateMarginMath(txt);
+        if (evalEl) {
+          if (evalVal !== null) {
+            evalEl.textContent = `=${evalVal}`;
+            evalEl.classList.add('visible');
+          } else {
+            evalEl.textContent = '';
+            evalEl.classList.remove('visible');
+          }
         }
-      }
-    };
+      };
 
-    this.topNoteEls.forEach((el, i) =>
-      updateMarginBox(el, topNotes[i] ?? '', !paused && activeMarginNote?.side === 'top' && activeMarginNote.index === i)
-    );
-    this.bottomNoteEls.forEach((el, i) =>
-      updateMarginBox(el, bottomNotes[i] ?? '', !paused && activeMarginNote?.side === 'bottom' && activeMarginNote.index === i)
-    );
-    this.leftNoteEls.forEach((el, i) =>
-      updateMarginBox(el, leftNotes[i] ?? '', !paused && activeMarginNote?.side === 'left' && activeMarginNote.index === i)
-    );
-    this.rightNoteEls.forEach((el, i) =>
-      updateMarginBox(el, rightNotes[i] ?? '', !paused && activeMarginNote?.side === 'right' && activeMarginNote.index === i)
-    );
+      this.topNoteEls.forEach((el, i) =>
+        updateMarginBox(el, topNotes[i] ?? '', !paused && activeMarginNote?.side === 'top' && activeMarginNote.index === i)
+      );
+      this.bottomNoteEls.forEach((el, i) =>
+        updateMarginBox(el, bottomNotes[i] ?? '', !paused && activeMarginNote?.side === 'bottom' && activeMarginNote.index === i)
+      );
+      this.leftNoteEls.forEach((el, i) =>
+        updateMarginBox(el, leftNotes[i] ?? '', !paused && activeMarginNote?.side === 'left' && activeMarginNote.index === i)
+      );
+      this.rightNoteEls.forEach((el, i) =>
+        updateMarginBox(el, rightNotes[i] ?? '', !paused && activeMarginNote?.side === 'right' && activeMarginNote.index === i)
+      );
+    }
 
     // Update optional coordinate rulers
-    if (showRulers) {
+    if (effectiveRulers) {
       const activeRows = new Set<number>();
       const activeCols = new Set<number>();
       if (!paused) {
@@ -1390,13 +1588,13 @@ export class BoardRenderer {
       this.cornerBtnEl.classList.toggle('has-multi', pinnedCells.size > 0);
     }
 
-    // Dynamic SVG Overlay (Pinned Contiguous Contour + Normal Focus Crosshair)
+    // Dynamic SVG Overlay
     this.renderDynamicOverlay(
       n,
       focusedCell,
       pinnedCells,
       batchTargetActive,
-      activeMarginNote,
+      effectiveMargins ? activeMarginNote : null,
       highlightPeers,
       paused
     );
@@ -1423,7 +1621,7 @@ export class BoardRenderer {
       const conflicts = findRuleConflicts(ctx, values);
       for (const c of conflicts) errorCells.add(c);
     } else if (errorCheckMode === 'solution') {
-      for (let i = 0; i < ctx.cellCount; i++) {
+      for (const i of ctx.activeIndices) {
         if (values[i] !== 0 && values[i] !== puzzle.solution[i]) {
           errorCells.add(i);
         }
@@ -1432,13 +1630,14 @@ export class BoardRenderer {
 
     const hintEvSet = new Set<number>(activeHint?.evidenceCells ?? []);
 
-    for (let i = 0; i < ctx.cellCount; i++) {
+    for (const i of ctx.activeIndices) {
       const el = this.cellEls[i];
       const val = values[i];
       const r = Math.floor(i / n);
       const c = i % n;
       const isGiven = puzzle.givens[i] !== 0;
       const isMarginLinked =
+        effectiveMargins &&
         activeMarginNote !== null &&
         (((activeMarginNote.side === 'left' || activeMarginNote.side === 'right') && r === activeMarginNote.index) ||
           ((activeMarginNote.side === 'top' || activeMarginNote.side === 'bottom') && c === activeMarginNote.index));
@@ -1450,7 +1649,9 @@ export class BoardRenderer {
         highlightPeers &&
         focusedCell >= 0 &&
         !isFocused &&
-        (r === selRow || c === selCol);
+        (ctx.isComposite
+          ? related.standardPeers.has(i) && (r === selRow || c === selCol)
+          : r === selRow || c === selCol);
       const isStdPeer = !isFocused && !isCrosshairAxis && related.standardPeers.has(i);
       const isVarPeer = !isFocused && related.variantPeers.has(i);
       const isSameVal = val > 0 && activeDigitSet.has(val);
@@ -1487,7 +1688,7 @@ export class BoardRenderer {
       const valEl = el.children[2] as HTMLElement;
 
       if (val > 0) {
-        valEl.textContent = String(val);
+        valEl.textContent = formatSymbol(val);
         cornerEl.innerHTML = '';
         centerEl.innerHTML = '';
       } else {
@@ -1496,12 +1697,12 @@ export class BoardRenderer {
         const cMask = centerNotes[i];
         if (cMask !== 0) {
           let html = '';
-          for (let d = 1; d <= n; d++) {
+          for (let d = 1; d <= maxD; d++) {
             const has = (cMask & (1 << d)) !== 0;
             const hit = has && activeDigitSet.has(d);
             const cCol = has ? candidateColors?.[`${i}:${d}`] ?? 0 : 0;
             const cls = `cn${hit ? ' hit' : ''}${cCol >= 1 && cCol <= 8 ? ` cc-${cCol}` : ''}`;
-            html += `<span class="${cls}">${has ? d : ''}</span>`;
+            html += `<span class="${cls}">${has ? formatSymbol(d) : ''}</span>`;
           }
           centerEl.innerHTML = html;
         } else if (centerEl.innerHTML !== '') {
@@ -1511,14 +1712,14 @@ export class BoardRenderer {
         const sMask = cornerNotes[i];
         if (sMask !== 0) {
           const digits: number[] = [];
-          for (let d = 1; d <= n; d++) {
+          for (let d = 1; d <= maxD; d++) {
             if (sMask & (1 << d)) digits.push(d);
           }
           cornerEl.innerHTML = digits
             .map((d) => {
               const hit = activeDigitSet.has(d);
               const cCol = candidateColors?.[`${i}:${d}`] ?? 0;
-              return `<span class="sn${hit ? ' hit' : ''}${cCol >= 1 && cCol <= 8 ? ` cc-${cCol}` : ''}">${d}</span>`;
+              return `<span class="sn${hit ? ' hit' : ''}${cCol >= 1 && cCol <= 8 ? ` cc-${cCol}` : ''}">${formatSymbol(d)}</span>`;
             })
             .join('');
         } else if (cornerEl.innerHTML !== '') {

@@ -1,5 +1,12 @@
 import type { ErrorCheckMode, GameSession, RecordEntry, ThemeId } from '../core/types.ts';
-import { APP_AUTHOR, APP_VERSION, DIFFICULTY_MAP, VARIANT_MAP } from '../core/variants.ts';
+import {
+  APP_AUTHOR,
+  APP_VERSION,
+  DIFFICULTY_MAP,
+  formatSymbol,
+  getSubgridsForVariant,
+  VARIANT_MAP,
+} from '../core/variants.ts';
 import { getWindokuWindowIndex } from '../core/solver.ts';
 
 interface PosterPalette {
@@ -310,71 +317,108 @@ export function renderVictoryPosterDataUrl(
     }
   }
 
-  // Thin grid lines
-  ctx.strokeStyle = p.gridThin;
-  ctx.lineWidth = 1;
-  for (let k = 1; k < n; k++) {
-    ctx.beginPath();
-    ctx.moveTo(boardX + k * cellPx, boardY);
-    ctx.lineTo(boardX + k * cellPx, boardY + boardSize);
-    ctx.stroke();
+  // Thin grid lines & thick borders (handles 4x4, 6x6, 9x9, 12x12, Twin 15x15, Samurai 21x21)
+  const active = puzzle.activeCells;
+  const subgrids = puzzle.subgrids;
 
-    ctx.beginPath();
-    ctx.moveTo(boardX, boardY + k * cellPx);
-    ctx.lineTo(boardX + boardSize, boardY + k * cellPx);
-    ctx.stroke();
-  }
-
-  // Thick borders (standard boxes or jigsaw regions)
-  ctx.strokeStyle = p.gridThick;
-  ctx.lineWidth = 2.6;
-  ctx.strokeRect(boardX, boardY, boardSize, boardSize);
-  if (puzzle.variant === 'jigsaw' && puzzle.constraints.jigsawRegions) {
-    const reg = puzzle.constraints.jigsawRegions;
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        const cur = reg[r * n + c];
-        if (c + 1 < n && reg[r * n + c + 1] !== cur) {
-          ctx.beginPath();
-          ctx.moveTo(boardX + (c + 1) * cellPx, boardY + r * cellPx);
-          ctx.lineTo(boardX + (c + 1) * cellPx, boardY + (r + 1) * cellPx);
-          ctx.stroke();
-        }
-        if (r + 1 < n && reg[(r + 1) * n + c] !== cur) {
-          ctx.beginPath();
-          ctx.moveTo(boardX + c * cellPx, boardY + (r + 1) * cellPx);
-          ctx.lineTo(boardX + (c + 1) * cellPx, boardY + (r + 1) * cellPx);
-          ctx.stroke();
-        }
+  if (subgrids && subgrids.length > 0) {
+    for (const sg of subgrids) {
+      const sx = boardX + sg.c0 * cellPx;
+      const sy = boardY + sg.r0 * cellPx;
+      const sw = 9 * cellPx;
+      ctx.strokeStyle = p.gridThin;
+      ctx.lineWidth = 0.8;
+      for (let k = 1; k < 9; k++) {
+        ctx.beginPath();
+        ctx.moveTo(sx + k * cellPx, sy);
+        ctx.lineTo(sx + k * cellPx, sy + sw);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + k * cellPx);
+        ctx.lineTo(sx + sw, sy + k * cellPx);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = p.gridThick;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx, sy, sw, sw);
+      for (let k = 3; k < 9; k += 3) {
+        ctx.beginPath();
+        ctx.moveTo(sx + k * cellPx, sy);
+        ctx.lineTo(sx + k * cellPx, sy + sw);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + k * cellPx);
+        ctx.lineTo(sx + sw, sy + k * cellPx);
+        ctx.stroke();
       }
     }
   } else {
-    for (let c = puzzle.boxCols; c < n; c += puzzle.boxCols) {
+    ctx.strokeStyle = p.gridThin;
+    ctx.lineWidth = 1;
+    for (let k = 1; k < n; k++) {
       ctx.beginPath();
-      ctx.moveTo(boardX + c * cellPx, boardY);
-      ctx.lineTo(boardX + c * cellPx, boardY + boardSize);
+      ctx.moveTo(boardX + k * cellPx, boardY);
+      ctx.lineTo(boardX + k * cellPx, boardY + boardSize);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(boardX, boardY + k * cellPx);
+      ctx.lineTo(boardX + boardSize, boardY + k * cellPx);
       ctx.stroke();
     }
-    for (let r = puzzle.boxRows; r < n; r += puzzle.boxRows) {
-      ctx.beginPath();
-      ctx.moveTo(boardX, boardY + r * cellPx);
-      ctx.lineTo(boardX + boardSize, boardY + r * cellPx);
-      ctx.stroke();
+
+    ctx.strokeStyle = p.gridThick;
+    ctx.lineWidth = 2.6;
+    ctx.strokeRect(boardX, boardY, boardSize, boardSize);
+    if (puzzle.variant === 'jigsaw' && puzzle.constraints.jigsawRegions) {
+      const reg = puzzle.constraints.jigsawRegions;
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          const cur = reg[r * n + c];
+          if (c + 1 < n && reg[r * n + c + 1] !== cur) {
+            ctx.beginPath();
+            ctx.moveTo(boardX + (c + 1) * cellPx, boardY + r * cellPx);
+            ctx.lineTo(boardX + (c + 1) * cellPx, boardY + (r + 1) * cellPx);
+            ctx.stroke();
+          }
+          if (r + 1 < n && reg[(r + 1) * n + c] !== cur) {
+            ctx.beginPath();
+            ctx.moveTo(boardX + c * cellPx, boardY + (r + 1) * cellPx);
+            ctx.lineTo(boardX + (c + 1) * cellPx, boardY + (r + 1) * cellPx);
+            ctx.stroke();
+          }
+        }
+      }
+    } else {
+      for (let c = puzzle.boxCols; c < n; c += puzzle.boxCols) {
+        ctx.beginPath();
+        ctx.moveTo(boardX + c * cellPx, boardY);
+        ctx.lineTo(boardX + c * cellPx, boardY + boardSize);
+        ctx.stroke();
+      }
+      for (let r = puzzle.boxRows; r < n; r += puzzle.boxRows) {
+        ctx.beginPath();
+        ctx.moveTo(boardX, boardY + r * cellPx);
+        ctx.lineTo(boardX + boardSize, boardY + r * cellPx);
+        ctx.stroke();
+      }
     }
   }
 
-  // Digits
+  // Digits / Symbols
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const fontSize = n === 6 ? 34 : 24;
+  const fontSize = Math.max(10, Math.round(cellPx * 0.56));
   for (let i = 0; i < n * n; i++) {
+    if (active && !active[i]) continue;
     const val = session.values[i] || puzzle.solution[i];
+    if (!val) continue;
     const r = Math.floor(i / n);
     const c = i % n;
     const isGiven = puzzle.givens[i] !== 0;
     ctx.fillStyle = isGiven ? p.givenInk : p.userInk;
     ctx.font = `${isGiven ? 700 : 600} ${fontSize}px "JetBrains Mono", "Segoe UI", sans-serif`;
-    ctx.fillText(String(val), boardX + (c + 0.5) * cellPx, boardY + (r + 0.5) * cellPx + 1);
+    ctx.fillText(formatSymbol(val), boardX + (c + 0.5) * cellPx, boardY + (r + 0.5) * cellPx + 1);
   }
 
   return canvas.toDataURL('image/png');
@@ -516,43 +560,78 @@ export function renderRecordPosterDataUrl(record: RecordEntry, theme: ThemeId): 
   ) {
     const n = record.boardSnap.size;
     const cellPx = boardSize / n;
-    const boxRows = n === 6 ? 2 : 3;
-    const boxCols = 3;
+    const subgrids = getSubgridsForVariant(record.variant);
+    const boxRows = vMeta.boxRows;
+    const boxCols = vMeta.boxCols;
 
-    ctx.strokeStyle = p.gridThin;
-    ctx.lineWidth = 1;
-    for (let k = 1; k < n; k++) {
-      ctx.beginPath();
-      ctx.moveTo(boardX + k * cellPx, boardY);
-      ctx.lineTo(boardX + k * cellPx, boardY + boardSize);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(boardX, boardY + k * cellPx);
-      ctx.lineTo(boardX + boardSize, boardY + k * cellPx);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = p.gridThick;
-    ctx.lineWidth = 2.6;
-    ctx.strokeRect(boardX, boardY, boardSize, boardSize);
-    for (let c = boxCols; c < n; c += boxCols) {
-      ctx.beginPath();
-      ctx.moveTo(boardX + c * cellPx, boardY);
-      ctx.lineTo(boardX + c * cellPx, boardY + boardSize);
-      ctx.stroke();
-    }
-    for (let r = boxRows; r < n; r += boxRows) {
-      ctx.beginPath();
-      ctx.moveTo(boardX, boardY + r * cellPx);
-      ctx.lineTo(boardX + boardSize, boardY + r * cellPx);
-      ctx.stroke();
+    if (subgrids && subgrids.length > 0) {
+      for (const sg of subgrids) {
+        const sx = boardX + sg.c0 * cellPx;
+        const sy = boardY + sg.r0 * cellPx;
+        const sw = 9 * cellPx;
+        ctx.strokeStyle = p.gridThin;
+        ctx.lineWidth = 0.8;
+        for (let k = 1; k < 9; k++) {
+          ctx.beginPath();
+          ctx.moveTo(sx + k * cellPx, sy);
+          ctx.lineTo(sx + k * cellPx, sy + sw);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + k * cellPx);
+          ctx.lineTo(sx + sw, sy + k * cellPx);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = p.gridThick;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx, sy, sw, sw);
+        for (let k = 3; k < 9; k += 3) {
+          ctx.beginPath();
+          ctx.moveTo(sx + k * cellPx, sy);
+          ctx.lineTo(sx + k * cellPx, sy + sw);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + k * cellPx);
+          ctx.lineTo(sx + sw, sy + k * cellPx);
+          ctx.stroke();
+        }
+      }
+    } else {
+      ctx.strokeStyle = p.gridThin;
+      ctx.lineWidth = 1;
+      for (let k = 1; k < n; k++) {
+        ctx.beginPath();
+        ctx.moveTo(boardX + k * cellPx, boardY);
+        ctx.lineTo(boardX + k * cellPx, boardY + boardSize);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(boardX, boardY + k * cellPx);
+        ctx.lineTo(boardX + boardSize, boardY + k * cellPx);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = p.gridThick;
+      ctx.lineWidth = 2.6;
+      ctx.strokeRect(boardX, boardY, boardSize, boardSize);
+      for (let c = boxCols; c < n; c += boxCols) {
+        ctx.beginPath();
+        ctx.moveTo(boardX + c * cellPx, boardY);
+        ctx.lineTo(boardX + c * cellPx, boardY + boardSize);
+        ctx.stroke();
+      }
+      for (let r = boxRows; r < n; r += boxRows) {
+        ctx.beginPath();
+        ctx.moveTo(boardX, boardY + r * cellPx);
+        ctx.lineTo(boardX + boardSize, boardY + r * cellPx);
+        ctx.stroke();
+      }
     }
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontSize = n === 6 ? 34 : 24;
+    const fontSize = Math.max(10, Math.round(cellPx * 0.56));
     for (let i = 0; i < n * n; i++) {
       const ch = record.boardSnap.solution[i];
-      const isGiven = record.boardSnap.givens[i] !== '0';
+      if (!ch || ch === '0' || ch === '.') continue;
+      const isGiven = record.boardSnap.givens[i] !== '0' && record.boardSnap.givens[i] !== '.';
       const r = Math.floor(i / n);
       const c = i % n;
       ctx.fillStyle = isGiven ? p.givenInk : p.userInk;

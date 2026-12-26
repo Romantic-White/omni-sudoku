@@ -6,13 +6,16 @@ import type {
   KropkiDot,
   PuzzleConstraints,
   PuzzleData,
+  SandwichClues,
   SkyscraperClues,
+  SubgridSpec,
   VariantId,
 } from './types.ts';
 import { createRng, type Rng } from './prng.ts';
-import { VARIANT_MAP } from './variants.ts';
+import { buildActiveMask, getSubgridsForVariant, VARIANT_MAP } from './variants.ts';
 import {
   compileContext,
+  computeSandwichSum,
   countVisibleSkyscrapers,
   solveWithContext,
   type CompiledContext,
@@ -26,19 +29,25 @@ import {
 
 /** Target minimum remaining givens by variant & difficulty */
 const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
-  classic:    { beginner: 42, intermediate: 34, expert: 28, master: 24 },
-  mini6:      { beginner: 20, intermediate: 16, expert: 13, master: 10 },
-  diagonal:   { beginner: 38, intermediate: 30, expert: 24, master: 20 },
-  killer:     { beginner: 28, intermediate: 18, expert: 8,  master: 0  },
-  jigsaw:     { beginner: 40, intermediate: 32, expert: 26, master: 22 },
-  windoku:    { beginner: 36, intermediate: 28, expert: 22, master: 18 },
-  oddeven:    { beginner: 38, intermediate: 30, expert: 24, master: 19 },
-  kropki:     { beginner: 36, intermediate: 28, expert: 22, master: 17 },
-  thermo:     { beginner: 36, intermediate: 28, expert: 22, master: 16 },
-  arrow:      { beginner: 36, intermediate: 28, expert: 22, master: 16 },
-  greater:    { beginner: 36, intermediate: 28, expert: 22, master: 16 },
-  antiknight: { beginner: 34, intermediate: 26, expert: 20, master: 16 },
-  skyscraper: { beginner: 34, intermediate: 24, expert: 15, master: 6  },
+  mini4:      { beginner: 10,  intermediate: 8,   expert: 6,   master: 4   },
+  mini6:      { beginner: 20,  intermediate: 16,  expert: 13,  master: 10  },
+  mega12:     { beginner: 84,  intermediate: 72,  expert: 60,  master: 50  },
+  twin:       { beginner: 82,  intermediate: 68,  expert: 56,  master: 46  },
+  samurai:    { beginner: 195, intermediate: 162, expert: 138, master: 118 },
+  classic:    { beginner: 42,  intermediate: 34,  expert: 28,  master: 24  },
+  diagonal:   { beginner: 38,  intermediate: 30,  expert: 24,  master: 20  },
+  jigsaw:     { beginner: 40,  intermediate: 32,  expert: 26,  master: 22  },
+  windoku:    { beginner: 36,  intermediate: 28,  expert: 22,  master: 18  },
+  disjoint:   { beginner: 34,  intermediate: 27,  expert: 21,  master: 17  },
+  antiknight: { beginner: 34,  intermediate: 26,  expert: 20,  master: 16  },
+  killer:     { beginner: 28,  intermediate: 18,  expert: 8,   master: 0   },
+  skyscraper: { beginner: 34,  intermediate: 24,  expert: 15,  master: 6   },
+  sandwich:   { beginner: 34,  intermediate: 25,  expert: 17,  master: 10  },
+  thermo:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  arrow:      { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  kropki:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
+  oddeven:    { beginner: 38,  intermediate: 30,  expert: 24,  master: 19  },
+  greater:    { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
 };
 
 /** Apply one of 8 D4 dihedral symmetries to a size x size grid */
@@ -61,19 +70,18 @@ function applyD4(grid: readonly number[], size: number, sym: number): number[] {
   return out;
 }
 
-/** Relabel digits 1..size by a random permutation */
-function permuteDigits(grid: readonly number[], size: number, rng: Rng): number[] {
-  const map = Array.from({ length: size }, (_, i) => i + 1);
+/** Relabel digits 1..maxDigit by a random permutation */
+function permuteDigits(grid: readonly number[], maxDigit: number, rng: Rng): number[] {
+  const map = Array.from({ length: maxDigit }, (_, i) => i + 1);
   rng.shuffle(map);
   return grid.map((v) => (v === 0 ? 0 : map[v - 1]));
 }
 
-/** Generate a fresh random completed classic 9x9 or mini 6x6 board in < 1ms */
-function generateBaseLatinBoard(size: 6 | 9, rng: Rng): number[] {
-  const variant: VariantId = size === 6 ? 'mini6' : 'classic';
+/** Generate a fresh random completed 4x4, 6x6, or 9x9 board in < 1ms */
+function generateBaseLatinBoard(size: 4 | 6 | 9, rng: Rng): number[] {
+  const variant: VariantId = size === 4 ? 'mini4' : size === 6 ? 'mini6' : 'classic';
   const ctx = compileContext(variant, size, {});
   const empty = new Array<number>(size * size).fill(0);
-  // Seed first row randomly for instant diversity
   const row0 = Array.from({ length: size }, (_, i) => i + 1);
   rng.shuffle(row0);
   for (let c = 0; c < size; c++) empty[c] = row0[c];
@@ -84,13 +92,133 @@ function generateBaseLatinBoard(size: 6 | 9, rng: Rng): number[] {
     captureSolution: true,
   });
   if (res.solution) return res.solution;
-  // Deterministic fallback
   const fallback = solveWithContext(ctx, new Array<number>(size * size).fill(0), {
     limit: 1,
     maxNodes: 50000,
     captureSolution: true,
   });
   return fallback.solution!;
+}
+
+/**
+ * Generate a rich random valid 12x12 (3x4 boxes) Latin solution in < 0.1ms via
+ * structural band/stack/row/col/symbol permutations.
+ */
+function generateMega12Solution(rng: Rng): number[] {
+  const base = new Array<number>(144);
+  for (let r = 0; r < 12; r++) {
+    const shift = Math.floor(r / 3) + (r % 3) * 4;
+    for (let c = 0; c < 12; c++) {
+      base[r * 12 + c] = ((shift + c) % 12) + 1;
+    }
+  }
+  // Permute 4 bands of 3 rows and rows within each band
+  const bands = [0, 1, 2, 3];
+  rng.shuffle(bands);
+  const rowOrder: number[] = [];
+  for (const b of bands) {
+    const inner = [0, 1, 2];
+    rng.shuffle(inner);
+    for (const dr of inner) rowOrder.push(b * 3 + dr);
+  }
+  // Permute 3 stacks of 4 cols and cols within each stack
+  const stacks = [0, 1, 2];
+  rng.shuffle(stacks);
+  const colOrder: number[] = [];
+  for (const s of stacks) {
+    const inner = [0, 1, 2, 3];
+    rng.shuffle(inner);
+    for (const dc of inner) colOrder.push(s * 4 + dc);
+  }
+  const sym = Array.from({ length: 12 }, (_, i) => i + 1);
+  rng.shuffle(sym);
+
+  const out = new Array<number>(144);
+  for (let r = 0; r < 12; r++) {
+    for (let c = 0; c < 12; c++) {
+      out[r * 12 + c] = sym[base[rowOrder[r] * 12 + colOrder[c]] - 1];
+    }
+  }
+  return out;
+}
+
+/**
+ * Generate a valid 9x9 Disjoint Groups solution in < 0.5ms.
+ * Uses randomized MRV solver with an algebraic fallback guaranteed to satisfy all 4 unit families.
+ */
+function generateDisjointSolution(rng: Rng): number[] {
+  const ctx = compileContext('disjoint', 9, {});
+  const seed = new Array<number>(81).fill(0);
+  const row0 = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  rng.shuffle(row0);
+  for (let c = 0; c < 9; c++) seed[c] = row0[c];
+  const res = solveWithContext(ctx, seed, {
+    limit: 1,
+    maxNodes: 25000,
+    rng,
+    captureSolution: true,
+  });
+  if (res.solution) return res.solution;
+
+  // Closed-form algebraic fallback: val = (3*dr + dc + br + 3*bc) % 9 + 1
+  const out = new Array<number>(81);
+  const bandPerm = [0, 1, 2];
+  const stackPerm = [0, 1, 2];
+  rng.shuffle(bandPerm);
+  rng.shuffle(stackPerm);
+  for (let r = 0; r < 9; r++) {
+    const br = bandPerm[Math.floor(r / 3)];
+    const dr = r % 3;
+    for (let c = 0; c < 9; c++) {
+      const bc = stackPerm[Math.floor(c / 3)];
+      const dc = c % 3;
+      out[r * 9 + c] = ((3 * dr + dc + br + 3 * bc) % 9) + 1;
+    }
+  }
+  return permuteDigits(applyD4(out, 9, rng.int(0, 8)), 9, rng);
+}
+
+/**
+ * Generate a complete composite multi-grid solution (Twin 15x15 or Samurai 21x21) in < 3ms!
+ * Generates subgrid 0 first, then solves each attached 9x9 subgrid constrained by its shared 3x3 box.
+ */
+function generateCompositeSolution(size: 15 | 21, subgrids: SubgridSpec[], rng: Rng): number[] {
+  const classicCtx = compileContext('classic', 9, {});
+  const full = new Array<number>(size * size).fill(0);
+
+  // Subgrid 0 (top-left for twin; center for samurai)
+  const firstSol = generateBaseLatinBoard(9, rng);
+  const sg0 = subgrids[0];
+  for (let dr = 0; dr < 9; dr++) {
+    for (let dc = 0; dc < 9; dc++) {
+      full[(sg0.r0 + dr) * size + (sg0.c0 + dc)] = firstSol[dr * 9 + dc];
+    }
+  }
+
+  // Fill every subsequent subgrid constrained by any overlapping cells already placed in `full`
+  for (let s = 1; s < subgrids.length; s++) {
+    const sg = subgrids[s];
+    const subInit = new Array<number>(81).fill(0);
+    for (let dr = 0; dr < 9; dr++) {
+      for (let dc = 0; dc < 9; dc++) {
+        subInit[dr * 9 + dc] = full[(sg.r0 + dr) * size + (sg.c0 + dc)];
+      }
+    }
+    const res = solveWithContext(classicCtx, subInit, {
+      limit: 1,
+      maxNodes: 40000,
+      rng,
+      captureSolution: true,
+    });
+    const subSol = res.solution!;
+    for (let dr = 0; dr < 9; dr++) {
+      for (let dc = 0; dc < 9; dc++) {
+        full[(sg.r0 + dr) * size + (sg.c0 + dc)] = subSol[dr * 9 + dc];
+      }
+    }
+  }
+
+  return full;
 }
 
 /** Partition a completed 9x9 board into connected 2..4 cell killer cages with unique digits per cage */
@@ -142,7 +270,6 @@ function extractKillerCages(solution: readonly number[], rng: Rng): KillerCage[]
     cages.push({ id: cageId, cells, sum });
   }
 
-  // Merge isolated 1-cell cages into an adjacent small cage (<= 3 cells) if digit doesn't collide
   for (let i = cages.length - 1; i >= 0; i--) {
     const cage = cages[i];
     if (cage.cells.length !== 1) continue;
@@ -150,7 +277,6 @@ function extractKillerCages(solution: readonly number[], rng: Rng): KillerCage[]
     const val = solution[cell];
     const r = Math.floor(cell / 9);
     const c = cell % 9;
-    let merged = false;
     for (const [dr, dc] of dirs) {
       const nr = r + dr;
       const nc = c + dc;
@@ -165,24 +291,15 @@ function extractKillerCages(solution: readonly number[], rng: Rng): KillerCage[]
         target.sum += val;
         assigned[cell] = otherId;
         cages[i] = { id: -1, cells: [], sum: 0 };
-        merged = true;
         break;
       }
     }
-    if (merged) {
-      // Cleaned up below
-    }
   }
 
-  // Re-index non-empty cages cleanly
   const finalCages: KillerCage[] = [];
   for (const c of cages) {
     if (c.cells.length > 0) {
-      finalCages.push({
-        id: finalCages.length,
-        cells: c.cells,
-        sum: c.sum,
-      });
+      finalCages.push({ id: finalCages.length, cells: c.cells, sum: c.sum });
     }
   }
   return finalCages;
@@ -193,7 +310,7 @@ function extractOddEven(solution: readonly number[], rng: Rng): number[] {
   const marks = new Array<number>(81).fill(0);
   const indices = Array.from({ length: 81 }, (_, i) => i);
   rng.shuffle(indices);
-  const count = 36 + rng.int(0, 8); // 36..43 marked cells
+  const count = 36 + rng.int(0, 8);
   for (let i = 0; i < count; i++) {
     const cell = indices[i];
     marks[cell] = solution[cell] % 2 === 1 ? 1 : 2;
@@ -219,7 +336,6 @@ function extractKropkiDots(solution: readonly number[], rng: Rng): KropkiDot[] {
         const isBlack = va === vb * 2 || vb === va * 2;
         const isWhite = Math.abs(va - vb) === 1;
         if (isBlack && isWhite) {
-          // 1-2 pair: prefer black slightly so black dots are abundant
           if (rng.next() < 0.65) blacks.push({ a, b, kind: 'black' });
           else whites.push({ a, b, kind: 'white' });
         } else if (isBlack) {
@@ -233,9 +349,7 @@ function extractKropkiDots(solution: readonly number[], rng: Rng): KropkiDot[] {
 
   rng.shuffle(blacks);
   rng.shuffle(whites);
-  const selectedBlacks = blacks.slice(0, Math.min(blacks.length, 14));
-  const selectedWhites = whites.slice(0, Math.min(whites.length, 18));
-  return [...selectedBlacks, ...selectedWhites];
+  return [...blacks.slice(0, Math.min(blacks.length, 14)), ...whites.slice(0, Math.min(whites.length, 18))];
 }
 
 /** Extract non-overlapping strictly-increasing thermometers (length 3..5) */
@@ -249,7 +363,6 @@ function extractThermos(solution: readonly number[], rng: Rng): number[][] {
     [0, 1],
   ];
 
-  // Candidate bulb cells sorted slightly preferring low digits (1..4)
   const starts = Array.from({ length: 81 }, (_, i) => i).filter((i) => solution[i] <= 5);
   rng.shuffle(starts);
   starts.sort((a, b) => solution[a] - solution[b] + (rng.next() - 0.5) * 2);
@@ -278,7 +391,6 @@ function extractThermos(solution: readonly number[], rng: Rng): number[][] {
         }
       }
       if (nexts.length === 0) break;
-      // Prefer smallest strictly larger step so we can keep extending
       nexts.sort((a, b) => solution[a] - solution[b]);
       const pick = nexts.length > 1 && rng.next() < 0.35 ? nexts[1] : nexts[0];
       path.push(pick);
@@ -305,7 +417,6 @@ function extractArrows(solution: readonly number[], rng: Rng): ArrowSpec[] {
     [0, 1],
   ];
 
-  // Bulbs should be >= 4 (so 2..4 positive digits can sum to them)
   const bulbs = Array.from({ length: 81 }, (_, i) => i).filter((i) => solution[i] >= 4);
   rng.shuffle(bulbs);
   bulbs.sort((a, b) => solution[b] - solution[a] + (rng.next() - 0.5) * 3);
@@ -315,7 +426,6 @@ function extractArrows(solution: readonly number[], rng: Rng): ArrowSpec[] {
     if (used[bulb]) continue;
     const target = solution[bulb];
 
-    // Bounded DFS from bulb for orthogonal stem path of length 2..4 summing to target
     const visited = new Set<number>([bulb]);
     const stem: number[] = [];
 
@@ -351,7 +461,6 @@ function extractArrows(solution: readonly number[], rng: Rng): ArrowSpec[] {
     };
 
     const foundStem = dfs(bulb, 0);
-
     if (foundStem) {
       used[bulb] = 1;
       for (const sc of foundStem) used[sc] = 1;
@@ -379,7 +488,6 @@ function extractGreaterSigns(solution: readonly number[], rng: Rng): GreaterSign
     }
   }
   rng.shuffle(allEdges);
-  // Pick ~38 edges while limiting any single cell to at most 2 signs for clean readability
   const degree = new Uint8Array(81);
   const picked: GreaterSign[] = [];
   for (const edge of allEdges) {
@@ -417,8 +525,6 @@ function extractSkyscraperClues(
     bottom[c] = countVisibleSkyscrapers(buf);
   }
 
-  // Keep rich set of clues: Master keeps almost all clues so fewer inside givens stay unique & crisp;
-  // Beginner/Intermediate hide ~8-10 clues for visual breathing room
   const hideCount =
     difficulty === 'master' ? 4 : difficulty === 'expert' ? 6 : difficulty === 'intermediate' ? 8 : 10;
   const slots: Array<{ arr: number[]; idx: number; val: number }> = [];
@@ -429,7 +535,6 @@ function extractSkyscraperClues(
     slots.push({ arr: right, idx: i, val: right[i] });
   }
   rng.shuffle(slots);
-  // Prefer hiding neutral mid clues (2 or 3) over iconic 1 / 5+ clues
   slots.sort((a, b) => {
     const score = (v: number) => (v === 2 || v === 3 ? 0 : 1);
     return score(a.val) - score(b.val);
@@ -441,6 +546,41 @@ function extractSkyscraperClues(
   return { top, bottom, left, right };
 }
 
+/** Extract Sandwich top & left between-1-and-9 sums (-1 = hidden, 0..35 = exact clue) */
+function extractSandwichClues(
+  solution: readonly number[],
+  difficulty: Difficulty,
+  rng: Rng
+): SandwichClues {
+  const top = new Array<number>(9).fill(-1);
+  const left = new Array<number>(9).fill(-1);
+  const buf = new Array<number>(9);
+
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) buf[c] = solution[r * 9 + c];
+    left[r] = computeSandwichSum(buf);
+  }
+  for (let c = 0; c < 9; c++) {
+    for (let r = 0; r < 9; r++) buf[r] = solution[r * 9 + c];
+    top[c] = computeSandwichSum(buf);
+  }
+
+  const hideCount = difficulty === 'master' ? 0 : difficulty === 'expert' ? 2 : 3;
+  if (hideCount > 0) {
+    const slots: Array<{ arr: number[]; idx: number }> = [];
+    for (let i = 0; i < 9; i++) {
+      slots.push({ arr: top, idx: i });
+      slots.push({ arr: left, idx: i });
+    }
+    rng.shuffle(slots);
+    for (let i = 0; i < hideCount; i++) {
+      slots[i].arr[slots[i].idx] = -1;
+    }
+  }
+
+  return { top, left };
+}
+
 function carveClues(
   ctx: CompiledContext,
   solution: readonly number[],
@@ -449,27 +589,62 @@ function carveClues(
   timeBudgetMs: number = 85
 ): number[] {
   const puzzle = solution.slice();
-  const cellCount = ctx.cellCount;
-  const order = Array.from({ length: cellCount }, (_, i) => i);
+  const order = ctx.activeIndices.slice();
   rng.shuffle(order);
 
-  let remaining = cellCount;
+  let remaining = order.length;
   const startTime = performance.now();
+  const nodeLimit =
+    ctx.variant === 'sandwich'
+      ? 2200
+      : ctx.variant === 'skyscraper'
+        ? 3000
+        : ctx.variant === 'samurai' || ctx.variant === 'mega12'
+          ? 4500
+          : 6000;
 
-  for (let i = 0; i < order.length; i++) {
+  // For large boards (Samurai / Twin / Mega12), try small 2-cell pairs early for blazing speed!
+  const allowBatch = ctx.activeIndices.length >= 140;
+  let i = 0;
+
+  while (i < order.length) {
     if (remaining <= targetGivens) break;
     if (i > 0 && performance.now() - startTime > timeBudgetMs) {
       break;
     }
 
-    const idx = order[i];
+    if (allowBatch && remaining - targetGivens >= 6 && i + 1 < order.length) {
+      const a = order[i];
+      const b = order[i + 1];
+      const sa = puzzle[a];
+      const sb = puzzle[b];
+      puzzle[a] = 0;
+      puzzle[b] = 0;
+      const res = solveWithContext(ctx, puzzle, { limit: 2, maxNodes: nodeLimit });
+      if (!res.aborted && res.count === 1) {
+        remaining -= 2;
+        i += 2;
+        continue;
+      }
+      // Fallback: restore b, test a alone
+      puzzle[b] = sb;
+      const resA = solveWithContext(ctx, puzzle, { limit: 2, maxNodes: nodeLimit });
+      if (!resA.aborted && resA.count === 1) {
+        remaining--;
+      } else {
+        puzzle[a] = sa;
+      }
+      i += 1;
+      continue;
+    }
+
+    const idx = order[i++];
     const saved = puzzle[idx];
     puzzle[idx] = 0;
 
-    // Fast node budget per removal check so generation never stalls
     const res = solveWithContext(ctx, puzzle, {
       limit: 2,
-      maxNodes: ctx.variant === 'skyscraper' ? 3500 : 6000,
+      maxNodes: nodeLimit,
     });
 
     if (!res.aborted && res.count === 1) {
@@ -489,7 +664,10 @@ export function generatePuzzle(
 ): PuzzleData {
   const meta = VARIANT_MAP[variant];
   const size = meta.size;
+  const maxDigit = meta.maxDigit;
   const rng = createRng(options?.seed);
+  const subgrids = getSubgridsForVariant(variant);
+  const activeCells = buildActiveMask(size, subgrids);
 
   let solution: number[];
   const constraints: PuzzleConstraints = {};
@@ -511,8 +689,16 @@ export function generatePuzzle(
     const base = rng.pick(ANTIKNIGHT_SEEDS);
     const sym = rng.int(0, 8);
     solution = permuteDigits(applyD4(base, 9, sym), 9, rng);
+  } else if (variant === 'disjoint') {
+    solution = generateDisjointSolution(rng);
+  } else if (variant === 'mega12') {
+    solution = generateMega12Solution(rng);
+  } else if (variant === 'twin' && subgrids) {
+    solution = generateCompositeSolution(15, subgrids, rng);
+  } else if (variant === 'samurai' && subgrids) {
+    solution = generateCompositeSolution(21, subgrids, rng);
   } else {
-    solution = generateBaseLatinBoard(size, rng);
+    solution = generateBaseLatinBoard(size as 4 | 6 | 9, rng);
     if (variant === 'killer') {
       constraints.killerCages = extractKillerCages(solution, rng);
     } else if (variant === 'oddeven') {
@@ -527,12 +713,16 @@ export function generatePuzzle(
       constraints.greaterSigns = extractGreaterSigns(solution, rng);
     } else if (variant === 'skyscraper') {
       constraints.skyscraper = extractSkyscraperClues(solution, difficulty, rng);
+    } else if (variant === 'sandwich') {
+      constraints.sandwich = extractSandwichClues(solution, difficulty, rng);
     }
   }
 
   const ctx = compileContext(variant, size, constraints);
   const targetGivens = TARGET_GIVENS[variant][difficulty];
-  const givens = carveClues(ctx, solution, targetGivens, rng, 85);
+  const budgetMs =
+    variant === 'samurai' ? 95 : variant === 'sandwich' || variant === 'skyscraper' ? 75 : 85;
+  const givens = carveClues(ctx, solution, targetGivens, rng, budgetMs);
 
   const idSuffix = Math.floor(rng.next() * 1e9).toString(36);
   return {
@@ -540,8 +730,11 @@ export function generatePuzzle(
     variant,
     difficulty,
     size,
+    maxDigit,
     boxRows: meta.boxRows,
     boxCols: meta.boxCols,
+    activeCells,
+    subgrids,
     givens,
     solution,
     constraints,

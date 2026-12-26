@@ -91,7 +91,9 @@ const VALID_MARK_SYMBOLS = new Set<string>([
   'star',
 ]);
 
-function sanitizeMarginNotes(raw: unknown, size: 6 | 9): string[] {
+const VALID_GRID_SIZES = new Set<number>([4, 6, 9, 12, 15, 21]);
+
+function sanitizeMarginNotes(raw: unknown, size: number): string[] {
   const arr = Array.isArray(raw) ? raw : [];
   return Array.from({ length: size }, (_, i) => {
     const val = arr[i];
@@ -99,15 +101,15 @@ function sanitizeMarginNotes(raw: unknown, size: 6 | 9): string[] {
   });
 }
 
-function sanitizeCandidateColors(raw: unknown, cellCount: number, size: number): Record<string, number> {
+function sanitizeCandidateColors(raw: unknown, cellCount: number, maxDigit: number): Record<string, number> {
   const out: Record<string, number> = {};
   if (!raw || typeof raw !== 'object') return out;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const m = /^(\d+):([1-9])$/.exec(k);
+    const m = /^(\d+):(\d+)$/.exec(k);
     if (!m) continue;
     const cell = Number(m[1]);
     const digit = Number(m[2]);
-    if (cell >= 0 && cell < cellCount && digit >= 1 && digit <= size && typeof v === 'number' && v >= 1 && v <= 8) {
+    if (cell >= 0 && cell < cellCount && digit >= 1 && digit <= maxDigit && typeof v === 'number' && v >= 1 && v <= 8) {
       out[k] = Math.floor(v);
     }
   }
@@ -193,6 +195,7 @@ function sanitizeCellMarks(raw: unknown, cellCount: number): Record<number, Cell
 
 export function normalizeSessionNotes(session: GameSession): GameSession {
   const size = session.puzzle.size;
+  const maxDigit = session.puzzle.maxDigit ?? (size === 4 || size === 6 || size === 12 ? size : 9);
   const cellCount = size * size;
   const raw = session as unknown as {
     topNotes?: unknown;
@@ -244,7 +247,7 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
     session.bottomNotes = new Array<string>(size).fill('');
   }
 
-  session.candidateColors = sanitizeCandidateColors(raw.candidateColors, cellCount, size);
+  session.candidateColors = sanitizeCandidateColors(raw.candidateColors, cellCount, maxDigit);
   session.links = sanitizeLinks(raw.links, cellCount);
   session.edgeWalls = sanitizeEdgeWalls(raw.edgeWalls, cellCount);
   session.cellMarks = sanitizeCellMarks(raw.cellMarks, cellCount);
@@ -339,6 +342,7 @@ function sanitizePreferences(raw: unknown): UserPreferences {
     lastDifficulty,
     showRulers: typeof r.showRulers === 'boolean' ? r.showRulers : def.showRulers,
     showMarginNotes: typeof r.showMarginNotes === 'boolean' ? r.showMarginNotes : def.showMarginNotes,
+    dismissedLandscapeTip: typeof r.dismissedLandscapeTip === 'boolean' ? r.dismissedLandscapeTip : false,
     toolPanels: sanitizeToolPanels(r.toolPanels),
   };
 }
@@ -349,7 +353,7 @@ export function isValidSession(raw: unknown): raw is GameSession {
   const p = s.puzzle as Record<string, unknown> | undefined;
   if (!p || typeof p !== 'object') return false;
   if (typeof p.variant !== 'string' || !VALID_VARIANTS.has(p.variant)) return false;
-  if (p.size !== 6 && p.size !== 9) return false;
+  if (typeof p.size !== 'number' || !VALID_GRID_SIZES.has(p.size)) return false;
   const len = p.size * p.size;
   if (!Array.isArray(p.givens) || p.givens.length !== len) return false;
   if (!Array.isArray(p.solution) || p.solution.length !== len) return false;

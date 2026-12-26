@@ -1,17 +1,29 @@
 export type VariantId =
-  | 'classic'
+  | 'mini4'
   | 'mini6'
+  | 'mega12'
+  | 'twin'
+  | 'samurai'
+  | 'classic'
   | 'diagonal'
-  | 'killer'
   | 'jigsaw'
   | 'windoku'
-  | 'oddeven'
-  | 'kropki'
+  | 'disjoint'
+  | 'antiknight'
+  | 'killer'
+  | 'skyscraper'
+  | 'sandwich'
   | 'thermo'
   | 'arrow'
-  | 'greater'
-  | 'antiknight'
-  | 'skyscraper';
+  | 'kropki'
+  | 'oddeven'
+  | 'greater';
+
+export type VariantCategory = 'size' | 'composite' | 'region' | 'logic';
+
+export type GridSize = 4 | 6 | 9 | 12 | 15 | 21;
+
+export type MaxDigit = 4 | 6 | 9 | 12;
 
 export type Difficulty = 'beginner' | 'intermediate' | 'expert' | 'master';
 
@@ -47,6 +59,11 @@ export type DrawInkColor = 'red' | 'blue' | 'green' | 'amber';
 
 export type QuickMarkSymbol = 'circle' | 'cross' | 'box' | 'diamond' | 'slash' | 'star';
 
+export interface SubgridSpec {
+  r0: number;
+  c0: number;
+}
+
 export interface ChainLink {
   kind: 'solid-arrow' | 'dashed-arrow' | 'solid-link' | 'dashed-link';
   from: number;
@@ -76,6 +93,13 @@ export interface SkyscraperClues {
   left: number[];
   /** Visible building counts looking left along each row (0 = hidden) */
   right: number[];
+}
+
+export interface SandwichClues {
+  /** Sum strictly between 1 and 9 in each column (-1 = hidden, 0 = adjacent) */
+  top: number[];
+  /** Sum strictly between 1 and 9 in each row (-1 = hidden, 0 = adjacent) */
+  left: number[];
 }
 
 export interface KillerCage {
@@ -126,18 +150,27 @@ export interface PuzzleConstraints {
   greaterSigns?: GreaterSign[];
   /** Skyscraper outside visibility clues */
   skyscraper?: SkyscraperClues;
+  /** Sandwich outside between-1-and-9 sum clues */
+  sandwich?: SandwichClues;
 }
 
 export interface PuzzleData {
   id: string;
   variant: VariantId;
   difficulty: Difficulty;
-  size: 6 | 9;
+  /** Total grid rows/columns: 4, 6, 9, 12, 15 (twin), 21 (samurai) */
+  size: GridSize;
+  /** Maximum symbol value (4, 6, 9, 12). Defaults to size for legacy saves */
+  maxDigit?: MaxDigit;
   boxRows: 2 | 3;
-  boxCols: 3;
-  /** 0 = empty cell, 1..size = given clue */
+  boxCols: 2 | 3 | 4;
+  /** Optional mask for composite grids (false = void cell) */
+  activeCells?: boolean[];
+  /** Optional subgrid origins for composite 9x9 grids (twin / samurai) */
+  subgrids?: SubgridSpec[];
+  /** 0 = empty or void cell, 1..maxDigit = given clue */
   givens: number[];
-  /** Complete unique solution */
+  /** Complete unique solution (0 for void cells) */
   solution: number[];
   constraints: PuzzleConstraints;
   /** Optional daily date key YYYY-MM-DD */
@@ -198,7 +231,7 @@ export interface GameSession {
   /** Translucent quick-draw symbols stamped onto cells */
   cellMarks: Record<number, CellMark>;
   killerEliminated: Record<number, string[]>;
-  /** Direct-editable margin notes on all 4 outer sides (length = puzzle.size) */
+  /** Direct-editable margin notes on all 4 outer sides (length = puzzle.size for non-composite) */
   topNotes: string[];
   bottomNotes: string[];
   leftNotes: string[];
@@ -229,9 +262,10 @@ export interface RecordEntry {
   errorCheckMode: ErrorCheckMode;
   dailyDate?: string;
   completedAt: number;
-  /** Compact optional board snapshot (digits joined) for rendering mini-board in leaderboard poster */
+  /** Compact optional board snapshot (symbols joined) for rendering mini-board in leaderboard poster */
   boardSnap?: {
-    size: 6 | 9;
+    size: GridSize;
+    maxDigit?: MaxDigit;
     givens: string;
     solution: string;
   };
@@ -258,10 +292,12 @@ export interface UserPreferences {
   highlightSameDigit: boolean;
   lastVariant: VariantId;
   lastDifficulty: Difficulty;
-  /** Whether outer A~I / 1~9 coordinate rulers are visible (default: false) */
+  /** Whether outer coordinate rulers are visible (default: false) */
   showRulers: boolean;
   /** Whether 4-side editable margin note boxes are visible (default: true) */
   showMarginNotes: boolean;
+  /** Whether portrait mobile landscape-tip pill was dismissed */
+  dismissedLandscapeTip?: boolean;
   /** Per-panel collapsed/expanded persistence */
   toolPanels: Record<ToolPanelId, boolean>;
 }
@@ -294,16 +330,22 @@ export interface HintResult {
 
 export interface VariantMeta {
   id: VariantId;
+  category: VariantCategory;
   name: string;
   shortName: string;
   enName: string;
-  size: 6 | 9;
+  size: GridSize;
+  maxDigit: MaxDigit;
   boxRows: 2 | 3;
-  boxCols: 3;
+  boxCols: 2 | 3 | 4;
   tag: string;
   ruleSummary: string;
   ruleDetail: string;
   accentIcon: string;
+  /** Giant or multi-grid canvas that auto-enables pan/zoom + floating tool window */
+  isGiant?: boolean;
+  /** Composite multi-subgrid puzzle with void corners */
+  isComposite?: boolean;
 }
 
 export interface DifficultyMeta {

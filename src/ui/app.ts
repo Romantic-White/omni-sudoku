@@ -23,8 +23,12 @@ import {
   APP_VERSION,
   DIFFICULTIES,
   DIFFICULTY_MAP,
+  formatSymbol,
+  getColLabel,
   getDailyChallengeSpec,
+  getPuzzleMaxDigit,
   getTodayDateString,
+  VARIANT_CATEGORIES,
   VARIANT_MAP,
   VARIANTS,
 } from '../core/variants.ts';
@@ -60,8 +64,11 @@ import { formatDuration, renderRecordPosterDataUrl } from '../utils/poster.ts';
 import { BoardRenderer, type ActiveMarginNote } from './boardRenderer.ts';
 import { ModalManager } from './modals.ts';
 
-const COL_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'] as const;
 const MAX_MARGIN_NOTE_LEN = 18;
+const ZOOM_MIN = 0.45;
+const ZOOM_MAX = 2.6;
+
+type LandscapeTabId = 'input' | 'candidates' | 'highlight' | 'cellColor' | 'drawing' | 'calc45' | 'assist';
 
 const CELL_SWATCHES = [
   { id: 1, name: '天青蓝' },
@@ -122,12 +129,17 @@ const SHIFT_SYMBOL_TO_DIGIT: Record<string, number> = {
   '(': 9,
 };
 
-function parseDigitFromKeyboardEvent(e: KeyboardEvent): number {
+function parseDigitFromKeyboardEvent(e: KeyboardEvent, maxDigit: number = 9): number {
   const code = e.code || '';
   const m = /^(?:Digit|Numpad)([1-9])$/.exec(code);
   if (m) return Number(m[1]);
   if (e.key >= '1' && e.key <= '9') return Number(e.key);
   if (e.key in SHIFT_SYMBOL_TO_DIGIT) return SHIFT_SYMBOL_TO_DIGIT[e.key];
+  if (maxDigit >= 12) {
+    if (code === 'KeyA' || e.key.toUpperCase() === 'A') return 10;
+    if (code === 'KeyB' || e.key.toUpperCase() === 'B') return 11;
+    if (code === 'KeyC' || e.key.toUpperCase() === 'C') return 12;
+  }
   return 0;
 }
 
@@ -252,16 +264,48 @@ export class OmniSudokuApp {
   private ctrlDragAction: 'add' | 'remove' | null = null;
   private edgeWallDragAdd = true;
 
+  // Giant Canvas Pan/Zoom + Draggable Floating Tool Window + Landscape Rail state
+  private canvasZoom = 1;
+  private canvasPanX = 0;
+  private canvasPanY = 0;
+  private panHandMode = false;
+  private spacePanHeld = false;
+  private isCanvasPanning = false;
+  private panStartX = 0;
+  private panStartY = 0;
+  private panOriginX = 0;
+  private panOriginY = 0;
+  private activeTouchPointers = new Map<number, { x: number; y: number }>();
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
+
+  private floatingTools = false;
+  private floatingMinimized = false;
+  private floatPos = { x: -1, y: 66 };
+  private isDraggingFloat = false;
+  private floatDragOffsetX = 0;
+  private floatDragOffsetY = 0;
+
+  private landscapeTab: LandscapeTabId = 'input';
+
   // Cached DOM references
+  private workspaceEl!: HTMLElement;
+  private boardViewportEl!: HTMLElement;
+  private boardTransformEl!: HTMLElement;
+  private canvasHudEl!: HTMLElement;
+  private desktopFloatBtnEl!: HTMLButtonElement;
   private dropdownWrapEl!: HTMLElement;
   private dropdownTriggerEl!: HTMLButtonElement;
   private dropdownPanelEl!: HTMLElement;
   private statusTimerEl!: HTMLElement;
   private mobileTimerEl!: HTMLElement;
   private mobileVariantBtnEl!: HTMLButtonElement;
+  private mobileLandscapeTipEl!: HTMLElement;
   private ruleStripEl!: HTMLElement;
   private statusBadgeEl!: HTMLElement;
   private rightWorkbenchEl!: HTMLElement;
+  private landscapePanelEl!: HTMLElement;
+  private landscapeRailEl!: HTMLElement;
   private numpadMobileEl!: HTMLElement;
   private modeSwitchMobileEl!: HTMLElement;
   private directionBtnMobileEl!: HTMLButtonElement;
@@ -333,6 +377,7 @@ export class OmniSudokuApp {
               <span class="timer-display" id="desktop-timer">00:00</span>
               <button type="button" class="omni-icon-btn xs" id="desktop-pause-btn" aria-label="暂停或继续">⏸</button>
             </div>
+            <button type="button" class="omni-pill-btn" id="desktop-float-btn">🪟 悬浮</button>
             <button type="button" class="omni-pill-btn" id="desktop-new-btn">新开</button>
             <button type="button" class="omni-pill-btn" id="desktop-restart-btn">重开</button>
             <button type="button" class="omni-pill-btn" id="desktop-theme-btn">主题</button>
@@ -342,7 +387,7 @@ export class OmniSudokuApp {
           </div>
         </header>
 
-        <!-- Mobile Top Bar (< 1024px) -->
+        <!-- Mobile Portrait Top Bar (< 1024px portrait) -->
         <header class="mobile-topbar">
           <button type="button" class="mobile-variant-trigger" id="mobile-variant-btn">
             <span class="mvt-name">经典数独</span>
@@ -360,11 +405,21 @@ export class OmniSudokuApp {
           </div>
         </header>
 
-        <!-- Fixed-Viewport 2-Zone Desktop Studio (Left Board + Right Wide Multi-Column Workbench) -->
-        <div class="workspace-layout">
+        <!-- Subtle Dismissible Landscape Tip Pill (Portrait Mobile Only) -->
+        <div class="mobile-landscape-tip" id="mobile-landscape-tip">
+          <span>💡 横屏游玩盘面更宽敞，工具竖栏单手更顺手</span>
+          <button type="button" class="mlt-close" id="mlt-close-btn" aria-label="关闭提示">✕</button>
+        </div>
+
+        <!-- Fixed-Viewport Workspace (Desktop / Floating Giant / Mobile Landscape / Portrait) -->
+        <div class="workspace-layout" id="workspace-layout">
           <main class="center-stage">
-            <div class="board-frame-wrap">
-              <div id="board-mount"></div>
+            <div class="board-frame-wrap board-viewport" id="board-viewport">
+              <div class="board-canvas-transform" id="board-canvas-transform">
+                <div id="board-mount"></div>
+              </div>
+              <!-- Floating Canvas Pan/Zoom HUD Bar -->
+              <div class="canvas-hud-bar" id="canvas-hud-bar"></div>
             </div>
 
             <div class="stage-footer-row">
@@ -376,11 +431,15 @@ export class OmniSudokuApp {
             <div class="mobile-context-strip" id="mobile-context-strip"></div>
           </main>
 
-          <!-- Wide Multi-Column Modular Workbench (3x3 Matrix in Expanded Mode!) -->
+          <!-- Wide Multi-Column Modular Workbench (Docked or Draggable Floating Window!) -->
           <aside class="right-panel" id="right-workbench"></aside>
+
+          <!-- Mobile Landscape Compact Active Tool Panel + Far-Right Vertical Icon Rail -->
+          <aside class="landscape-panel" id="landscape-panel"></aside>
+          <nav class="landscape-rail" id="landscape-rail" aria-label="横屏工具栏"></nav>
         </div>
 
-        <!-- Mobile Bottom Dock (< 1024px) -->
+        <!-- Mobile Portrait Bottom Dock -->
         <section class="mobile-dock">
           <div class="mobile-mode-row">
             <button type="button" class="direction-toggle compact" id="mobile-dir-btn"></button>
@@ -394,15 +453,23 @@ export class OmniSudokuApp {
     `;
 
     // Bind DOM refs
+    this.workspaceEl = this.q('#workspace-layout');
+    this.boardViewportEl = this.q('#board-viewport');
+    this.boardTransformEl = this.q('#board-canvas-transform');
+    this.canvasHudEl = this.q('#canvas-hud-bar');
+    this.desktopFloatBtnEl = this.q('#desktop-float-btn') as HTMLButtonElement;
     this.dropdownWrapEl = this.q('#variant-dropdown-wrap');
     this.dropdownTriggerEl = this.q('#variant-dropdown-trigger') as HTMLButtonElement;
     this.dropdownPanelEl = this.q('#variant-dropdown-panel');
     this.statusTimerEl = this.q('#desktop-timer');
     this.mobileTimerEl = this.q('#mobile-timer');
     this.mobileVariantBtnEl = this.q('#mobile-variant-btn') as HTMLButtonElement;
+    this.mobileLandscapeTipEl = this.q('#mobile-landscape-tip');
     this.ruleStripEl = this.q('#stage-rule-strip');
     this.statusBadgeEl = this.q('#multi-select-badge');
     this.rightWorkbenchEl = this.q('#right-workbench');
+    this.landscapePanelEl = this.q('#landscape-panel');
+    this.landscapeRailEl = this.q('#landscape-rail');
     this.numpadMobileEl = this.q('#mobile-numpad');
     this.modeSwitchMobileEl = this.q('#mobile-entry-modes');
     this.directionBtnMobileEl = this.q('#mobile-dir-btn') as HTMLButtonElement;
@@ -431,6 +498,7 @@ export class OmniSudokuApp {
       this.toggleVariantMenu();
     });
 
+    this.q('#desktop-float-btn').addEventListener('click', () => this.toggleFloatingTools());
     this.q('#desktop-new-btn').addEventListener('click', () => {
       void this.promptNewGame(this.session.puzzle.variant, this.session.puzzle.difficulty);
     });
@@ -445,12 +513,238 @@ export class OmniSudokuApp {
     this.q('#mobile-rank-btn').addEventListener('click', () => this.openLeaderboardModal());
     this.q('#mobile-save-btn').addEventListener('click', () => this.openSaveTransferModal());
     this.q('#mobile-settings-btn').addEventListener('click', () => this.openSettingsModal());
+    this.q('#mlt-close-btn').addEventListener('click', () => {
+      this.store.preferences.dismissedLandscapeTip = true;
+      saveStore(this.store);
+      this.mobileLandscapeTipEl.classList.add('dismissed');
+    });
+    if (this.store.preferences.dismissedLandscapeTip) {
+      this.mobileLandscapeTipEl.classList.add('dismissed');
+    }
 
     this.pauseBtnDesktopEl.addEventListener('click', () => this.togglePause());
     this.pauseBtnMobileEl.addEventListener('click', () => this.togglePause());
 
     this.directionBtnMobileEl.addEventListener('click', () => this.toggleInputDirection());
     this.ctrlBtnMobileEl.addEventListener('click', () => this.toggleVirtualCtrlMode());
+
+    this.bindCanvasPanZoom();
+    this.bindFloatingDrag();
+  }
+
+  // ==================== GIANT CANVAS PAN / ZOOM & FLOATING WINDOW ====================
+
+  private applyCanvasTransform(): void {
+    this.boardTransformEl.style.transform = `translate(${this.canvasPanX.toFixed(1)}px, ${this.canvasPanY.toFixed(1)}px) scale(${this.canvasZoom.toFixed(3)})`;
+    const isPanningNow = this.panHandMode || this.spacePanHeld;
+    this.boardViewportEl.classList.toggle('is-pan-mode', isPanningNow);
+    this.boardViewportEl.classList.toggle('is-dragging-pan', this.isCanvasPanning);
+  }
+
+  private resetCanvasView(): void {
+    this.canvasZoom = 1;
+    this.canvasPanX = 0;
+    this.canvasPanY = 0;
+    this.panHandMode = false;
+    this.applyCanvasTransform();
+    this.renderCanvasHud();
+    this.renderBoard();
+  }
+
+  private adjustCanvasZoom(delta: number): void {
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((this.canvasZoom + delta) * 100) / 100));
+    this.canvasZoom = next;
+    if (Math.abs(this.canvasZoom - 1) < 0.03) {
+      this.canvasZoom = 1;
+      this.canvasPanX = 0;
+      this.canvasPanY = 0;
+    }
+    this.applyCanvasTransform();
+    this.renderCanvasHud();
+  }
+
+  private togglePanHandMode(force?: boolean): void {
+    this.panHandMode = force !== undefined ? force : !this.panHandMode;
+    soundEngine.tap();
+    this.applyCanvasTransform();
+    this.renderCanvasHud();
+    this.renderBoard();
+  }
+
+  private toggleFloatingTools(force?: boolean): void {
+    this.floatingTools = force !== undefined ? force : !this.floatingTools;
+    if (this.floatingTools) {
+      this.floatingMinimized = false;
+      if (this.floatPos.x < 0) {
+        this.floatPos = {
+          x: Math.max(12, window.innerWidth - 386),
+          y: 66,
+        };
+      }
+    }
+    soundEngine.tap();
+    this.syncFloatingLayout();
+    this.renderWorkbench();
+    this.renderCanvasHud();
+  }
+
+  private syncFloatingLayout(): void {
+    const isGiant = Boolean(VARIANT_MAP[this.session?.puzzle.variant]?.isGiant);
+    this.workspaceEl.classList.toggle('is-floating-layout', this.floatingTools);
+    this.workspaceEl.classList.toggle('is-giant-variant', isGiant);
+    this.rightWorkbenchEl.classList.toggle('is-floating', this.floatingTools);
+    this.rightWorkbenchEl.classList.toggle('is-minimized', this.floatingTools && this.floatingMinimized);
+    this.desktopFloatBtnEl.textContent = this.floatingTools ? '📌 停靠' : '🪟 悬浮';
+    this.desktopFloatBtnEl.classList.toggle('active', this.floatingTools);
+
+    if (this.floatingTools) {
+      const clampedX = Math.max(8, Math.min(window.innerWidth - (this.floatingMinimized ? 116 : 280), this.floatPos.x));
+      const clampedY = Math.max(54, Math.min(window.innerHeight - 64, this.floatPos.y));
+      this.floatPos.x = clampedX;
+      this.floatPos.y = clampedY;
+      this.rightWorkbenchEl.style.left = `${clampedX}px`;
+      this.rightWorkbenchEl.style.top = `${clampedY}px`;
+    } else {
+      this.rightWorkbenchEl.style.left = '';
+      this.rightWorkbenchEl.style.top = '';
+    }
+  }
+
+  private bindCanvasPanZoom(): void {
+    this.boardViewportEl.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+
+    this.boardViewportEl.addEventListener(
+      'wheel',
+      (e) => {
+        const isGiant = Boolean(VARIANT_MAP[this.session?.puzzle.variant]?.isGiant);
+        if (!isGiant && !e.ctrlKey && !e.metaKey && Math.abs(this.canvasZoom - 1) < 0.01) return;
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 0.12 : -0.12;
+        this.adjustCanvasZoom(factor);
+      },
+      { passive: false }
+    );
+
+    this.boardViewportEl.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('.canvas-hud-bar')) return;
+
+      if (e.pointerType === 'touch') {
+        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouchPointers.size === 2) {
+          const pts = Array.from(this.activeTouchPointers.values());
+          this.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+          this.pinchStartZoom = this.canvasZoom;
+          this.isCanvasPanning = false;
+          return;
+        }
+      }
+
+      const wantsPan =
+        e.button === 1 ||
+        e.button === 2 ||
+        (e.button === 0 && (this.panHandMode || this.spacePanHeld));
+
+      if (wantsPan) {
+        e.preventDefault();
+        this.isCanvasPanning = true;
+        this.panStartX = e.clientX;
+        this.panStartY = e.clientY;
+        this.panOriginX = this.canvasPanX;
+        this.panOriginY = this.canvasPanY;
+        this.applyCanvasTransform();
+      }
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' && this.activeTouchPointers.has(e.pointerId)) {
+        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouchPointers.size === 2 && this.pinchStartDist > 0) {
+          const pts = Array.from(this.activeTouchPointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this.pinchStartZoom * (dist / this.pinchStartDist)));
+          this.canvasZoom = Math.round(next * 100) / 100;
+          this.applyCanvasTransform();
+          this.renderCanvasHud();
+          return;
+        }
+      }
+
+      if (this.isCanvasPanning) {
+        this.canvasPanX = this.panOriginX + (e.clientX - this.panStartX);
+        this.canvasPanY = this.panOriginY + (e.clientY - this.panStartY);
+        this.applyCanvasTransform();
+      }
+    });
+
+    const stopPan = (e: PointerEvent): void => {
+      this.activeTouchPointers.delete(e.pointerId);
+      if (this.activeTouchPointers.size < 2) this.pinchStartDist = 0;
+      if (this.isCanvasPanning) {
+        this.isCanvasPanning = false;
+        this.applyCanvasTransform();
+      }
+    };
+    window.addEventListener('pointerup', stopPan);
+    window.addEventListener('pointercancel', stopPan);
+
+    window.addEventListener('resize', () => {
+      if (this.floatingTools) this.syncFloatingLayout();
+    });
+  }
+
+  private bindFloatingDrag(): void {
+    this.rightWorkbenchEl.addEventListener('pointerdown', (e) => {
+      if (!this.floatingTools) return;
+      const handle = (e.target as HTMLElement).closest('.wb-float-handle, .wb-float-pill-drag');
+      if (!handle || (e.target as HTMLElement).closest('button')) return;
+      e.preventDefault();
+      this.isDraggingFloat = true;
+      const rect = this.rightWorkbenchEl.getBoundingClientRect();
+      this.floatDragOffsetX = e.clientX - rect.left;
+      this.floatDragOffsetY = e.clientY - rect.top;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!this.isDraggingFloat || !this.floatingTools) return;
+      const maxW = this.floatingMinimized ? 116 : Math.min(360, this.rightWorkbenchEl.offsetWidth || 340);
+      this.floatPos.x = Math.max(8, Math.min(window.innerWidth - maxW, e.clientX - this.floatDragOffsetX));
+      this.floatPos.y = Math.max(54, Math.min(window.innerHeight - 54, e.clientY - this.floatDragOffsetY));
+      this.rightWorkbenchEl.style.left = `${this.floatPos.x}px`;
+      this.rightWorkbenchEl.style.top = `${this.floatPos.y}px`;
+    });
+
+    window.addEventListener('pointerup', () => {
+      this.isDraggingFloat = false;
+    });
+  }
+
+  private renderCanvasHud(): void {
+    const isGiant = Boolean(VARIANT_MAP[this.session?.puzzle.variant]?.isGiant);
+    const showHud = isGiant || this.floatingTools || Math.abs(this.canvasZoom - 1) > 0.02 || this.panHandMode;
+    this.canvasHudEl.classList.toggle('visible', showHud);
+    if (!showHud) {
+      this.canvasHudEl.innerHTML = '';
+      return;
+    }
+
+    const pct = Math.round(this.canvasZoom * 100);
+    this.canvasHudEl.innerHTML = `
+      <button type="button" class="chud-btn" id="chud-zoom-out" aria-label="缩小画布">−</button>
+      <span class="chud-pct">${pct}%</span>
+      <button type="button" class="chud-btn" id="chud-zoom-in" aria-label="放大画布">+</button>
+      <button type="button" class="chud-btn" id="chud-reset">⌖ 居中</button>
+      <button type="button" class="chud-btn${this.panHandMode ? ' active' : ''}" id="chud-hand">✋ 拖动</button>
+      <button type="button" class="chud-btn${this.floatingTools ? ' active' : ''}" id="chud-float">${
+        this.floatingTools ? '📌 停靠' : '🪟 悬浮'
+      }</button>
+    `;
+    this.canvasHudEl.querySelector('#chud-zoom-out')?.addEventListener('click', () => this.adjustCanvasZoom(-0.18));
+    this.canvasHudEl.querySelector('#chud-zoom-in')?.addEventListener('click', () => this.adjustCanvasZoom(0.18));
+    this.canvasHudEl.querySelector('#chud-reset')?.addEventListener('click', () => this.resetCanvasView());
+    this.canvasHudEl.querySelector('#chud-hand')?.addEventListener('click', () => this.togglePanHandMode());
+    this.canvasHudEl.querySelector('#chud-float')?.addEventListener('click', () => this.toggleFloatingTools());
   }
 
   private bindGlobalClickClose(): void {
@@ -769,8 +1063,8 @@ export class OmniSudokuApp {
   }
 
   private getMarginLabel(side: MarginSide, index: number): string {
-    if (side === 'top') return `顶部第 ${COL_LABELS[index]} 列`;
-    if (side === 'bottom') return `底部第 ${COL_LABELS[index]} 列`;
+    if (side === 'top') return `顶部第 ${getColLabel(index)} 列`;
+    if (side === 'bottom') return `底部第 ${getColLabel(index)} 列`;
     if (side === 'left') return `左侧第 ${index + 1} 行`;
     return `右侧第 ${index + 1} 行`;
   }
@@ -918,8 +1212,22 @@ export class OmniSudokuApp {
       this.store.preferences.lastDifficulty = difficulty;
     }
 
+    const isGiant = Boolean(VARIANT_MAP[variant]?.isGiant);
+    this.floatingTools = isGiant;
+    this.floatingMinimized = false;
+    if (isGiant && this.floatPos.x < 0) {
+      this.floatPos = { x: Math.max(12, window.innerWidth - 360), y: 66 };
+    }
+    this.canvasZoom = 1;
+    this.canvasPanX = 0;
+    this.canvasPanY = 0;
+    this.panHandMode = false;
+
     this.focusedCell = this.findFirstEditableCell();
-    if (this.lockedDigit > this.session.puzzle.size) this.lockedDigit = 1;
+    const maxD = getPuzzleMaxDigit(this.session.puzzle);
+    if (this.lockedDigit > maxD) this.lockedDigit = 1;
+    this.syncFloatingLayout();
+    this.applyCanvasTransform();
     this.persist();
     this.renderAll();
   }
@@ -947,8 +1255,18 @@ export class OmniSudokuApp {
       this.store.dailySession = this.session;
     }
 
+    this.floatingTools = Boolean(VARIANT_MAP[spec.variant]?.isGiant);
+    this.floatingMinimized = false;
+    this.canvasZoom = 1;
+    this.canvasPanX = 0;
+    this.canvasPanY = 0;
+    this.panHandMode = false;
+
     this.focusedCell = this.findFirstEditableCell();
-    if (this.lockedDigit > this.session.puzzle.size) this.lockedDigit = 1;
+    const maxD = getPuzzleMaxDigit(this.session.puzzle);
+    if (this.lockedDigit > maxD) this.lockedDigit = 1;
+    this.syncFloatingLayout();
+    this.applyCanvasTransform();
     this.persist();
     this.renderAll();
     this.modals.toast(
@@ -958,8 +1276,16 @@ export class OmniSudokuApp {
   }
 
   private findFirstEditableCell(): number {
-    const idx = this.session.values.findIndex((v) => v === 0);
-    return idx >= 0 ? idx : 0;
+    const active = this.session.puzzle.activeCells;
+    for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
+      if (this.session.values[i] === 0) return i;
+    }
+    if (active) {
+      const firstAct = active.findIndex(Boolean);
+      return firstAct >= 0 ? firstAct : 0;
+    }
+    return 0;
   }
 
   private async promptNewGame(variant: VariantId, difficulty: Difficulty): Promise<void> {
@@ -1061,6 +1387,8 @@ export class OmniSudokuApp {
       const text = formatDuration(this.session.elapsedSeconds);
       this.statusTimerEl.textContent = text;
       this.mobileTimerEl.textContent = text;
+      const lTimer = this.landscapePanelEl?.querySelector('.lph-timer');
+      if (lTimer) lTimer.textContent = text;
       if (this.session.elapsedSeconds % 5 === 0) {
         this.persist();
       }
@@ -1252,12 +1580,13 @@ export class OmniSudokuApp {
     if (this.paused) return;
 
     if (this.activeMarginNote) {
-      this.appendToActiveMarginNote(String(digit));
+      this.appendToActiveMarginNote(formatSymbol(digit));
       return;
     }
 
     if (this.session.completed) return;
-    if (digit < 1 || digit > this.session.puzzle.size) return;
+    const maxD = getPuzzleMaxDigit(this.session.puzzle);
+    if (digit < 1 || digit > maxD) return;
 
     const mode = forcedMode ?? this.entryMode;
     const targets = this.getInputTargets();
@@ -1407,7 +1736,8 @@ export class OmniSudokuApp {
       this.session.values[cellIdx] = digit;
       this.session.centerNotes[cellIdx] = 0;
       this.session.cornerNotes[cellIdx] = 0;
-      for (let d = 1; d <= puzzle.size; d++) {
+      const maxD = getPuzzleMaxDigit(puzzle);
+      for (let d = 1; d <= maxD; d++) {
         delete this.session.candidateColors[`${cellIdx}:${d}`];
       }
 
@@ -1449,21 +1779,14 @@ export class OmniSudokuApp {
 
   private detectNewlyCompletedUnitCells(cellIdx: number): number[] {
     const { puzzle, values } = this.session;
-    const n = puzzle.size;
-    const ctx = compileContext(puzzle.variant, n, puzzle.constraints);
+    const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
     const conflicts = findRuleConflicts(ctx, values);
-
-    const r = Math.floor(cellIdx / n);
-    const c = cellIdx % n;
-    const rowCells = Array.from({ length: n }, (_, k) => r * n + k);
-    const colCells = Array.from({ length: n }, (_, k) => k * n + c);
-    const regCells = ctx.regions[ctx.regionOf[cellIdx]];
 
     const isUnitComplete = (unit: number[]): boolean => {
       let seen = 0;
       for (const idx of unit) {
         const v = values[idx];
-        if (v < 1 || v > n || conflicts.has(idx)) return false;
+        if (v < 1 || v > ctx.maxDigit || conflicts.has(idx)) return false;
         const bit = 1 << v;
         if (seen & bit) return false;
         seen |= bit;
@@ -1472,9 +1795,11 @@ export class OmniSudokuApp {
     };
 
     const flash: number[] = [];
-    if (isUnitComplete(rowCells)) flash.push(...rowCells);
-    if (isUnitComplete(colCells)) flash.push(...colCells);
-    if (isUnitComplete(regCells)) flash.push(...regCells);
+    for (const unit of ctx.units) {
+      if (unit.includes(cellIdx) && isUnitComplete(unit)) {
+        flash.push(...unit);
+      }
+    }
     return flash;
   }
 
@@ -1513,7 +1838,8 @@ export class OmniSudokuApp {
       } else if (this.session.centerNotes[idx] !== 0 || this.session.cornerNotes[idx] !== 0) {
         this.session.centerNotes[idx] = 0;
         this.session.cornerNotes[idx] = 0;
-        for (let d = 1; d <= this.session.puzzle.size; d++) {
+        const maxD = getPuzzleMaxDigit(this.session.puzzle);
+        for (let d = 1; d <= maxD; d++) {
           delete this.session.candidateColors[`${idx}:${d}`];
         }
       } else if (this.session.cellMarks[idx]) {
@@ -1562,7 +1888,7 @@ export class OmniSudokuApp {
     const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
     this.pushUndo();
     let filledCount = 0;
-    for (let i = 0; i < ctx.cellCount; i++) {
+    for (const i of ctx.activeIndices) {
       if (this.session.values[i] === 0) {
         this.session.centerNotes[i] = getLegalMask(ctx, this.session.values, i);
         filledCount++;
@@ -1678,9 +2004,13 @@ export class OmniSudokuApp {
 
   private checkVictory(): void {
     if (this.session.completed) return;
-    if (this.session.values.some((v) => v === 0)) return;
-
     const { puzzle } = this.session;
+    const active = puzzle.activeCells;
+    for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
+      if (this.session.values[i] === 0) return;
+    }
+
     const validation = validateCompletedBoard(
       this.session.values,
       puzzle.variant,
@@ -1703,6 +2033,12 @@ export class OmniSudokuApp {
     this.activeMarginNote = null;
     this.activeDrawTool = null;
 
+    const maxD = getPuzzleMaxDigit(puzzle);
+    const encodeBoard = (arr: readonly number[]): string =>
+      arr
+        .map((v, idx) => (active && !active[idx] ? '.' : v === 0 ? '0' : formatSymbol(v)))
+        .join('');
+
     addCompletionRecord(this.store, {
       id: `${puzzle.id}-${this.session.completedAt}`,
       variant: puzzle.variant,
@@ -1715,8 +2051,9 @@ export class OmniSudokuApp {
       completedAt: this.session.completedAt,
       boardSnap: {
         size: puzzle.size,
-        givens: puzzle.givens.join(''),
-        solution: this.session.values.join(''),
+        maxDigit: maxD,
+        givens: encodeBoard(puzzle.givens),
+        solution: encodeBoard(this.session.values),
       },
     });
 
@@ -1863,6 +2200,14 @@ export class OmniSudokuApp {
   }
 
   private bindKeyboard(): void {
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space' && this.spacePanHeld) {
+        this.spacePanHeld = false;
+        this.applyCanvasTransform();
+        this.renderBoard();
+      }
+    });
+
     window.addEventListener('keydown', (e) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
@@ -1879,6 +2224,10 @@ export class OmniSudokuApp {
       if (e.key === 'Escape') {
         if (this.variantMenuOpen) {
           this.toggleVariantMenu(false);
+          return;
+        }
+        if (this.panHandMode) {
+          this.togglePanHandMode(false);
           return;
         }
         if (this.activeDrawTool) {
@@ -1913,9 +2262,10 @@ export class OmniSudokuApp {
         return;
       }
 
-      const digit = parseDigitFromKeyboardEvent(e);
       const n = this.session.puzzle.size;
-      if (digit >= 1 && digit <= n) {
+      const maxD = getPuzzleMaxDigit(this.session.puzzle);
+      const digit = parseDigitFromKeyboardEvent(e, maxD);
+      if (digit >= 1 && digit <= maxD) {
         e.preventDefault();
         if (e.shiftKey || e.altKey) {
           this.handleDigitAction(digit, 'center');
@@ -1933,7 +2283,23 @@ export class OmniSudokuApp {
         return;
       }
 
-      if ((code === 'Space' || code === 'KeyN') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Space: hold to pan canvas on giant grids (or when zoomed), tap toggles value/center mode
+      if (code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const isGiant = Boolean(VARIANT_MAP[this.session.puzzle.variant]?.isGiant);
+        if (isGiant || Math.abs(this.canvasZoom - 1) > 0.03) {
+          if (!this.spacePanHeld) {
+            this.spacePanHeld = true;
+            this.applyCanvasTransform();
+            this.renderBoard();
+          }
+        } else if (!e.repeat) {
+          this.setEntryMode(this.entryMode === 'center' ? 'value' : 'center');
+        }
+        return;
+      }
+
+      if (code === 'KeyN' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         this.setEntryMode(this.entryMode === 'center' ? 'value' : 'center');
         return;
@@ -1941,23 +2307,33 @@ export class OmniSudokuApp {
 
       let dr = 0;
       let dc = 0;
-      if (e.key === 'ArrowUp' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyW')) dr = -1;
-      else if (e.key === 'ArrowDown' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyS')) dr = 1;
-      else if (e.key === 'ArrowLeft' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyA')) dc = -1;
-      else if (e.key === 'ArrowRight' || (!e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyD')) dc = 1;
+      const allowWASD = maxD < 12; // On 12x12, A/B/C enter symbols 10/11/12
+      if (e.key === 'ArrowUp' || (allowWASD && !e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyW')) dr = -1;
+      else if (e.key === 'ArrowDown' || (allowWASD && !e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyS')) dr = 1;
+      else if (e.key === 'ArrowLeft' || (allowWASD && !e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyA')) dc = -1;
+      else if (e.key === 'ArrowRight' || (allowWASD && !e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyD')) dc = 1;
 
       if (dr !== 0 || dc !== 0) {
         e.preventDefault();
-        if (this.focusedCell < 0) this.focusedCell = 0;
-        const r = (Math.floor(this.focusedCell / n) + dr + n) % n;
-        const c = ((this.focusedCell % n) + dc + n) % n;
-        const nextIdx = r * n + c;
+        if (this.focusedCell < 0) this.focusedCell = this.findFirstEditableCell();
+        const active = this.session.puzzle.activeCells;
+        let r = Math.floor(this.focusedCell / n);
+        let c = this.focusedCell % n;
+        let nextIdx = this.focusedCell;
+        for (let step = 0; step < n; step++) {
+          r = (r + dr + n) % n;
+          c = (c + dc + n) % n;
+          const cand = r * n + c;
+          if (!active || active[cand]) {
+            nextIdx = cand;
+            break;
+          }
+        }
         this.focusedCell = nextIdx;
         if (e.ctrlKey || e.metaKey || e.shiftKey) {
           this.pinnedCells.add(nextIdx);
           this.batchTargetActive = true;
         } else {
-          // Moving with arrow keys keeps pinnedCells visible while moving normal focus!
           this.batchTargetActive = false;
         }
         soundEngine.tap();
@@ -1969,7 +2345,7 @@ export class OmniSudokuApp {
 
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (code === 'KeyQ') this.setEntryMode(this.entryMode === 'corner' ? 'value' : 'corner');
-        else if (code === 'KeyC') this.setEntryMode(this.entryMode === 'color' ? 'value' : 'color');
+        else if (code === 'KeyC' && maxD < 12) this.setEntryMode(this.entryMode === 'color' ? 'value' : 'color');
         else if (code === 'KeyV') this.setEntryMode('value');
         else if (code === 'KeyZ') this.undo();
         else if (code === 'KeyY') this.redo();
@@ -1984,7 +2360,9 @@ export class OmniSudokuApp {
   private renderAll(): void {
     this.renderHeaderAndMeta();
     this.renderBoard();
+    this.renderCanvasHud();
     this.renderWorkbench();
+    this.renderLandscapeControls();
     this.renderMobileDock();
     this.renderMobileContextStrip();
     this.renderStatusBadge();
@@ -2047,10 +2425,10 @@ export class OmniSudokuApp {
       </button>
 
       <div class="dd-section-label">
-        <span>选择数独变体（共 ${VARIANTS.length} 种）</span>
-        <span class="rail-hint">带圆点 = 有未完残局，切回秒续</span>
+        <span>选择数独变体（共 ${VARIANTS.length} 种，按棋盘与规则分类）</span>
+        <span class="rail-hint">圆点 = 有未完残局，切回秒续</span>
       </div>
-      <div class="dd-variant-grid" id="dd-variant-grid"></div>
+      <div class="dd-categories" id="dd-categories"></div>
 
       <div class="dd-section-label">
         <span>选择难度</span>
@@ -2064,25 +2442,33 @@ export class OmniSudokuApp {
       this.startOrResumeDaily();
     });
 
-    const grid = this.dropdownPanelEl.querySelector('#dd-variant-grid')!;
-    for (const v of VARIANTS) {
-      const active = !this.isDailyMode && this.session.puzzle.variant === v.id;
-      const saved = this.store.sessions[v.id];
-      const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
+    const catHost = this.dropdownPanelEl.querySelector('#dd-categories')!;
+    for (const cat of VARIANT_CATEGORIES) {
+      const groupVars = VARIANTS.filter((v) => v.category === cat.id);
+      const sec = document.createElement('div');
+      sec.className = 'dd-cat-group';
+      sec.innerHTML = `<div class="dd-cat-title">${cat.title}</div><div class="dd-variant-grid"></div>`;
+      const grid = sec.querySelector('.dd-variant-grid')!;
+      for (const v of groupVars) {
+        const active = !this.isDailyMode && this.session.puzzle.variant === v.id;
+        const saved = this.store.sessions[v.id];
+        const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `variant-chip${active ? ' active' : ''}`;
-      btn.innerHTML = `
-        <span class="vc-icon">${v.accentIcon}</span>
-        <div class="vc-info">
-          <span class="vc-name">${v.name}</span>
-          <span class="vc-tag">${v.tag}</span>
-        </div>
-        ${hasSaved ? '<span class="vc-dot" aria-label="有未完残局"></span>' : ''}
-      `;
-      btn.addEventListener('click', () => this.switchVariant(v.id));
-      grid.appendChild(btn);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `variant-chip${active ? ' active' : ''}`;
+        btn.innerHTML = `
+          <span class="vc-icon">${v.accentIcon}</span>
+          <div class="vc-info">
+            <span class="vc-name">${v.name}</span>
+            <span class="vc-tag">${v.tag}</span>
+          </div>
+          ${hasSaved ? '<span class="vc-dot" aria-label="有未完残局"></span>' : ''}
+        `;
+        btn.addEventListener('click', () => this.switchVariant(v.id));
+        grid.appendChild(btn);
+      }
+      catHost.appendChild(sec);
     }
 
     const diffRow = this.dropdownPanelEl.querySelector('#dd-diff-row')!;
@@ -2176,6 +2562,7 @@ export class OmniSudokuApp {
       activeHint: this.activeHint,
       activeDrawTool: this.activeDrawTool,
       activeDrawColor: this.activeDrawColor,
+      panModeActive: this.panHandMode || this.spacePanHeld,
       paused: this.paused,
     });
   }
@@ -2194,6 +2581,46 @@ export class OmniSudokuApp {
       );
 
     container.innerHTML = '';
+
+    // Floating Draggable Window Header (or Minimized Pill) when Floating Mode is Active
+    if (!isMobileModal && this.floatingTools) {
+      if (this.floatingMinimized) {
+        const pill = document.createElement('div');
+        pill.className = 'wb-float-pill-drag';
+        pill.innerHTML = `
+          <span class="wfp-grip">⋮⋮</span>
+          <button type="button" class="wfp-expand-btn" id="wb-float-expand">🧰 展开工具</button>
+          <button type="button" class="wfp-dock-btn" id="wb-float-dock-min" aria-label="停靠回侧栏">📌</button>
+        `;
+        pill.querySelector('#wb-float-expand')?.addEventListener('click', () => {
+          this.floatingMinimized = false;
+          soundEngine.tap();
+          this.syncFloatingLayout();
+          this.renderWorkbench();
+        });
+        pill.querySelector('#wb-float-dock-min')?.addEventListener('click', () => this.toggleFloatingTools(false));
+        container.appendChild(pill);
+        return;
+      }
+
+      const handle = document.createElement('div');
+      handle.className = 'wb-float-handle';
+      handle.innerHTML = `
+        <span class="wfh-title">⋮⋮ 悬浮工具窗</span>
+        <div class="wfh-actions">
+          <button type="button" class="wfh-btn" id="wb-float-min" aria-label="收起为浮标">— 收起</button>
+          <button type="button" class="wfh-btn" id="wb-float-dock" aria-label="停靠回侧栏">📌 停靠</button>
+        </div>
+      `;
+      handle.querySelector('#wb-float-min')?.addEventListener('click', () => {
+        this.floatingMinimized = true;
+        soundEngine.tap();
+        this.syncFloatingLayout();
+        this.renderWorkbench();
+      });
+      handle.querySelector('#wb-float-dock')?.addEventListener('click', () => this.toggleFloatingTools(false));
+      container.appendChild(handle);
+    }
 
     // Top Slim Control Bar: Preset toggle + Quick Undo/Redo/Erase + Pinned Selection Controls
     const topBar = document.createElement('div');
@@ -2277,7 +2704,7 @@ export class OmniSudokuApp {
       else this.renderWorkbench();
     };
 
-    const n = this.session.puzzle.size;
+    const maxD = getPuzzleMaxDigit(this.session.puzzle);
     const bivalueCount = this.countBivalueCells();
 
     interface ModuleDef {
@@ -2297,14 +2724,14 @@ export class OmniSudokuApp {
         icon: '⌨',
         title: '出数',
         statusTag: isFast ? '快填' : '',
-        buildBody: (body) => this.buildValuePadTile(body, n),
+        buildBody: (body) => this.buildValuePadTile(body, maxD),
       });
       modules.push({
         id: 'candidates',
         icon: '⊞',
         title: '候选数',
-        statusTag: this.candPadKind === 'corner' ? '角落' : '3×3',
-        buildBody: (body) => this.buildCandidatePadTile(body, n, rerenderHost),
+        statusTag: this.candPadKind === 'corner' ? '角落' : '候选',
+        buildBody: (body) => this.buildCandidatePadTile(body, maxD, rerenderHost),
       });
     }
 
@@ -2316,7 +2743,7 @@ export class OmniSudokuApp {
       icon: '✦',
       title: '高亮 & XY',
       statusTag: hlTagParts.join('·'),
-      buildBody: (body) => this.buildHighlightTile(body, n, bivalueCount, rerenderHost),
+      buildBody: (body) => this.buildHighlightTile(body, maxD, bivalueCount, rerenderHost),
     });
 
     modules.push({
@@ -2332,7 +2759,7 @@ export class OmniSudokuApp {
       icon: '🖍',
       title: '候选涂色',
       statusTag: this.entryMode === 'cand-color' ? '键入中' : '',
-      buildBody: (body) => this.buildCandColorTile(body, n, rerenderHost),
+      buildBody: (body) => this.buildCandColorTile(body, maxD, rerenderHost),
     });
 
     const markCount = Object.keys(this.session.cellMarks).length;
@@ -2374,10 +2801,10 @@ export class OmniSudokuApp {
     const openMods = modules.filter((m) => panels[m.id]);
     const collapsedMods = modules.filter((m) => !panels[m.id]);
 
-    // 1. Multi-column Open Modules Grid (1-2 open -> 2-col roomy; 3+ open -> crisp 3-col matrix!)
+    // 1. Multi-column Open Modules Grid (floating uses compact 2-col max; docked uses 2-col or 3-col!)
     if (openMods.length > 0) {
       const openGrid = document.createElement('div');
-      const cols = isMobileModal ? 1 : openMods.length <= 2 ? 2 : 3;
+      const cols = isMobileModal ? 1 : this.floatingTools ? Math.min(2, openMods.length) : openMods.length <= 2 ? 2 : 3;
       openGrid.className = `wb-open-grid cols-${cols}`;
 
       for (const mod of openMods) {
@@ -2449,7 +2876,7 @@ export class OmniSudokuApp {
     container.scrollTop = scrollTop;
   }
 
-  private buildValuePadTile(body: HTMLElement, n: number): void {
+  private buildValuePadTile(body: HTMLElement, maxD: number): void {
     const isFast = this.store.preferences.inputDirection === 'digit-first';
     const dirBtn = document.createElement('button');
     dirBtn.type = 'button';
@@ -2458,21 +2885,29 @@ export class OmniSudokuApp {
     dirBtn.addEventListener('click', () => this.toggleInputDirection());
     body.appendChild(dirBtn);
 
-    const placed = new Array<number>(n + 1).fill(0);
-    for (const v of this.session.values) {
-      if (v >= 1 && v <= n) placed[v]++;
+    const active = this.session.puzzle.activeCells;
+    const totalExpectedPerSymbol = this.session.puzzle.subgrids
+      ? Math.round(
+          (active ? active.filter(Boolean).length : this.session.values.length) / maxD
+        )
+      : maxD;
+    const placed = new Array<number>(maxD + 1).fill(0);
+    for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
+      const v = this.session.values[i];
+      if (v >= 1 && v <= maxD) placed[v]++;
     }
 
     const pad = document.createElement('div');
-    pad.className = 'tile-pad-3x3';
-    for (let d = 1; d <= n; d++) {
-      const rem = Math.max(0, n - placed[d]);
-      const isDone = placed[d] >= n;
+    pad.className = `tile-pad-3x3 pad-max-${maxD}`;
+    for (let d = 1; d <= maxD; d++) {
+      const rem = Math.max(0, totalExpectedPerSymbol - placed[d]);
+      const isDone = placed[d] >= totalExpectedPerSymbol;
       const isLocked = isFast && !this.batchTargetActive && this.lockedDigit === d && this.entryMode === 'value';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `tile-num-key${isDone ? ' exhausted' : ''}${isLocked ? ' locked' : ''}`;
-      btn.innerHTML = `<span class="tnk-d">${d}</span><span class="tnk-r">${isDone ? '✓' : rem}</span>`;
+      btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span><span class="tnk-r">${isDone ? '✓' : rem}</span>`;
       btn.addEventListener('click', () => {
         if (isFast && !this.batchTargetActive && !this.activeMarginNote) {
           this.entryMode = 'value';
@@ -2480,6 +2915,7 @@ export class OmniSudokuApp {
           soundEngine.tap();
           this.renderBoard();
           this.renderWorkbench();
+          this.renderLandscapeControls();
           return;
         }
         this.handleDigitAction(d, 'value');
@@ -2489,11 +2925,11 @@ export class OmniSudokuApp {
     body.appendChild(pad);
   }
 
-  private buildCandidatePadTile(body: HTMLElement, n: number, rerender: () => void): void {
+  private buildCandidatePadTile(body: HTMLElement, maxD: number, rerender: () => void): void {
     const seg = document.createElement('div');
     seg.className = 'tile-seg-2';
     seg.innerHTML = `
-      <button type="button" class="tile-seg-btn${this.candPadKind === 'center' ? ' active' : ''}" data-k="center">3×3 候选</button>
+      <button type="button" class="tile-seg-btn${this.candPadKind === 'center' ? ' active' : ''}" data-k="center">常规候选</button>
       <button type="button" class="tile-seg-btn${this.candPadKind === 'corner' ? ' active' : ''}" data-k="corner">角落记号</button>
     `;
     seg.querySelectorAll('button').forEach((btn) => {
@@ -2506,12 +2942,12 @@ export class OmniSudokuApp {
     body.appendChild(seg);
 
     const pad = document.createElement('div');
-    pad.className = 'tile-pad-3x3';
-    for (let d = 1; d <= n; d++) {
+    pad.className = `tile-pad-3x3 pad-max-${maxD}`;
+    for (let d = 1; d <= maxD; d++) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tile-num-key cand-style';
-      btn.innerHTML = `<span class="tnk-d">${d}</span>`;
+      btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span>`;
       btn.addEventListener('click', () => this.handleDigitAction(d, this.candPadKind));
       pad.appendChild(btn);
     }
@@ -2519,8 +2955,10 @@ export class OmniSudokuApp {
   }
 
   private countBivalueCells(): number {
+    const active = this.session.puzzle.activeCells;
     let cnt = 0;
     for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
       if (this.session.values[i] === 0 && popcount(this.session.centerNotes[i]) === 2) cnt++;
     }
     return cnt;
@@ -2528,18 +2966,18 @@ export class OmniSudokuApp {
 
   private buildHighlightTile(
     body: HTMLElement,
-    n: number,
+    maxD: number,
     bivalueCount: number,
     rerender: () => void
   ): void {
     const grid = document.createElement('div');
-    grid.className = 'tile-pad-3x3 compact-hl';
-    for (let d = 1; d <= n; d++) {
+    grid.className = `tile-pad-3x3 compact-hl pad-max-${maxD}`;
+    for (let d = 1; d <= maxD; d++) {
       const on = this.highlightedDigits.has(d);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `hl-digit-btn${on ? ' active' : ''}`;
-      btn.textContent = String(d);
+      btn.textContent = formatSymbol(d);
       btn.addEventListener('click', () => {
         if (this.highlightedDigits.has(d)) this.highlightedDigits.delete(d);
         else this.highlightedDigits.add(d);
@@ -2640,7 +3078,7 @@ export class OmniSudokuApp {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `cand-apply-btn csw-${this.activeCandColor}`;
-      btn.textContent = String(d);
+      btn.textContent = formatSymbol(d);
       btn.addEventListener('click', () => {
         this.applyCandidateColorToSelection(d, this.activeCandColor);
         rerender();
@@ -2795,8 +3233,8 @@ export class OmniSudokuApp {
 
   private buildCalc45Tile(body: HTMLElement, rerender: () => void): void {
     const { puzzle, values } = this.session;
-    const n = puzzle.size;
-    const unitFullSum = (n * (n + 1)) / 2;
+    const maxD = getPuzzleMaxDigit(puzzle);
+    const unitFullSum = (maxD * (maxD + 1)) / 2;
     const refCells =
       this.pinnedCells.size > 0
         ? Array.from(this.pinnedCells)
@@ -2833,7 +3271,7 @@ export class OmniSudokuApp {
       autoTarget = activeSingleCage.sum;
       label = `笼${activeSingleCage.cells.length}格=${activeSingleCage.sum}`;
     } else if (refCells.length > 1) {
-      const units = Math.max(1, Math.round(refCells.length / n));
+      const units = Math.max(1, Math.round(refCells.length / maxD));
       autoTarget = units * unitFullSum;
     }
 
@@ -2922,8 +3360,8 @@ export class OmniSudokuApp {
     targetRow.appendChild(customInput);
     body.appendChild(targetRow);
 
-    if (remEmpty >= 1 && remEmpty <= n && remSum >= 1) {
-      const allCombos = getKillerCombinations(remEmpty, remSum, n);
+    if (remEmpty >= 1 && remEmpty <= Math.min(9, maxD) && remSum >= 1 && maxD <= 9) {
+      const allCombos = getKillerCombinations(remEmpty, remSum, maxD);
       const blockedDigits = new Set<number>(
         refCells.length <= 1 && activeSingleCage ? filledDigits : []
       );
@@ -3053,6 +3491,112 @@ export class OmniSudokuApp {
 
   private renderWorkbench(): void {
     this.buildWorkbenchPanels(this.rightWorkbenchEl, false);
+    this.renderLandscapeControls();
+  }
+
+  /**
+   * Compact Landscape Mobile Console (sudoku.coach style):
+   * Active tool card (keypad / candidate / color / draw / calc45 / assist) + Far-Right slim vertical icon rail!
+   */
+  private renderLandscapeControls(): void {
+    if (!this.landscapePanelEl || !this.landscapeRailEl) return;
+    const maxD = getPuzzleMaxDigit(this.session.puzzle);
+    const canUndo = this.session.undoStack.length > 0;
+    const canRedo = this.session.redoStack.length > 0;
+    const pinCount = this.pinnedCells.size;
+    const vMeta = VARIANT_MAP[this.session.puzzle.variant];
+
+    // 1. Far-Right Slim Vertical Icon Rail
+    const railItems: Array<{ id: LandscapeTabId; icon: string; label: string }> = [
+      { id: 'input', icon: '1', label: '出数' },
+      { id: 'candidates', icon: '123', label: '候选' },
+      { id: 'highlight', icon: '✦', label: '高亮' },
+      { id: 'cellColor', icon: '🎨', label: '涂色' },
+      { id: 'drawing', icon: '↗', label: '画链' },
+      { id: 'calc45', icon: '∑', label: '45' },
+      { id: 'assist', icon: '🧰', label: '辅助' },
+    ];
+
+    this.landscapeRailEl.innerHTML = '';
+
+    const varBtn = document.createElement('button');
+    varBtn.type = 'button';
+    varBtn.className = 'lrail-btn lrail-meta';
+    varBtn.innerHTML = `<span class="lrb-ico">☰</span><span class="lrb-lbl">${vMeta.shortName}</span>`;
+    varBtn.addEventListener('click', () => this.openVariantDrawerModal());
+    this.landscapeRailEl.appendChild(varBtn);
+
+    for (const item of railItems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `lrail-btn${this.landscapeTab === item.id ? ' active' : ''}`;
+      btn.innerHTML = `<span class="lrb-ico">${item.icon}</span><span class="lrb-lbl">${item.label}</span>`;
+      btn.addEventListener('click', () => {
+        this.landscapeTab = item.id;
+        soundEngine.tap();
+        this.renderLandscapeControls();
+      });
+      this.landscapeRailEl.appendChild(btn);
+    }
+
+    const setBtn = document.createElement('button');
+    setBtn.type = 'button';
+    setBtn.className = 'lrail-btn lrail-meta';
+    setBtn.innerHTML = `<span class="lrb-ico">⚙</span><span class="lrb-lbl">设置</span>`;
+    setBtn.addEventListener('click', () => this.openSettingsModal());
+    this.landscapeRailEl.appendChild(setBtn);
+
+    // 2. Compact Landscape Active Panel
+    this.landscapePanelEl.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.className = 'lpanel-head';
+    head.innerHTML = `
+      <span class="lph-title">${vMeta.shortName} · ${safeDiffName(this.session.puzzle.difficulty)}</span>
+      <span class="lph-timer">${formatDuration(this.session.elapsedSeconds)}</span>
+    `;
+    this.landscapePanelEl.appendChild(head);
+
+    const ops = document.createElement('div');
+    ops.className = 'lpanel-ops';
+    ops.innerHTML = `
+      <button type="button" class="lpop-btn" id="lp-undo" ${canUndo ? '' : 'disabled'}>↶</button>
+      <button type="button" class="lpop-btn" id="lp-redo" ${canRedo ? '' : 'disabled'}>↷</button>
+      <button type="button" class="lpop-btn" id="lp-erase">⌫</button>
+      <button type="button" class="lpop-btn${this.virtualCtrlMode || pinCount > 0 ? ' active' : ''}" id="lp-ctrl">${
+        pinCount > 0 ? `框${pinCount}` : 'Ctrl'
+      }</button>
+      <button type="button" class="lpop-btn${this.activeHint ? ' active' : ''}" id="lp-hint">💡</button>
+    `;
+    ops.querySelector('#lp-undo')?.addEventListener('click', () => this.undo());
+    ops.querySelector('#lp-redo')?.addEventListener('click', () => this.redo());
+    ops.querySelector('#lp-erase')?.addEventListener('click', () => this.eraseSelected());
+    ops.querySelector('#lp-ctrl')?.addEventListener('click', () => {
+      if (pinCount > 0 && !this.virtualCtrlMode) this.clearPinnedCells();
+      else this.toggleVirtualCtrlMode();
+    });
+    ops.querySelector('#lp-hint')?.addEventListener('click', () => this.handleHintAction());
+    this.landscapePanelEl.appendChild(ops);
+
+    const body = document.createElement('div');
+    body.className = 'lpanel-body';
+    const rerender = () => this.renderLandscapeControls();
+    if (this.landscapeTab === 'input') {
+      this.buildValuePadTile(body, maxD);
+    } else if (this.landscapeTab === 'candidates') {
+      this.buildCandidatePadTile(body, maxD, rerender);
+    } else if (this.landscapeTab === 'highlight') {
+      this.buildHighlightTile(body, maxD, this.countBivalueCells(), rerender);
+    } else if (this.landscapeTab === 'cellColor') {
+      this.buildCellColorTile(body, rerender);
+    } else if (this.landscapeTab === 'drawing') {
+      this.buildDrawingTile(body, rerender);
+    } else if (this.landscapeTab === 'calc45') {
+      this.buildCalc45Tile(body, rerender);
+    } else {
+      this.buildAssistTile(body, rerender);
+    }
+    this.landscapePanelEl.appendChild(body);
   }
 
   private renderMobileDock(): void {
@@ -3124,23 +3668,31 @@ export class OmniSudokuApp {
       this.toolRowMobileEl.appendChild(btn);
     }
 
-    const n = this.session.puzzle.size;
-    const placed = new Array<number>(n + 1).fill(0);
-    for (const v of this.session.values) {
-      if (v >= 1 && v <= n) placed[v]++;
+    const maxD = getPuzzleMaxDigit(this.session.puzzle);
+    const active = this.session.puzzle.activeCells;
+    const totalExpectedPerSymbol = this.session.puzzle.subgrids
+      ? Math.round(
+          (active ? active.filter(Boolean).length : this.session.values.length) / maxD
+        )
+      : maxD;
+    const placed = new Array<number>(maxD + 1).fill(0);
+    for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
+      const v = this.session.values[i];
+      if (v >= 1 && v <= maxD) placed[v]++;
     }
     this.numpadMobileEl.innerHTML = '';
-    this.numpadMobileEl.dataset.size = String(n);
-    for (let d = 1; d <= n; d++) {
-      const rem = Math.max(0, n - placed[d]);
-      const isDone = placed[d] >= n;
+    this.numpadMobileEl.dataset.size = String(maxD);
+    for (let d = 1; d <= maxD; d++) {
+      const rem = Math.max(0, totalExpectedPerSymbol - placed[d]);
+      const isDone = placed[d] >= totalExpectedPerSymbol;
       const isLocked =
         isFast && !this.batchTargetActive && this.lockedDigit === d && this.entryMode !== 'color';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `num-key${isDone ? ' exhausted' : ''}${isLocked ? ' locked' : ''}`;
       btn.innerHTML = `
-        <span class="nk-digit">${d}</span>
+        <span class="nk-digit">${formatSymbol(d)}</span>
         <span class="nk-rem">${isDone ? '✓' : rem}</span>
       `;
       btn.addEventListener('click', () => this.handleDigitAction(d));
@@ -3300,7 +3852,7 @@ export class OmniSudokuApp {
         </button>
 
         <div class="drawer-label">选择变体（共 ${VARIANTS.length} 种，圆点 = 有未完残局）</div>
-        <div class="drawer-variant-grid" id="dr-variants"></div>
+        <div class="drawer-categories" id="dr-variants"></div>
 
         <div class="drawer-label">选择难度并开新局（当前：${safeDiffName(selectedDiff)}级）</div>
         <div class="diff-row drawer-diff" id="dr-diffs"></div>
@@ -3316,23 +3868,31 @@ export class OmniSudokuApp {
         this.startOrResumeDaily();
       });
 
-      const vGrid = body.querySelector('#dr-variants')!;
-      for (const v of VARIANTS) {
-        const saved = this.store.sessions[v.id];
-        const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `variant-chip${selectedVariant === v.id && !this.isDailyMode ? ' active' : ''}`;
-        btn.innerHTML = `
-          <span class="vc-icon">${v.accentIcon}</span>
-          <span class="vc-name">${v.shortName}</span>
-          ${hasSaved ? '<span class="vc-dot"></span>' : ''}
-        `;
-        btn.addEventListener('click', () => {
-          close();
-          this.switchVariant(v.id);
-        });
-        vGrid.appendChild(btn);
+      const vCatHost = body.querySelector('#dr-variants')!;
+      for (const cat of VARIANT_CATEGORIES) {
+        const groupVars = VARIANTS.filter((v) => v.category === cat.id);
+        const sec = document.createElement('div');
+        sec.className = 'dd-cat-group';
+        sec.innerHTML = `<div class="dd-cat-title">${cat.title}</div><div class="drawer-variant-grid"></div>`;
+        const vGrid = sec.querySelector('.drawer-variant-grid')!;
+        for (const v of groupVars) {
+          const saved = this.store.sessions[v.id];
+          const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `variant-chip${selectedVariant === v.id && !this.isDailyMode ? ' active' : ''}`;
+          btn.innerHTML = `
+            <span class="vc-icon">${v.accentIcon}</span>
+            <span class="vc-name">${v.shortName}</span>
+            ${hasSaved ? '<span class="vc-dot"></span>' : ''}
+          `;
+          btn.addEventListener('click', () => {
+            close();
+            this.switchVariant(v.id);
+          });
+          vGrid.appendChild(btn);
+        }
+        vCatHost.appendChild(sec);
       }
 
       const dRow = body.querySelector('#dr-diffs')!;
@@ -3588,7 +4148,7 @@ export class OmniSudokuApp {
 
     body.innerHTML = `
       <div class="transfer-section">
-        <div class="ts-title">导出全量存档（13 变体残局 + 画链/墙/涂色 + 四边手记 + Top 50 + 设置）</div>
+        <div class="ts-title">导出全量存档（${VARIANTS.length} 变体残局 + 画链/墙/涂色 + 四边手记 + Top 50 + 设置）</div>
         <textarea class="omni-textarea" id="tr-export-code" readonly rows="3">${saveCode}</textarea>
         <div class="ts-actions">
           <button type="button" class="omni-btn primary sm" id="tr-copy-btn">复制 OMNI1: 存档码</button>

@@ -36,7 +36,7 @@ function assert(cond: boolean, msg: string): void {
   }
 }
 
-console.log('=== 1. 13 Variants x 4 Difficulties (52 Combinations) Verification ===');
+console.log(`=== 1. ${VARIANTS.length} Variants x 4 Difficulties (${VARIANTS.length * 4} Combinations) Verification ===`);
 
 let maxGenMs = 0;
 let totalGenMs = 0;
@@ -60,24 +60,38 @@ for (const v of VARIANTS) {
     const validSol = validateCompletedBoard(puzzle.solution, puzzle.variant, puzzle.size, puzzle.constraints);
     assert(validSol.valid, `${tag}: solution invalid (${validSol.reason ?? ''})`);
 
-    // 3. Givens subset of solution
+    // 3. Givens subset of solution (skipping void cells)
     let givenCount = 0;
+    let activeCount = 0;
     let mismatch = false;
     for (let i = 0; i < puzzle.givens.length; i++) {
+      if (puzzle.activeCells && !puzzle.activeCells[i]) {
+        if (puzzle.givens[i] !== 0 || puzzle.solution[i] !== 0) mismatch = true;
+        continue;
+      }
+      activeCount++;
       if (puzzle.givens[i] !== 0) {
         givenCount++;
         if (puzzle.givens[i] !== puzzle.solution[i]) mismatch = true;
       }
     }
     assert(!mismatch, `${tag}: given does not match solution`);
-    assert(givenCount < puzzle.size * puzzle.size, `${tag}: no empty cells carved`);
+    assert(givenCount < activeCount, `${tag}: no empty cells carved`);
 
     // 4. Unique solution check
     const solCount = countSolutions(puzzle.givens, puzzle.variant, puzzle.size, puzzle.constraints, 2, 200000);
     assert(solCount === 1, `${tag}: expected 1 unique solution, got ${solCount}`);
 
     // 5. Variant-specific structural checks
-    if (v.id === 'killer') {
+    if (v.id === 'mini4') {
+      assert(puzzle.size === 4 && puzzle.maxDigit === 4 && activeCount === 16, `${tag}: mini4 structure invalid`);
+    } else if (v.id === 'mega12') {
+      assert(puzzle.size === 12 && puzzle.maxDigit === 12 && activeCount === 144, `${tag}: mega12 structure invalid`);
+    } else if (v.id === 'twin') {
+      assert(puzzle.size === 15 && activeCount === 153 && (puzzle.subgrids?.length ?? 0) === 2, `${tag}: twin expected 153 active cells, got ${activeCount}`);
+    } else if (v.id === 'samurai') {
+      assert(puzzle.size === 21 && activeCount === 369 && (puzzle.subgrids?.length ?? 0) === 5, `${tag}: samurai expected 369 active cells, got ${activeCount}`);
+    } else if (v.id === 'killer') {
       const cages = puzzle.constraints.killerCages ?? [];
       const covered = new Set<number>();
       for (const c of cages) for (const idx of c.cells) covered.add(idx);
@@ -101,12 +115,18 @@ for (const v of VARIANTS) {
         ? [...sky.top, ...sky.bottom, ...sky.left, ...sky.right].filter((x) => x > 0).length
         : 0;
       assert(clueTotal >= 20, `${tag}: too few skyscraper clues (${clueTotal})`);
+    } else if (v.id === 'sandwich') {
+      const sand = puzzle.constraints.sandwich;
+      const clueTotal = sand
+        ? [...sand.top, ...sand.left].filter((x) => x >= 0).length
+        : 0;
+      assert(clueTotal >= 14, `${tag}: too few sandwich clues (${clueTotal})`);
     }
 
-    // 6. Auto-candidate legality check: every empty cell's legal mask MUST include solution[i]
+    // 6. Auto-candidate legality check: every active empty cell's legal mask MUST include solution[i]
     const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
     let candOk = true;
-    for (let i = 0; i < ctx.cellCount; i++) {
+    for (const i of ctx.activeIndices) {
       if (puzzle.givens[i] === 0) {
         const m = getLegalMask(ctx, puzzle.givens, i);
         if ((m & (1 << puzzle.solution[i])) === 0) {
@@ -131,7 +151,7 @@ for (const v of VARIANTS) {
 }
 
 console.log(
-  `\n52-combo timing summary: avg=${(totalGenMs / comboCount).toFixed(1)}ms, max=${maxGenMs.toFixed(1)}ms (limit < 150ms)\n`
+  `\n${comboCount}-combo timing summary: avg=${(totalGenMs / comboCount).toFixed(1)}ms, max=${maxGenMs.toFixed(1)}ms (limit < 150ms)\n`
 );
 
 console.log('=== 2. Killer Sum Partition & Margin Math Auto-Eval Check ===');
@@ -182,6 +202,12 @@ store.preferences.toolPanels.drawing = true;
 store.preferences.toolPanels.calc45 = true;
 store.sessions.classic = sClassic;
 store.sessions.killer = createFreshSession(pKiller);
+const pMega12 = generatePuzzle('mega12', 'beginner', { seed: 'save-test-mega12' });
+const pSamurai = generatePuzzle('samurai', 'beginner', { seed: 'save-test-samurai' });
+const sMega12 = createFreshSession(pMega12);
+sMega12.candidateColors['0:12'] = 4;
+store.sessions.mega12 = sMega12;
+store.sessions.samurai = createFreshSession(pSamurai);
 addCompletionRecord(store, {
   id: 'rec-1',
   variant: 'classic',
@@ -229,6 +255,14 @@ if (decoded.ok) {
     '4-side margin notes lost after roundtrip'
   );
   assert(Boolean(decoded.store.sessions.killer), 'Independent killer session lost after roundtrip');
+  assert(
+    Boolean(decoded.store.sessions.mega12) && decoded.store.sessions.mega12?.candidateColors['0:12'] === 4,
+    'Mega12 session or 12-symbol candidateColor lost after roundtrip'
+  );
+  assert(
+    Boolean(decoded.store.sessions.samurai) && decoded.store.sessions.samurai?.puzzle.size === 21,
+    'Samurai 21x21 session lost after roundtrip'
+  );
   assert(getTopRecords(decoded.store, 'classic', 'beginner', 50).length === 1, 'Top record lost after roundtrip');
   assert(Boolean(decoded.store.dailyCompleted['2026-12-25']), 'Daily check-in lost after roundtrip');
 }
