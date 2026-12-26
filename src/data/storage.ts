@@ -27,7 +27,6 @@ export const ALL_TOOL_PANEL_IDS: readonly ToolPanelId[] = [
   'marks',
   'drawing',
   'calc45',
-  'assist',
 ] as const;
 
 export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
@@ -40,7 +39,6 @@ export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
     marks: false,
     drawing: false,
     calc45: false,
-    assist: false,
   };
 }
 

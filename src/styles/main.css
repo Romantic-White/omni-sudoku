@@ -347,6 +347,49 @@ button:disabled {
   margin-top: 1px;
 }
 
+/* Dedicated Top-Bar Assist Dropdown (closed by default, separated from normal gameplay tools) */
+.assist-dropdown-wrap {
+  position: relative;
+}
+
+.assist-dropdown-panel {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  width: 288px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+  z-index: 85;
+}
+
+.assist-dropdown-panel.open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.assist-pop-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.assist-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 /* Custom Game Dropdown Trigger & Floating Popover */
 .variant-dropdown-wrap {
   position: relative;
@@ -1384,18 +1427,17 @@ button:disabled {
 .board-cell.tint-8 { background: var(--tint-8); }
 .board-cell.tint-9 { background: var(--tint-9); }
 
-/* XY Bivalue Cell Highlight */
+/* Bivalue (双候选格) Cell Highlight */
 .board-cell.is-bivalue {
   box-shadow: inset 0 0 0 99px rgba(124, 92, 224, 0.14), inset 0 0 0 1.8px rgba(124, 92, 224, 0.52);
 }
 .board-cell.is-bivalue::before {
-  content: 'XY';
+  content: '双';
   position: absolute;
   right: 2px;
   top: 1px;
-  font-size: 7.5px;
+  font-size: 8px;
   font-weight: 800;
-  letter-spacing: -0.03em;
   color: #6d4cd6;
   opacity: 0.78;
   pointer-events: none;
@@ -1861,9 +1903,16 @@ html.large-font .nk-digit { font-size: 27px; }
   font-size: 11px;
   font-weight: 700;
   color: var(--accent);
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 6px;
   background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+}
+
+.msb-clear.accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
 }
 
 /* ==========================================================================
@@ -2016,6 +2065,111 @@ html.large-font .nk-digit { font-size: 27px; }
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.wb-tile.span-2 {
+  grid-column: span 2;
+}
+
+.tile-micro-hint {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+}
+
+.tile-micro-hint.is-warn {
+  color: #b86a1f;
+  background: rgba(217, 140, 36, 0.12);
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.tile-action-bar.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.ink-bar.centered {
+  justify-content: space-between;
+  padding: 2px 2px 0;
+}
+
+.ink-bar-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+/* Plain-Language Calculator Card */
+.calc-card-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.calc-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.calc-formula {
+  font-size: 12px;
+  color: var(--ink-primary);
+}
+
+.calc-rev-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--ink-primary);
+}
+
+.calc-accent {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.calc-accent.ok { color: #1e9e63; }
+.calc-accent.warn { color: var(--cell-error-ink); }
+
+.calc-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.calc-quick-actions .wb-mini-btn {
+  padding: 4px 6px;
+  text-align: center;
+}
+
+.calc-line-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.calc-line-summary strong {
+  color: var(--ink-primary);
+  font-family: 'JetBrains Mono', Consolas, monospace;
 }
 
 .wb-tile-head {

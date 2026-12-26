@@ -43,8 +43,7 @@ export type ToolPanelId =
   | 'candColor'
   | 'marks'
   | 'drawing'
-  | 'calc45'
-  | 'assist';
+  | 'calc45';
 
 export type MarginSide = 'top' | 'bottom' | 'left' | 'right';
 
