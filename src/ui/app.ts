@@ -259,7 +259,7 @@ export class OmniSudokuApp {
   /** Number/candidate card sub-mode ('center' = 格内, 'corner' = 角落, 'joint' = 边角) */
   private candPadKind: 'center' | 'corner' | 'joint' = 'center';
   private activeCellColor = 1;
-  private multiColorMode = true;
+  private multiColorMode = false;
   private activeDrawTool: DrawToolId | null = null;
   private activeDrawColor: DrawInkColor = 'blue';
   private activeMarkColor: DrawInkColor = 'blue';
@@ -3653,8 +3653,8 @@ export class OmniSudokuApp {
     const modeSeg = document.createElement('div');
     modeSeg.className = 'tile-seg-2';
     modeSeg.innerHTML = `
-      <button type="button" class="tile-seg-btn${this.multiColorMode ? ' active' : ''}" data-cmode="multi">叠色</button>
       <button type="button" class="tile-seg-btn${!this.multiColorMode ? ' active' : ''}" data-cmode="single">单色</button>
+      <button type="button" class="tile-seg-btn${this.multiColorMode ? ' active' : ''}" data-cmode="multi">叠色</button>
     `;
     modeSeg.querySelectorAll('.tile-seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
