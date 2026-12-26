@@ -1777,22 +1777,105 @@ button:disabled {
   box-shadow: inset 0 0 0 99px var(--cell-error-bg);
 }
 
-/* Keep user cell surface coloring vividly visible on ALL cell states (empty, candidates, given, filled, focused, pinned) */
+/* Keep user cell surface coloring (single or multi-color split) vividly visible on ALL cell states */
 .board-cell[class*='tint-'].is-peer,
 .board-cell[class*='tint-'].is-crosshair-axis,
 .board-cell[class*='tint-'].is-variant-peer,
 .board-cell[class*='tint-'].is-selected,
 .board-cell[class*='tint-'].is-pinned-cell,
-.board-cell[class*='tint-'].is-pinned-cell.is-selected {
+.board-cell[class*='tint-'].is-pinned-cell.is-selected,
+.board-cell.has-multi-tint.is-peer,
+.board-cell.has-multi-tint.is-crosshair-axis,
+.board-cell.has-multi-tint.is-variant-peer,
+.board-cell.has-multi-tint.is-selected,
+.board-cell.has-multi-tint.is-pinned-cell,
+.board-cell.has-multi-tint.is-pinned-cell.is-selected {
   box-shadow: none;
 }
 
-.board-cell[class*='tint-'].is-same-digit {
+.board-cell[class*='tint-'].is-same-digit,
+.board-cell.has-multi-tint.is-same-digit {
   box-shadow: inset 0 0 0 2.5px var(--cell-same-ring);
 }
 
-.board-cell[class*='tint-'].is-error {
+.board-cell[class*='tint-'].is-error,
+.board-cell.has-multi-tint.is-error {
   box-shadow: inset 0 0 0 2.5px var(--cell-error-ink);
+}
+
+/* ==========================================================================
+   Fog of War Sudoku (战争迷雾) — Atmospheric Mist Layer & Dissolve Transition
+   ========================================================================== */
+
+.board-cell.is-fogged {
+  background:
+    radial-gradient(circle at 28% 26%, rgba(255, 255, 255, 0.34), transparent 58%),
+    radial-gradient(circle at 76% 74%, rgba(120, 114, 102, 0.24), transparent 62%),
+    linear-gradient(145deg, #c9c0b1 0%, #b5ab9a 52%, #a69c8b 100%);
+  border-color: rgba(94, 84, 70, 0.22);
+}
+
+[data-theme='bamboo'] .board-cell.is-fogged {
+  background:
+    radial-gradient(circle at 28% 26%, rgba(255, 255, 255, 0.32), transparent 58%),
+    radial-gradient(circle at 76% 74%, rgba(62, 98, 78, 0.24), transparent 62%),
+    linear-gradient(145deg, #bdd2c3 0%, #a5bfa9 52%, #94b19b 100%);
+}
+
+[data-theme='night'] .board-cell.is-fogged {
+  background:
+    radial-gradient(circle at 28% 26%, rgba(170, 190, 210, 0.14), transparent 58%),
+    radial-gradient(circle at 76% 74%, rgba(12, 16, 22, 0.45), transparent 62%),
+    linear-gradient(145deg, #323c47 0%, #27303a 52%, #202730 100%);
+}
+
+.board-cell.is-fogged::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.18), transparent 70%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+@keyframes fogLiftDissolve {
+  0% {
+    background-color: rgba(182, 172, 156, 0.72);
+    box-shadow: inset 0 0 18px rgba(255, 248, 226, 0.75);
+  }
+  55% {
+    background-color: rgba(232, 198, 126, 0.22);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: none;
+  }
+}
+
+.board-cell.is-fog-clearing {
+  animation: fogLiftDissolve 0.5s ease-out 1;
+}
+
+.svg-fog-clue {
+  transition: opacity 0.35s ease;
+}
+
+.svg-fog-clue.is-fog-hidden {
+  opacity: 0;
+}
+
+.rd-fog-tile {
+  fill: #bcb3a4;
+  stroke: rgba(94, 84, 70, 0.35);
+}
+
+[data-theme='night'] .rd-fog-tile {
+  fill: #2d3742;
+}
+
+.rd-fog-q {
+  fill: rgba(255, 255, 255, 0.78);
+  font-size: 11px;
 }
 
 /* Unit Completion Jade Wave Animation */
@@ -4767,7 +4850,8 @@ html.large-font .nk-digit { font-size: 27px; }
 .rank-table th { position: sticky; top: 0; background: var(--bg-subtle); font-weight: 700; color: var(--ink-secondary); }
 .rk-time { font-family: 'JetBrains Mono', Consolas, monospace; font-weight: 700; color: var(--accent); }
 .rk-num, .rk-date, .rk-meta { color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
-.rk-act-col { text-align: right; width: 54px; }
+.rk-act-col { text-align: right; white-space: nowrap; }
+.rk-act-btns { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; }
 .rk-poster-btn {
   padding: 2px 7px;
   border-radius: 6px;
@@ -4783,6 +4867,121 @@ html.large-font .nk-digit { font-size: 27px; }
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.rk-replay-btn {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.34);
+}
+.rk-replay-btn:hover {
+  color: #fff;
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+/* Solve Replay Playback Modal */
+.replay-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.replay-board-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.replay-board {
+  width: min(312px, 100%);
+  aspect-ratio: 1 / 1;
+  container-type: inline-size;
+  display: grid;
+  background: var(--board-bg);
+  border: 2px solid var(--grid-thick);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.rp-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--grid-thin);
+  border-bottom: 1px solid var(--grid-thin);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: clamp(9px, 5.4cqi, 20px);
+  line-height: 1;
+  color: var(--given-ink);
+}
+
+.replay-board[data-size='4'] .rp-cell { font-size: clamp(16px, 12cqi, 34px); }
+.replay-board[data-size='6'] .rp-cell { font-size: clamp(13px, 8cqi, 26px); }
+.replay-board[data-size='12'] .rp-cell { font-size: clamp(8px, 4.1cqi, 15px); }
+.replay-board[data-size='15'] .rp-cell { font-size: clamp(7px, 3.3cqi, 12px); }
+.replay-board[data-size='21'] .rp-cell { font-size: clamp(6px, 2.4cqi, 9.5px); }
+
+.rp-cell.is-void {
+  background: var(--bg-subtle);
+  border-color: transparent;
+}
+
+.rp-cell.is-given {
+  font-weight: 800;
+  color: var(--given-ink);
+}
+
+.rp-cell.is-user {
+  font-weight: 700;
+  color: var(--user-ink);
+}
+
+.rp-cell.is-active-step {
+  background: rgba(217, 140, 36, 0.34);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.rp-cell.box-r { border-right: 2px solid var(--grid-thick); }
+.rp-cell.box-b { border-bottom: 2px solid var(--grid-thick); }
+
+.replay-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.replay-scrubber {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.replay-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rp-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rp-speed-seg {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
 }
 
 /* Save Transfer Modal */

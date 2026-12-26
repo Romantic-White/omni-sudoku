@@ -5,8 +5,10 @@ import type {
   Difficulty,
   DrawInkColor,
   EdgeWall,
+  EntryMode,
   GameSession,
   JointNoteItem,
+  MoveLogEntry,
   PersistedStore,
   PuzzleData,
   QuickMarkSymbol,
@@ -238,11 +240,175 @@ function sanitizeJointNotes(raw: unknown, size: number): Record<string, JointNot
   return out;
 }
 
+function sanitizeColorMasks(rawMasks: unknown, legacyColors: readonly number[], cellCount: number): number[] {
+  if (Array.isArray(rawMasks) && rawMasks.length === cellCount) {
+    return Array.from({ length: cellCount }, (_, i) => {
+      const v = rawMasks[i];
+      return typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) & 0x1ff : 0;
+    });
+  }
+  // Migrate legacy single-color indices (1..9) cleanly into 9-bit color masks!
+  return Array.from({ length: cellCount }, (_, i) => {
+    const c = legacyColors[i] ?? 0;
+    return c >= 1 && c <= 9 ? 1 << (c - 1) : 0;
+  });
+}
+
+export function primaryColorFromMask(mask: number): number {
+  const m = mask & 0x1ff;
+  if (m === 0) return 0;
+  for (let c = 1; c <= 9; c++) {
+    if (m & (1 << (c - 1))) return c;
+  }
+  return 0;
+}
+
+/**
+ * Uniform multi-cell color toggle supporting SudokuPad multi-color splitting (stacking) and single-color modes.
+ */
+export function applyMultiColorToCells(
+  session: GameSession,
+  cells: readonly number[],
+  colorId: number,
+  multiColor: boolean
+): boolean {
+  if (cells.length === 0 || colorId < 1 || colorId > 9) return false;
+  const bit = 1 << (colorId - 1);
+  if (multiColor) {
+    const allHave = cells.every((idx) => ((session.colorMasks[idx] ?? 0) & bit) !== 0);
+    for (const idx of cells) {
+      const next = allHave ? (session.colorMasks[idx] ?? 0) & ~bit : (session.colorMasks[idx] ?? 0) | bit;
+      session.colorMasks[idx] = next;
+      session.colors[idx] = primaryColorFromMask(next);
+    }
+  } else {
+    const allExact = cells.every((idx) => (session.colorMasks[idx] ?? 0) === bit);
+    const next = allExact ? 0 : bit;
+    const primary = allExact ? 0 : colorId;
+    for (const idx of cells) {
+      session.colorMasks[idx] = next;
+      session.colors[idx] = primary;
+    }
+  }
+  return true;
+}
+
+/**
+ * Authentic SudokuPad 4-layer non-destructive erase:
+ * Layer 1: values -> Layer 2: active mode layer -> Layer 3: remaining pencil notes -> Layer 4: colors & quick marks.
+ */
+export function applyLayeredErase(
+  session: GameSession,
+  targets: readonly number[],
+  entryMode: EntryMode
+): { changed: boolean; clearedValues: number[]; layer: 'none' | 'value' | 'mode' | 'notes' | 'visual' } {
+  if (targets.length === 0) return { changed: false, clearedValues: [], layer: 'none' };
+  const { givens } = session.puzzle;
+  const maxD =
+    session.puzzle.maxDigit ??
+    (session.puzzle.size === 4 || session.puzzle.size === 6 || session.puzzle.size === 12
+      ? session.puzzle.size
+      : 9);
+
+  // Layer 1: Values only (never wipes colors or notes!)
+  const withValue = targets.filter((idx) => givens[idx] === 0 && session.values[idx] !== 0);
+  if (withValue.length > 0) {
+    for (const idx of withValue) session.values[idx] = 0;
+    return { changed: true, clearedValues: withValue, layer: 'value' };
+  }
+
+  // Layer 2: Active entryMode layer
+  if (entryMode === 'center') {
+    const withCenter = targets.filter((idx) => givens[idx] === 0 && session.centerNotes[idx] !== 0);
+    if (withCenter.length > 0) {
+      for (const idx of withCenter) {
+        session.centerNotes[idx] = 0;
+        for (let d = 1; d <= maxD; d++) {
+          if ((session.cornerNotes[idx] & (1 << d)) === 0) {
+            delete session.candidateColors[`${idx}:${d}`];
+          }
+        }
+      }
+      return { changed: true, clearedValues: [], layer: 'mode' };
+    }
+  } else if (entryMode === 'corner') {
+    const withCorner = targets.filter((idx) => givens[idx] === 0 && session.cornerNotes[idx] !== 0);
+    if (withCorner.length > 0) {
+      for (const idx of withCorner) {
+        session.cornerNotes[idx] = 0;
+        for (let d = 1; d <= maxD; d++) {
+          if ((session.centerNotes[idx] & (1 << d)) === 0) {
+            delete session.candidateColors[`${idx}:${d}`];
+          }
+        }
+      }
+      return { changed: true, clearedValues: [], layer: 'mode' };
+    }
+  } else if (entryMode === 'color') {
+    const withColor = targets.filter((idx) => (session.colorMasks[idx] ?? 0) !== 0 || session.colors[idx] !== 0);
+    if (withColor.length > 0) {
+      for (const idx of withColor) {
+        session.colorMasks[idx] = 0;
+        session.colors[idx] = 0;
+      }
+      return { changed: true, clearedValues: [], layer: 'mode' };
+    }
+  }
+
+  // Layer 3: Any remaining pencil marks (center or corner), preserving colors & marks
+  const withNotes = targets.filter(
+    (idx) => givens[idx] === 0 && (session.centerNotes[idx] !== 0 || session.cornerNotes[idx] !== 0)
+  );
+  if (withNotes.length > 0) {
+    for (const idx of withNotes) {
+      session.centerNotes[idx] = 0;
+      session.cornerNotes[idx] = 0;
+      for (let d = 1; d <= maxD; d++) delete session.candidateColors[`${idx}:${d}`];
+    }
+    return { changed: true, clearedValues: [], layer: 'notes' };
+  }
+
+  // Layer 4: Colors & quick marks
+  const withVisual = targets.filter(
+    (idx) => (session.colorMasks[idx] ?? 0) !== 0 || session.colors[idx] !== 0 || Boolean(session.cellMarks[idx])
+  );
+  if (withVisual.length > 0) {
+    for (const idx of withVisual) {
+      session.colorMasks[idx] = 0;
+      session.colors[idx] = 0;
+      delete session.cellMarks[idx];
+    }
+    return { changed: true, clearedValues: [], layer: 'visual' };
+  }
+
+  return { changed: false, clearedValues: [], layer: 'none' };
+}
+
+function sanitizeMoveLog(raw: unknown, cellCount: number, maxDigit: number, cap: number = 2500): MoveLogEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MoveLogEntry[] = [];
+  const start = Math.max(0, raw.length - cap);
+  for (let i = start; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const t = typeof obj.t === 'number' && Number.isFinite(obj.t) && obj.t >= 0 ? Math.floor(obj.t) : 0;
+    const c = typeof obj.c === 'number' && Number.isInteger(obj.c) ? obj.c : -1;
+    const v = typeof obj.v === 'number' && Number.isInteger(obj.v) ? obj.v : -1;
+    if (c >= 0 && c < cellCount && v >= 0 && v <= maxDigit) {
+      out.push({ t, c, v });
+    }
+  }
+  return out;
+}
+
 export function normalizeSessionNotes(session: GameSession): GameSession {
   const size = session.puzzle.size;
   const maxDigit = session.puzzle.maxDigit ?? (size === 4 || size === 6 || size === 12 ? size : 9);
   const cellCount = size * size;
   const raw = session as unknown as {
+    colorMasks?: unknown;
+    moveLog?: unknown;
     topNotes?: unknown;
     bottomNotes?: unknown;
     leftNotes?: unknown;
@@ -300,6 +466,13 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
   if (typeof raw.scratchpadText === 'string' && raw.scratchpadText.length > 0) {
     session.scratchpadText = raw.scratchpadText.slice(0, 2000);
   }
+  session.colorMasks = sanitizeColorMasks(raw.colorMasks, session.colors, cellCount);
+  for (let i = 0; i < cellCount; i++) {
+    if (session.colors[i] === 0 && session.colorMasks[i] !== 0) {
+      session.colors[i] = primaryColorFromMask(session.colorMasks[i]);
+    }
+  }
+  session.moveLog = sanitizeMoveLog(raw.moveLog, cellCount, maxDigit, 2500);
   session.candidateColors = sanitizeCandidateColors(raw.candidateColors, cellCount, maxDigit);
   session.links = sanitizeLinks(raw.links, cellCount);
   session.edgeWalls = sanitizeEdgeWalls(raw.edgeWalls, cellCount);
@@ -316,6 +489,8 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     centerNotes: new Array<number>(n).fill(0),
     cornerNotes: new Array<number>(n).fill(0),
     colors: new Array<number>(n).fill(0),
+    colorMasks: new Array<number>(n).fill(0),
+    moveLog: [],
     candidateColors: {},
     links: [],
     edgeWalls: [],
@@ -458,7 +633,16 @@ export function sanitizeStore(raw: unknown): PersistedStore | null {
         VALID_VARIANTS.has((item as RecordEntry).variant) &&
         typeof (item as RecordEntry).elapsedSeconds === 'number'
       ) {
-        validRecords.push(item as RecordEntry);
+        const rec = item as RecordEntry;
+        const cleanRec: RecordEntry = { ...rec };
+        if (rec.boardSnap && Array.isArray(rec.moveLog)) {
+          const sz = rec.boardSnap.size;
+          const md = rec.boardSnap.maxDigit ?? (sz === 4 || sz === 6 || sz === 12 ? sz : 9);
+          cleanRec.moveLog = sanitizeMoveLog(rec.moveLog, sz * sz, md, 1500);
+        } else {
+          delete cleanRec.moveLog;
+        }
+        validRecords.push(cleanRec);
       }
     }
     store.records = validRecords;
@@ -507,6 +691,7 @@ export function saveStore(store: PersistedStore): void {
                 ...s,
                 undoStack: s.undoStack.slice(-120),
                 redoStack: s.redoStack.slice(-60),
+                moveLog: (s.moveLog ?? []).slice(-2500),
               }
             : s,
         ])
@@ -516,6 +701,7 @@ export function saveStore(store: PersistedStore): void {
             ...store.dailySession,
             undoStack: store.dailySession.undoStack.slice(-120),
             redoStack: store.dailySession.redoStack.slice(-60),
+            moveLog: (store.dailySession.moveLog ?? []).slice(-2500),
           }
         : null,
     };

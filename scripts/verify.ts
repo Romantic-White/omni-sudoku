@@ -4,6 +4,7 @@ import { DIFFICULTIES, VARIANTS } from '../src/core/variants.ts';
 import { generatePuzzle } from '../src/core/generator.ts';
 import {
   compileContext,
+  computeFogRevealed,
   countSolutions,
   getLegalMask,
   validateCompletedBoard,
@@ -12,6 +13,8 @@ import { findTeachingHint } from '../src/core/hintEngine.ts';
 import { getKillerCombinations } from '../src/core/killerCombos.ts';
 import {
   addCompletionRecord,
+  applyLayeredErase,
+  applyMultiColorToCells,
   createEmptyStore,
   createFreshSession,
   getTopRecords,
@@ -37,7 +40,7 @@ function assert(cond: boolean, msg: string): void {
 }
 
 console.log(`=== 1. ${VARIANTS.length} Variants x 4 Difficulties (${VARIANTS.length * 4} Combinations) Verification ===`);
-assert(VARIANTS.length === 30, `Expected 30 total variants, got ${VARIANTS.length}`);
+assert(VARIANTS.length === 31, `Expected 31 total variants, got ${VARIANTS.length}`);
 
 let maxGenMs = 0;
 let totalGenMs = 0;
@@ -122,6 +125,40 @@ for (const v of VARIANTS) {
       assert(cnt >= 30, `${tag}: too few odd/even marks (${cnt})`);
     } else if (v.id === 'kropki') {
       assert((puzzle.constraints.kropkiDots?.length ?? 0) >= 12, `${tag}: too few kropki dots`);
+    } else if (v.id === 'fog') {
+      assert((puzzle.constraints.kropkiDots?.length ?? 0) >= 12, `${tag}: too few hidden kropki dots in fog`);
+      const revInit = computeFogRevealed(puzzle, puzzle.givens);
+      let foggedCount = 0;
+      for (let k = 0; k < revInit.length; k++) if (revInit[k] === 0) foggedCount++;
+      assert(foggedCount >= 5 && foggedCount < 81, `${tag}: fog initial fogged cells out of range (${foggedCount})`);
+      const borderIdx = puzzle.givens.findIndex((g, idx) => {
+        if (g !== 0) return false;
+        const r = Math.floor(idx / 9);
+        const c = idx % 9;
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const nr = r + dr;
+            const nc = c + dc;
+            if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9 && revInit[nr * 9 + nc] === 0) return true;
+          }
+        }
+        return false;
+      });
+      if (borderIdx >= 0) {
+        const wrongVals = puzzle.givens.slice();
+        wrongVals[borderIdx] = (puzzle.solution[borderIdx] % 9) + 1;
+        const revWrong = computeFogRevealed(puzzle, wrongVals);
+        let wrongFogged = 0;
+        for (let k = 0; k < revWrong.length; k++) if (revWrong[k] === 0) wrongFogged++;
+        assert(wrongFogged === foggedCount, `${tag}: wrong digit MUST NOT lift fog`);
+
+        const rightVals = puzzle.givens.slice();
+        rightVals[borderIdx] = puzzle.solution[borderIdx];
+        const revRight = computeFogRevealed(puzzle, rightVals);
+        let rightFogged = 0;
+        for (let k = 0; k < revRight.length; k++) if (revRight[k] === 0) rightFogged++;
+        assert(rightFogged < foggedCount, `${tag}: right digit MUST lift adjacent 3x3 fog`);
+      }
     } else if (v.id === 'thermo') {
       assert((puzzle.constraints.thermos?.length ?? 0) >= 4, `${tag}: too few thermos`);
     } else if (v.id === 'arrow') {
@@ -207,7 +244,10 @@ const pKiller = generatePuzzle('killer', 'expert', { seed: 'save-test-killer' })
 const sClassic = createFreshSession(pClassic);
 const firstEmpty = sClassic.values.indexOf(0);
 sClassic.values[firstEmpty] = pClassic.solution[firstEmpty];
-sClassic.colors[firstEmpty] = 7;
+applyMultiColorToCells(sClassic, [firstEmpty], 7, true);
+applyMultiColorToCells(sClassic, [firstEmpty], 2, true); // Multi-color stack: color 2 + color 7!
+assert(sClassic.colorMasks[firstEmpty] === ((1 << 1) | (1 << 6)), 'Multi-color bitmask stacking failed');
+sClassic.moveLog.push({ t: 3, c: firstEmpty, v: pClassic.solution[firstEmpty] });
 sClassic.candidateColors[`${firstEmpty}:5`] = 3;
 sClassic.links.push({ kind: 'solid-arrow', from: 0, to: 10, color: 'blue' });
 sClassic.edgeWalls.push({ a: 4, b: 5, color: 'red' });
@@ -249,6 +289,13 @@ addCompletionRecord(store, {
   hintsUsed: 0,
   errorCheckMode: 'off',
   completedAt: Date.now(),
+  boardSnap: {
+    size: 9,
+    maxDigit: 9,
+    givens: pClassic.givens.join(''),
+    solution: pClassic.solution.join(''),
+  },
+  moveLog: [{ t: 3, c: firstEmpty, v: pClassic.solution[firstEmpty] }],
 });
 store.dailyCompleted['2026-12-25'] = {
   date: '2026-12-25',
@@ -274,7 +321,15 @@ if (decoded.ok) {
   assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');
   assert(decoded.store.preferences.toolPreset === 'recommended', 'toolPreset lost after roundtrip');
-  assert(decoded.store.sessions.classic?.colors[firstEmpty] === 7, '9-color cell tint lost after roundtrip');
+  assert(
+    decoded.store.sessions.classic?.colorMasks[firstEmpty] === ((1 << 1) | (1 << 6)),
+    'Multi-color cell mask lost after roundtrip'
+  );
+  assert(
+    decoded.store.sessions.classic?.moveLog.length === 1 &&
+      decoded.store.records[0]?.moveLog?.length === 1,
+    'Solve replay moveLog lost after roundtrip'
+  );
   assert(decoded.store.sessions.classic?.candidateColors[`${firstEmpty}:5`] === 3, 'candidateColors lost after roundtrip');
   assert(decoded.store.sessions.classic?.links.length === 1 && decoded.store.sessions.classic.links[0].kind === 'solid-arrow', 'links lost after roundtrip');
   assert(decoded.store.sessions.classic?.edgeWalls.length === 1 && decoded.store.sessions.classic.edgeWalls[0].a === 4, 'edgeWalls lost after roundtrip');
@@ -381,7 +436,38 @@ const jsonTamperRes = parseSaveJson(tamperedJson);
 assert(!jsonTamperRes.ok, 'Tampered JSON save MUST be rejected');
 const foreignJsonRes = parseSaveJson(JSON.stringify({ app: 'other-game', schemaVersion: 1 }));
 assert(!foreignJsonRes.ok, 'Foreign game JSON MUST be rejected');
-console.log('  [PASS] OMNI1: & JSON roundtrip, tamper rejection, cross-game rejection all verified');
+
+// Verify 4-layer non-destructive erase (values -> active mode -> notes -> colors/marks)
+const eraseTestSess = createFreshSession(pClassic);
+const eCell = eraseTestSess.values.indexOf(0);
+eraseTestSess.values[eCell] = 5;
+eraseTestSess.centerNotes[eCell] = (1 << 2) | (1 << 5);
+eraseTestSess.cornerNotes[eCell] = 1 << 9;
+applyMultiColorToCells(eraseTestSess, [eCell], 3, true);
+applyMultiColorToCells(eraseTestSess, [eCell], 6, true);
+eraseTestSess.cellMarks[eCell] = { symbol: 'star', color: 'amber' };
+
+const er1 = applyLayeredErase(eraseTestSess, [eCell], 'center');
+assert(
+  er1.layer === 'value' && eraseTestSess.values[eCell] === 0 && eraseTestSess.colorMasks[eCell] === ((1 << 2) | (1 << 5)),
+  'Layer 1 erase must clear ONLY value and keep multi-color intact'
+);
+const er2 = applyLayeredErase(eraseTestSess, [eCell], 'center');
+assert(
+  er2.layer === 'mode' && eraseTestSess.centerNotes[eCell] === 0 && eraseTestSess.cornerNotes[eCell] === (1 << 9) && eraseTestSess.colorMasks[eCell] !== 0,
+  'Layer 2 erase in center mode must clear ONLY centerNotes and keep cornerNotes & color intact'
+);
+const er3 = applyLayeredErase(eraseTestSess, [eCell], 'center');
+assert(
+  er3.layer === 'notes' && eraseTestSess.cornerNotes[eCell] === 0 && eraseTestSess.colorMasks[eCell] !== 0,
+  'Layer 3 erase must clear remaining pencil notes while STILL keeping color intact'
+);
+const er4 = applyLayeredErase(eraseTestSess, [eCell], 'center');
+assert(
+  er4.layer === 'visual' && eraseTestSess.colorMasks[eCell] === 0 && !eraseTestSess.cellMarks[eCell],
+  'Layer 4 erase must clear colors and quick marks'
+);
+console.log('  [PASS] OMNI1: & JSON roundtrip, multi-color split, 4-layer erase, tamper & cross-game rejection all verified');
 
 console.log('\n=== 4. Zero Native Dialog / HTML title Attribute Audit ===');
 function walkFiles(dir: string): string[] {

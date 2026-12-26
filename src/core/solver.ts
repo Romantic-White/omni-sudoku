@@ -1,4 +1,4 @@
-import type { GridSize, MaxDigit, PuzzleConstraints, SubgridSpec, VariantId } from './types.ts';
+import type { GridSize, MaxDigit, PuzzleConstraints, PuzzleData, SubgridSpec, VariantId } from './types.ts';
 import type { Rng } from './prng.ts';
 import { buildActiveMask, getSubgridsForVariant, VARIANT_MAP } from './variants.ts';
 
@@ -1899,7 +1899,7 @@ export function getRelatedHighlights(ctx: CompiledContext, cell: number): Relate
       variantPeers.add(a.bulb);
       for (const sc of a.stem) variantPeers.add(sc);
     }
-  } else if (ctx.variant === 'kropki') {
+  } else if (ctx.variant === 'kropki' || ctx.variant === 'fog') {
     for (const edge of ctx.kropkiAdj[cell]) variantPeers.add(edge.other);
   } else if (ctx.variant === 'xv') {
     for (const edge of ctx.xvAdj[cell]) variantPeers.add(edge.other);
@@ -1921,4 +1921,33 @@ export function getRelatedHighlights(ctx: CompiledContext, cell: number): Relate
 
   variantPeers.delete(cell);
   return { standardPeers, variantPeers };
+}
+
+/**
+ * Computes which cells are revealed in Fog of War ('fog') mode.
+ * Every given cell AND every correctly placed cell illuminates its 3x3 Chebyshev neighborhood (dist <= 1).
+ */
+export function computeFogRevealed(
+  puzzle: Pick<PuzzleData, 'size' | 'givens' | 'solution'>,
+  values: readonly number[]
+): Uint8Array {
+  const n = puzzle.size;
+  const rev = new Uint8Array(n * n);
+  for (let i = 0; i < n * n; i++) {
+    const isLight =
+      puzzle.givens[i] !== 0 || (values[i] !== 0 && values[i] === puzzle.solution[i]);
+    if (!isLight) continue;
+    const r = Math.floor(i / n);
+    const c = i % n;
+    for (let dr = -1; dr <= 1; dr++) {
+      const nr = r + dr;
+      if (nr < 0 || nr >= n) continue;
+      for (let dc = -1; dc <= 1; dc++) {
+        const nc = c + dc;
+        if (nc < 0 || nc >= n) continue;
+        rev[nr * n + nc] = 1;
+      }
+    }
+  }
+  return rev;
 }

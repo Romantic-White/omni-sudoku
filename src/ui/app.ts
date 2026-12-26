@@ -12,6 +12,7 @@ import type {
   HintResult,
   JointNoteItem,
   MarginSide,
+  MoveLogEntry,
   PersistedStore,
   QuickMarkSymbol,
   RecordEntry,
@@ -29,6 +30,7 @@ import {
   getDailyChallengeSpec,
   getPuzzleMaxDigit,
   getTodayDateString,
+  parseSymbolChar,
   VARIANT_CATEGORIES,
   VARIANT_MAP,
   VARIANTS,
@@ -36,6 +38,7 @@ import {
 import { generatePuzzle } from '../core/generator.ts';
 import {
   compileContext,
+  computeFogRevealed,
   findRuleConflicts,
   getLegalMask,
   validateCompletedBoard,
@@ -45,12 +48,15 @@ import { findTeachingHint } from '../core/hintEngine.ts';
 import {
   addCompletionRecord,
   ALL_TOOL_PANEL_IDS,
+  applyLayeredErase,
+  applyMultiColorToCells,
   createDefaultToolPanels,
   createFreshSession,
   createRecommendedToolPanels,
   getTopRecords,
   loadStore,
   normalizeSessionNotes,
+  primaryColorFromMask,
   saveStore,
 } from '../data/storage.ts';
 import {
@@ -126,7 +132,7 @@ function parseDigitFromKeyboardEvent(e: KeyboardEvent, maxDigit: number = 9): nu
   if (m) return Number(m[1]);
   if (e.key >= '1' && e.key <= '9') return Number(e.key);
   if (e.key in SHIFT_SYMBOL_TO_DIGIT) return SHIFT_SYMBOL_TO_DIGIT[e.key];
-  if (maxDigit >= 12) {
+  if (maxDigit >= 12 && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (code === 'KeyA' || e.key.toUpperCase() === 'A') return 10;
     if (code === 'KeyB' || e.key.toUpperCase() === 'B') return 11;
     if (code === 'KeyC' || e.key.toUpperCase() === 'C') return 12;
@@ -174,6 +180,7 @@ function captureSnapshot(session: GameSession): BoardSnapshot {
     centerNotes: session.centerNotes.slice(),
     cornerNotes: session.cornerNotes.slice(),
     colors: session.colors.slice(),
+    colorMasks: session.colorMasks.slice(),
     candidateColors: { ...session.candidateColors },
     links: session.links.map((l) => ({ ...l })),
     edgeWalls: session.edgeWalls.map((w) => ({ ...w })),
@@ -188,6 +195,10 @@ function applySnapshot(session: GameSession, snap: BoardSnapshot): void {
   session.centerNotes = snap.centerNotes.slice();
   session.cornerNotes = snap.cornerNotes.slice();
   session.colors = snap.colors.slice();
+  session.colorMasks =
+    snap.colorMasks && snap.colorMasks.length === snap.colors.length
+      ? snap.colorMasks.slice()
+      : snap.colors.map((c) => (c >= 1 && c <= 9 ? 1 << (c - 1) : 0));
   session.candidateColors = snap.candidateColors ? { ...snap.candidateColors } : {};
   session.links = snap.links ? snap.links.map((l) => ({ ...l })) : [];
   session.edgeWalls = snap.edgeWalls ? snap.edgeWalls.map((w) => ({ ...w })) : [];
@@ -248,6 +259,7 @@ export class OmniSudokuApp {
   /** Number/candidate card sub-mode ('center' = 格内, 'corner' = 角落, 'joint' = 边角) */
   private candPadKind: 'center' | 'corner' | 'joint' = 'center';
   private activeCellColor = 1;
+  private multiColorMode = true;
   private activeDrawTool: DrawToolId | null = null;
   private activeDrawColor: DrawInkColor = 'blue';
   private activeMarkColor: DrawInkColor = 'blue';
@@ -266,7 +278,10 @@ export class OmniSudokuApp {
   private mobileHighlightMode = false;
   private lastTapCell = -1;
   private lastTapTime = 0;
+  private lastTapPreColorMask = 0;
   private dragPaintValue: number | null = null;
+  private dragPaintBit = 0;
+  private dragPaintAdd = true;
   private dragSelectAction: 'add' | 'remove' = 'add';
   private normalDragStartCell = -1;
   private normalDragTriggered = false;
@@ -279,6 +294,7 @@ export class OmniSudokuApp {
   private focusedSubgridIndex = -1;
   private panHandMode = false;
   private spacePanHeld = false;
+  private spaceDownDidPan = false;
   private isCanvasPanning = false;
   private panStartX = 0;
   private panStartY = 0;
@@ -755,6 +771,7 @@ export class OmniSudokuApp {
       }
 
       if (this.isCanvasPanning) {
+        if (this.spacePanHeld) this.spaceDownDidPan = true;
         this.canvasPanX = this.panOriginX + (e.clientX - this.panStartX);
         this.canvasPanY = this.panOriginY + (e.clientY - this.panStartY);
         this.applyCanvasTransform();
@@ -1155,6 +1172,110 @@ export class OmniSudokuApp {
     this.renderMobileDock();
     this.renderStatusBadge();
     this.renderMobileContextStrip();
+  }
+
+  private selectAllCellsMatchingColor(targetMask: number): void {
+    if (targetMask === 0) return;
+    const active = this.session.puzzle.activeCells;
+    const exactMatches: number[] = [];
+    const primaryBit = 1 << (primaryColorFromMask(targetMask) - 1);
+    const primaryMatches: number[] = [];
+    for (let i = 0; i < this.session.colorMasks.length; i++) {
+      if (active && !active[i]) continue;
+      const m = this.session.colorMasks[i] ?? 0;
+      if (m === targetMask) exactMatches.push(i);
+      if ((m & primaryBit) !== 0) primaryMatches.push(i);
+    }
+    const chosen = exactMatches.length >= 2 ? exactMatches : primaryMatches;
+    this.pinnedCells.clear();
+    for (const i of chosen) this.pinnedCells.add(i);
+    this.batchTargetActive = this.pinnedCells.size > 1;
+    soundEngine.chime();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusBadge();
+    this.renderMobileContextStrip();
+  }
+
+  private selectAllCellsMatchingCandidates(centerMask: number, cornerMask: number): void {
+    if (centerMask === 0 && cornerMask === 0) return;
+    const active = this.session.puzzle.activeCells;
+    this.pinnedCells.clear();
+    for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
+      if (this.session.values[i] !== 0) continue;
+      if (this.session.centerNotes[i] === centerMask && this.session.cornerNotes[i] === cornerMask) {
+        this.pinnedCells.add(i);
+      }
+    }
+    this.batchTargetActive = this.pinnedCells.size > 1;
+    soundEngine.chime();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusBadge();
+    this.renderMobileContextStrip();
+  }
+
+  private selectAllActiveCells(): void {
+    if (this.paused) return;
+    const active = this.session.puzzle.activeCells;
+    this.pinnedCells.clear();
+    for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
+      this.pinnedCells.add(i);
+    }
+    if (this.focusedCell < 0) this.focusedCell = this.findFirstEditableCell();
+    this.batchTargetActive = this.pinnedCells.size > 1;
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusBadge();
+    this.renderMobileContextStrip();
+  }
+
+  private invertCellSelection(): void {
+    if (this.paused) return;
+    const active = this.session.puzzle.activeCells;
+    const current = new Set<number>(this.getInputTargets());
+    this.pinnedCells.clear();
+    let firstSelected = -1;
+    for (let i = 0; i < this.session.values.length; i++) {
+      if (active && !active[i]) continue;
+      if (!current.has(i)) {
+        this.pinnedCells.add(i);
+        if (firstSelected < 0) firstSelected = i;
+      }
+    }
+    if (firstSelected >= 0) this.focusedCell = firstSelected;
+    this.batchTargetActive = this.pinnedCells.size > 1;
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusBadge();
+    this.renderMobileContextStrip();
+  }
+
+  private cycleEntryMode(dir: 1 | -1): void {
+    const order: EntryMode[] = ['value', 'center', 'corner', 'color'];
+    const idx = order.indexOf(this.entryMode);
+    const next = order[(idx + dir + order.length) % order.length];
+    this.setEntryMode(next);
+  }
+
+  private recordMoveLog(cellIdx: number, val: number): void {
+    if (!Array.isArray(this.session.moveLog)) this.session.moveLog = [];
+    this.session.moveLog.push({
+      t: this.session.elapsedSeconds,
+      c: cellIdx,
+      v: val,
+    });
+    if (this.session.moveLog.length > 2500) {
+      this.session.moveLog.splice(0, this.session.moveLog.length - 2500);
+    }
   }
 
   private pinWholeRow(r: number): void {
@@ -1798,14 +1919,49 @@ export class OmniSudokuApp {
     this.normalDragStartCell = -1;
     this.normalDragTriggered = false;
 
+    const now = performance.now();
+    const isDoubleTap = cellIdx === this.lastTapCell && now - this.lastTapTime < 340;
+
     if (this.entryMode === 'color') {
+      if (isDoubleTap && this.lastTapPreColorMask !== 0) {
+        // Restore first tap's toggle so double-tap cleanly selects all matching colored cells without erasing!
+        if (this.session.undoStack.length > 0) {
+          const prevSnap = this.session.undoStack.pop()!;
+          applySnapshot(this.session, prevSnap);
+          this.persist();
+        }
+        this.focusedCell = cellIdx;
+        this.lastTapCell = -1;
+        this.dragPaintValue = null;
+        this.selectAllCellsMatchingColor(this.lastTapPreColorMask);
+        return;
+      }
+
+      const prevMask = this.session.colorMasks[cellIdx] ?? 0;
+      this.lastTapCell = cellIdx;
+      this.lastTapTime = now;
+      this.lastTapPreColorMask = prevMask;
+
       this.pinnedCells.clear();
       this.batchTargetActive = false;
       this.focusedCell = cellIdx;
-      const nextColor = this.session.colors[cellIdx] === this.activeCellColor ? 0 : this.activeCellColor;
-      this.dragPaintValue = nextColor;
+
+      const bit = 1 << (this.activeCellColor - 1);
+      this.dragPaintBit = bit;
       this.pushUndo();
-      this.session.colors[cellIdx] = nextColor;
+      if (this.multiColorMode) {
+        this.dragPaintAdd = (prevMask & bit) === 0;
+        const nextMask = this.dragPaintAdd ? prevMask | bit : prevMask & ~bit;
+        this.session.colorMasks[cellIdx] = nextMask;
+        this.session.colors[cellIdx] = primaryColorFromMask(nextMask);
+        this.dragPaintValue = nextMask;
+      } else {
+        const nextMask = prevMask === bit ? 0 : bit;
+        this.dragPaintAdd = nextMask !== 0;
+        this.session.colorMasks[cellIdx] = nextMask;
+        this.session.colors[cellIdx] = nextMask ? this.activeCellColor : 0;
+        this.dragPaintValue = nextMask;
+      }
       soundEngine.note();
       this.persist();
       this.renderBoard();
@@ -1842,16 +1998,31 @@ export class OmniSudokuApp {
       return;
     }
 
-    // Double-click / double-tap on a filled cell selects all cells with the same digit!
-    const now = performance.now();
-    const isDoubleTap = cellIdx === this.lastTapCell && now - this.lastTapTime < 340;
+    // Tool-sensitive Double-Click / Double-Tap Smart Select:
+    // 1) Filled digit -> all cells with same digit
+    // 2) Colored empty cell -> all cells matching that color
+    // 3) Empty cell with candidates -> all empty cells with identical candidate set
     this.lastTapCell = cellIdx;
     this.lastTapTime = now;
-    if (isDoubleTap && this.session.values[cellIdx] > 0) {
+    if (isDoubleTap) {
       this.focusedCell = cellIdx;
       this.lastTapCell = -1;
-      this.selectAllCellsWithDigit(this.session.values[cellIdx]);
-      return;
+      const cellVal = this.session.values[cellIdx];
+      const cellColorMask = this.session.colorMasks[cellIdx] ?? 0;
+      const cNote = this.session.centerNotes[cellIdx];
+      const sNote = this.session.cornerNotes[cellIdx];
+      if (cellVal > 0) {
+        this.selectAllCellsWithDigit(cellVal);
+        return;
+      }
+      if (cellColorMask !== 0) {
+        this.selectAllCellsMatchingColor(cellColorMask);
+        return;
+      }
+      if (cNote !== 0 || sNote !== 0) {
+        this.selectAllCellsMatchingCandidates(cNote, sNote);
+        return;
+      }
     }
 
     // Normal single click/tap IMMEDIATELY replaces any previous multi-selection with ONLY this cell!
@@ -1873,10 +2044,19 @@ export class OmniSudokuApp {
   private handleCellPointerEnter(cellIdx: number): void {
     if (this.paused) return;
 
-    // 1. Color brush drag painting (works on ANY cell: empty, candidate, given, or filled!)
-    if (this.entryMode === 'color' && this.dragPaintValue !== null) {
-      if (this.session.colors[cellIdx] !== this.dragPaintValue) {
-        this.session.colors[cellIdx] = this.dragPaintValue;
+    // 1. Color brush drag painting (supports both multi-color stacking & single-color on ALL cells!)
+    if (this.entryMode === 'color' && this.dragPaintValue !== null && this.dragPaintBit !== 0) {
+      const curMask = this.session.colorMasks[cellIdx] ?? 0;
+      const nextMask = this.multiColorMode
+        ? this.dragPaintAdd
+          ? curMask | this.dragPaintBit
+          : curMask & ~this.dragPaintBit
+        : this.dragPaintAdd
+          ? this.dragPaintBit
+          : 0;
+      if (curMask !== nextMask) {
+        this.session.colorMasks[cellIdx] = nextMask;
+        this.session.colors[cellIdx] = primaryColorFromMask(nextMask);
         this.focusedCell = cellIdx;
         this.persist();
         this.renderBoard();
@@ -1981,9 +2161,7 @@ export class OmniSudokuApp {
 
   private applyBatchColor(cells: number[], colorId: number): void {
     this.pushUndo();
-    const allSame = cells.every((idx) => this.session.colors[idx] === colorId);
-    const nextColor = allSame ? 0 : colorId;
-    for (const idx of cells) this.session.colors[idx] = nextColor;
+    applyMultiColorToCells(this.session, cells, colorId, this.multiColorMode);
     soundEngine.note();
     this.persist();
     this.renderBoard();
@@ -1993,8 +2171,9 @@ export class OmniSudokuApp {
 
   private clearCellColors(scope: 'selected' | 'all'): void {
     if (scope === 'all') {
-      if (!this.session.colors.some((c) => c !== 0)) return;
+      if (!this.session.colorMasks.some((m) => m !== 0) && !this.session.colors.some((c) => c !== 0)) return;
       this.pushUndo();
+      this.session.colorMasks.fill(0);
       this.session.colors.fill(0);
       soundEngine.erase();
       this.persist();
@@ -2004,9 +2183,12 @@ export class OmniSudokuApp {
       return;
     }
     const targets = this.getInputTargets();
-    if (!targets.some((i) => this.session.colors[i] !== 0)) return;
+    if (!targets.some((i) => (this.session.colorMasks[i] ?? 0) !== 0 || this.session.colors[i] !== 0)) return;
     this.pushUndo();
-    for (const i of targets) this.session.colors[i] = 0;
+    for (const i of targets) {
+      this.session.colorMasks[i] = 0;
+      this.session.colors[i] = 0;
+    }
     soundEngine.erase();
     this.persist();
     this.renderBoard();
@@ -2074,17 +2256,20 @@ export class OmniSudokuApp {
     }
 
     const prev = this.session.values[cellIdx];
+    const prevFogRev = puzzle.variant === 'fog' ? computeFogRevealed(puzzle, this.session.values) : null;
     this.pushUndo();
 
     let placedFresh = false;
     if (prev === digit) {
       this.session.values[cellIdx] = 0;
+      this.recordMoveLog(cellIdx, 0);
       soundEngine.erase();
     } else {
       placedFresh = true;
       this.session.values[cellIdx] = digit;
       this.session.centerNotes[cellIdx] = 0;
       this.session.cornerNotes[cellIdx] = 0;
+      this.recordMoveLog(cellIdx, digit);
 
       // NEVER auto-delete peer candidates; BoardRenderer highlights conflicting peer candidates in RED instead!
       const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
@@ -2092,6 +2277,17 @@ export class OmniSudokuApp {
       let isErr = false;
       if (errMode === 'solution') isErr = digit !== puzzle.solution[cellIdx];
       else if (errMode === 'conflict') isErr = findRuleConflicts(ctx, this.session.values).has(cellIdx);
+
+      let fogLifted = false;
+      if (prevFogRev && digit === puzzle.solution[cellIdx]) {
+        const nextFogRev = computeFogRevealed(puzzle, this.session.values);
+        for (let k = 0; k < nextFogRev.length; k++) {
+          if (nextFogRev[k] === 1 && prevFogRev[k] === 0) {
+            fogLifted = true;
+            break;
+          }
+        }
+      }
 
       if (isErr) {
         this.session.mistakes++;
@@ -2101,6 +2297,8 @@ export class OmniSudokuApp {
         if (completedCells.length > 0) {
           soundEngine.unitComplete();
           this.boardRenderer.triggerUnitCompletionRipple(completedCells);
+        } else if (fogLifted) {
+          soundEngine.chime();
         } else {
           soundEngine.place();
         }
@@ -2159,40 +2357,16 @@ export class OmniSudokuApp {
     const targets = this.getInputTargets();
     if (targets.length === 0) return;
 
-    const editable = targets.filter((idx) => {
-      if (this.session.puzzle.givens[idx] !== 0) {
-        return this.session.colors[idx] !== 0 || Boolean(this.session.cellMarks[idx]);
-      }
-      return (
-        this.session.values[idx] !== 0 ||
-        this.session.centerNotes[idx] !== 0 ||
-        this.session.cornerNotes[idx] !== 0 ||
-        this.session.colors[idx] !== 0 ||
-        Boolean(this.session.cellMarks[idx])
-      );
-    });
-    if (editable.length === 0) return;
+    const snapBefore = captureSnapshot(this.session);
+    const res = applyLayeredErase(this.session, targets, this.entryMode);
+    if (!res.changed) return;
 
     this.activeHint = null;
-    this.pushUndo();
-    for (const idx of editable) {
-      if (this.session.puzzle.givens[idx] !== 0) {
-        if (this.session.cellMarks[idx]) delete this.session.cellMarks[idx];
-        else this.session.colors[idx] = 0;
-      } else if (this.session.values[idx] !== 0) {
-        this.session.values[idx] = 0;
-      } else if (this.session.centerNotes[idx] !== 0 || this.session.cornerNotes[idx] !== 0) {
-        this.session.centerNotes[idx] = 0;
-        this.session.cornerNotes[idx] = 0;
-        const maxD = getPuzzleMaxDigit(this.session.puzzle);
-        for (let d = 1; d <= maxD; d++) {
-          delete this.session.candidateColors[`${idx}:${d}`];
-        }
-      } else if (this.session.cellMarks[idx]) {
-        delete this.session.cellMarks[idx];
-      } else {
-        this.session.colors[idx] = 0;
-      }
+    this.session.undoStack.push(snapBefore);
+    if (this.session.undoStack.length > 200) this.session.undoStack.shift();
+    this.session.redoStack = [];
+    for (const idx of res.clearedValues) {
+      this.recordMoveLog(idx, 0);
     }
 
     soundEngine.erase();
@@ -2205,9 +2379,15 @@ export class OmniSudokuApp {
   private undo(): void {
     if (this.paused || this.session.undoStack.length === 0) return;
     this.activeHint = null;
+    const prevVals = this.session.values.slice();
     this.session.redoStack.push(captureSnapshot(this.session));
     const prev = this.session.undoStack.pop()!;
     applySnapshot(this.session, prev);
+    for (let i = 0; i < prevVals.length; i++) {
+      if (this.session.values[i] !== prevVals[i]) {
+        this.recordMoveLog(i, this.session.values[i]);
+      }
+    }
     soundEngine.tap();
     this.persist();
     this.renderBoard();
@@ -2218,9 +2398,15 @@ export class OmniSudokuApp {
   private redo(): void {
     if (this.paused || this.session.redoStack.length === 0) return;
     this.activeHint = null;
+    const prevVals = this.session.values.slice();
     this.session.undoStack.push(captureSnapshot(this.session));
     const next = this.session.redoStack.pop()!;
     applySnapshot(this.session, next);
+    for (let i = 0; i < prevVals.length; i++) {
+      if (this.session.values[i] !== prevVals[i]) {
+        this.recordMoveLog(i, this.session.values[i]);
+      }
+    }
     soundEngine.tap();
     this.persist();
     this.renderBoard();
@@ -2392,6 +2578,7 @@ export class OmniSudokuApp {
         givens: encodeBoard(puzzle.givens),
         solution: encodeBoard(this.session.values),
       },
+      moveLog: (this.session.moveLog ?? []).slice(-1500),
     });
 
     if (puzzle.dailyDate) {
@@ -2588,9 +2775,14 @@ export class OmniSudokuApp {
   private bindKeyboard(): void {
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space' && this.spacePanHeld) {
+        const didPan = this.spaceDownDidPan;
         this.spacePanHeld = false;
+        this.spaceDownDidPan = false;
         this.applyCanvasTransform();
         this.renderBoard();
+        if (!didPan) {
+          this.cycleEntryMode(1);
+        }
       }
     });
 
@@ -2656,16 +2848,30 @@ export class OmniSudokuApp {
         this.redo();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (code === 'KeyA' || lowerKey === 'a')) {
+        e.preventDefault();
+        this.selectAllActiveCells();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (code === 'KeyI' || lowerKey === 'i')) {
+        e.preventDefault();
+        this.invertCellSelection();
+        return;
+      }
 
       const n = this.session.puzzle.size;
       const maxD = getPuzzleMaxDigit(this.session.puzzle);
       const digit = parseDigitFromKeyboardEvent(e, maxD);
       if (digit >= 1 && digit <= maxD) {
         e.preventDefault();
-        if (e.shiftKey || e.altKey) {
-          this.handleDigitAction(digit, 'center');
-        } else if (e.ctrlKey || e.metaKey) {
+        // Authentic SudokuPad instant modifiers:
+        // Ctrl+Shift+1~9 = Cell Color | Shift+1~9 = Corner | Ctrl+1~9 / Alt+1~9 = Center
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+          if (digit <= 9) this.handleDigitAction(digit, 'color');
+        } else if (e.shiftKey) {
           this.handleDigitAction(digit, 'corner');
+        } else if (e.ctrlKey || e.metaKey || e.altKey) {
+          this.handleDigitAction(digit, 'center');
         } else {
           this.handleDigitAction(digit);
         }
@@ -2678,18 +2884,23 @@ export class OmniSudokuApp {
         return;
       }
 
-      // Space: hold to pan canvas on giant grids (or when zoomed), tap toggles value/center mode
-      if (code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Space: cycle input mode forward (Ctrl/Shift+Space backward); Space+Drag still pans giant/zoomed canvas!
+      if (code === 'Space' && !e.altKey) {
         e.preventDefault();
+        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          if (!e.repeat) this.cycleEntryMode(-1);
+          return;
+        }
         const isGiant = Boolean(VARIANT_MAP[this.session.puzzle.variant]?.isGiant);
         if (isGiant || Math.abs(this.canvasZoom - 1) > 0.03) {
           if (!this.spacePanHeld) {
             this.spacePanHeld = true;
+            this.spaceDownDidPan = false;
             this.applyCanvasTransform();
             this.renderBoard();
           }
         } else if (!e.repeat) {
-          this.setEntryMode(this.entryMode === 'center' ? 'value' : 'center');
+          this.cycleEntryMode(1);
         }
         return;
       }
@@ -2711,6 +2922,7 @@ export class OmniSudokuApp {
       if (dr !== 0 || dc !== 0) {
         e.preventDefault();
         if (this.focusedCell < 0) this.focusedCell = this.findFirstEditableCell();
+        const prevCell = this.focusedCell;
         const active = this.session.puzzle.activeCells;
         let r = Math.floor(this.focusedCell / n);
         let c = this.focusedCell % n;
@@ -2726,9 +2938,11 @@ export class OmniSudokuApp {
         }
         this.focusedCell = nextIdx;
         if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          if (prevCell >= 0) this.pinnedCells.add(prevCell);
           this.pinnedCells.add(nextIdx);
-          this.batchTargetActive = true;
+          this.batchTargetActive = this.pinnedCells.size > 1;
         } else {
+          this.pinnedCells.clear();
           this.batchTargetActive = false;
         }
         soundEngine.tap();
@@ -2738,14 +2952,19 @@ export class OmniSudokuApp {
         return;
       }
 
+      // Authentic SudokuPad mode keys: Z (Value), X (Corner), C (Center), V (Color)
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (code === 'KeyQ') this.setEntryMode(this.entryMode === 'corner' ? 'value' : 'corner');
-        else if (code === 'KeyC' && maxD < 12) this.setEntryMode(this.entryMode === 'color' ? 'value' : 'color');
-        else if (code === 'KeyV') this.setEntryMode('value');
-        else if (code === 'KeyZ') this.undo();
-        else if (code === 'KeyY') this.redo();
+        if (code === 'KeyZ') this.setEntryMode('value');
+        else if (code === 'KeyX') this.setEntryMode('corner');
+        else if (code === 'KeyC' && maxD < 12) this.setEntryMode('center');
+        else if (code === 'KeyV') this.setEntryMode('color');
+        else if (code === 'KeyQ') this.setEntryMode(this.entryMode === 'corner' ? 'value' : 'corner');
         else if (code === 'KeyH') this.handleHintAction();
         else if (code === 'KeyP') this.togglePause();
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && code === 'KeyC') {
+        // Fallback for mega12 where plain C enters hex digit C
+        e.preventDefault();
+        this.setEntryMode('center');
       }
     });
   }
@@ -3366,6 +3585,21 @@ export class OmniSudokuApp {
   }
 
   private buildCellColorTile(body: HTMLElement, rerender: () => void): void {
+    const modeSeg = document.createElement('div');
+    modeSeg.className = 'tile-seg-2';
+    modeSeg.innerHTML = `
+      <button type="button" class="tile-seg-btn${this.multiColorMode ? ' active' : ''}" data-cmode="multi">叠色</button>
+      <button type="button" class="tile-seg-btn${!this.multiColorMode ? ' active' : ''}" data-cmode="single">单色</button>
+    `;
+    modeSeg.querySelectorAll('.tile-seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.multiColorMode = (btn as HTMLElement).dataset.cmode === 'multi';
+        soundEngine.tap();
+        rerender();
+      });
+    });
+    body.appendChild(modeSeg);
+
     const grid = document.createElement('div');
     grid.className = 'swatch-grid-3x3';
     for (const sw of CELL_SWATCHES) {
@@ -4434,7 +4668,7 @@ export class OmniSudokuApp {
                       <th>用时</th>
                       <th>辅助 / 错</th>
                       <th>日期</th>
-                      <th class="rk-act-col">战报</th>
+                      <th class="rk-act-col">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -4442,6 +4676,7 @@ export class OmniSudokuApp {
                       .map((r, i) => {
                         const dt = new Date(r.completedAt);
                         const ds = `${dt.getMonth() + 1}/${dt.getDate()}`;
+                        const canReplay = Boolean(r.boardSnap && r.moveLog && r.moveLog.length > 0);
                         return `<tr>
                           <td class="rk-num">${i + 1}</td>
                           <td>${VARIANT_MAP[r.variant].shortName}${r.dailyDate ? ' ✦' : ''}</td>
@@ -4449,7 +4684,12 @@ export class OmniSudokuApp {
                           <td class="rk-time">${formatDuration(r.elapsedSeconds)}</td>
                           <td class="rk-meta">提${r.hintsUsed} · 错${r.mistakes}</td>
                           <td class="rk-date">${ds}</td>
-                          <td class="rk-act-col"><button type="button" class="rk-poster-btn" data-rec-id="${r.id}">存图</button></td>
+                          <td class="rk-act-col">
+                            <div class="rk-act-btns">
+                              ${canReplay ? `<button type="button" class="rk-poster-btn rk-replay-btn" data-replay-id="${r.id}">回放</button>` : ''}
+                              <button type="button" class="rk-poster-btn" data-rec-id="${r.id}">存图</button>
+                            </div>
+                          </td>
                         </tr>`;
                       })
                       .join('')}
@@ -4471,7 +4711,24 @@ export class OmniSudokuApp {
           renderRank();
         });
       });
-      body.querySelectorAll('.rk-poster-btn').forEach((btn) => {
+      body.querySelectorAll('.rk-replay-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const recId = (btn as HTMLElement).dataset.replayId;
+          const rec = list.find((item) => item.id === recId);
+          if (rec && rec.boardSnap && rec.moveLog && rec.moveLog.length > 0) {
+            this.openReplayModal({
+              variant: rec.variant,
+              difficulty: rec.difficulty,
+              size: rec.boardSnap.size,
+              givens: Array.from(rec.boardSnap.givens, (ch) => (ch === '.' ? -1 : parseSymbolChar(ch))),
+              moveLog: rec.moveLog,
+              elapsedSeconds: rec.elapsedSeconds,
+              onBack: () => this.openLeaderboardModal(),
+            });
+          }
+        });
+      });
+      body.querySelectorAll('.rk-poster-btn[data-rec-id]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const recId = (btn as HTMLElement).dataset.recId;
           const rec = list.find((item) => item.id === recId);
@@ -4679,11 +4936,13 @@ export class OmniSudokuApp {
       <p class="victory-note">本局成绩已记入「极速榜 Top 50」，如需导出战绩图可在极速榜对应记录中点击「存图」。</p>
     `;
 
+    const hasReplay = (this.session.moveLog?.length ?? 0) > 0;
     const footer = document.createElement('div');
     footer.className = 'omni-modal-actions victory-actions';
     footer.innerHTML = `
       <button type="button" class="omni-btn ghost" id="vic-close">关闭</button>
-      <button type="button" class="omni-btn ghost" id="vic-rank">查看极速榜</button>
+      ${hasReplay ? '<button type="button" class="omni-btn ghost" id="vic-replay">▶ 解题回放</button>' : ''}
+      <button type="button" class="omni-btn ghost" id="vic-rank">极速榜</button>
       <button type="button" class="omni-btn primary" id="vic-next">新开一局</button>
     `;
 
@@ -4695,6 +4954,18 @@ export class OmniSudokuApp {
     });
 
     footer.querySelector('#vic-close')?.addEventListener('click', () => close());
+    footer.querySelector('#vic-replay')?.addEventListener('click', () => {
+      const active = puzzle.activeCells;
+      const givensArr = puzzle.givens.map((v, idx) => (active && !active[idx] ? -1 : v));
+      this.openReplayModal({
+        variant: puzzle.variant,
+        difficulty: puzzle.difficulty,
+        size: puzzle.size,
+        givens: givensArr,
+        moveLog: (this.session.moveLog ?? []).slice(),
+        elapsedSeconds: this.session.elapsedSeconds,
+      });
+    });
     footer.querySelector('#vic-rank')?.addEventListener('click', () => {
       close();
       this.openLeaderboardModal();
@@ -4703,5 +4974,199 @@ export class OmniSudokuApp {
       close();
       this.loadOrStartVariant(puzzle.variant, puzzle.difficulty, true);
     });
+  }
+
+  private openReplayModal(opts: {
+    variant: VariantId;
+    difficulty: Difficulty;
+    size: number;
+    givens: number[];
+    moveLog: MoveLogEntry[];
+    elapsedSeconds: number;
+    onBack?: () => void;
+  }): void {
+    const vMeta = VARIANT_MAP[opts.variant];
+    const diffLabel = safeDiffName(opts.difficulty);
+    const total = opts.moveLog.length;
+    const n = opts.size;
+    let step = 0;
+    let playing = true;
+    let speed: 1 | 4 | 10 = 4;
+    let timerId: number | null = null;
+
+    const body = document.createElement('div');
+    body.className = 'replay-modal-body';
+    body.innerHTML = `
+      <div class="replay-board-wrap">
+        <div class="replay-board" id="rp-board" data-size="${n}"></div>
+      </div>
+      <div class="replay-meta-row">
+        <span id="rp-step-label">第 0 / ${total} 步</span>
+        <span id="rp-time-label">00:00 / ${formatDuration(opts.elapsedSeconds)}</span>
+      </div>
+      <input type="range" class="replay-scrubber" id="rp-scrubber" min="0" max="${total}" value="0" aria-label="回放进度" />
+      <div class="replay-controls">
+        <div class="rp-transport">
+          <button type="button" class="omni-btn ghost xs" id="rp-start" aria-label="回到开头">⏮</button>
+          <button type="button" class="omni-btn ghost xs" id="rp-prev" aria-label="上一步">◀</button>
+          <button type="button" class="omni-btn primary xs" id="rp-play">⏸ 暂停</button>
+          <button type="button" class="omni-btn ghost xs" id="rp-next" aria-label="下一步">▶</button>
+          <button type="button" class="omni-btn ghost xs" id="rp-end" aria-label="跳至终盘">⏭</button>
+        </div>
+        <div class="rp-speed-seg" id="rp-speed-seg">
+          <button type="button" class="wb-preset-btn" data-spd="1">1×</button>
+          <button type="button" class="wb-preset-btn active" data-spd="4">4×</button>
+          <button type="button" class="wb-preset-btn" data-spd="10">10×</button>
+        </div>
+      </div>
+    `;
+
+    const boardEl = body.querySelector('#rp-board') as HTMLElement;
+    boardEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+    boardEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
+    const boxR = vMeta.boxRows;
+    const boxC = vMeta.boxCols;
+    const cellEls: HTMLElement[] = [];
+    for (let i = 0; i < n * n; i++) {
+      const cell = document.createElement('div');
+      const r = Math.floor(i / n);
+      const c = i % n;
+      const isVoid = opts.givens[i] === -1;
+      cell.className = `rp-cell${isVoid ? ' is-void' : ''}${opts.givens[i] > 0 ? ' is-given' : ''}`;
+      if (!isVoid && !vMeta.isComposite) {
+        if ((c + 1) % boxC === 0 && c + 1 < n) cell.classList.add('box-r');
+        if ((r + 1) % boxR === 0 && r + 1 < n) cell.classList.add('box-b');
+      }
+      boardEl.appendChild(cell);
+      cellEls.push(cell);
+    }
+
+    const stepLbl = body.querySelector('#rp-step-label') as HTMLElement;
+    const timeLbl = body.querySelector('#rp-time-label') as HTMLElement;
+    const scrubber = body.querySelector('#rp-scrubber') as HTMLInputElement;
+    const playBtn = body.querySelector('#rp-play') as HTMLButtonElement;
+
+    const renderFrame = (): void => {
+      const board = opts.givens.slice();
+      let lastCell = -1;
+      let curTime = 0;
+      for (let k = 0; k < step; k++) {
+        const m = opts.moveLog[k];
+        if (m.c >= 0 && m.c < board.length && opts.givens[m.c] === 0) {
+          board[m.c] = m.v;
+          lastCell = m.c;
+          curTime = m.t;
+        }
+      }
+      for (let i = 0; i < cellEls.length; i++) {
+        const el = cellEls[i];
+        if (opts.givens[i] === -1) continue;
+        const v = board[i];
+        el.textContent = v > 0 ? formatSymbol(v) : '';
+        el.classList.toggle('is-user', opts.givens[i] === 0 && v > 0);
+        el.classList.toggle('is-active-step', i === lastCell);
+      }
+      stepLbl.textContent = `第 ${step} / ${total} 步`;
+      timeLbl.textContent = `${formatDuration(step === total ? opts.elapsedSeconds : curTime)} / ${formatDuration(opts.elapsedSeconds)}`;
+      scrubber.value = String(step);
+      playBtn.textContent = playing ? '⏸ 暂停' : step >= total ? '↻ 重播' : '▶ 播放';
+    };
+
+    const stopTimer = (): void => {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    };
+
+    const startTimer = (): void => {
+      stopTimer();
+      if (!playing || total === 0) return;
+      const intervalMs = speed === 1 ? 420 : speed === 4 ? 120 : 45;
+      timerId = window.setInterval(() => {
+        if (step < total) {
+          step++;
+          renderFrame();
+        } else {
+          playing = false;
+          stopTimer();
+          renderFrame();
+        }
+      }, intervalMs);
+    };
+
+    playBtn.addEventListener('click', () => {
+      if (playing) {
+        playing = false;
+        stopTimer();
+      } else {
+        if (step >= total) step = 0;
+        playing = true;
+        startTimer();
+      }
+      renderFrame();
+    });
+    body.querySelector('#rp-start')?.addEventListener('click', () => {
+      playing = false;
+      stopTimer();
+      step = 0;
+      renderFrame();
+    });
+    body.querySelector('#rp-prev')?.addEventListener('click', () => {
+      playing = false;
+      stopTimer();
+      if (step > 0) step--;
+      renderFrame();
+    });
+    body.querySelector('#rp-next')?.addEventListener('click', () => {
+      playing = false;
+      stopTimer();
+      if (step < total) step++;
+      renderFrame();
+    });
+    body.querySelector('#rp-end')?.addEventListener('click', () => {
+      playing = false;
+      stopTimer();
+      step = total;
+      renderFrame();
+    });
+    scrubber.addEventListener('input', () => {
+      playing = false;
+      stopTimer();
+      step = Number(scrubber.value);
+      renderFrame();
+    });
+    body.querySelectorAll('#rp-speed-seg .wb-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        speed = Number((btn as HTMLElement).dataset.spd) as 1 | 4 | 10;
+        body.querySelectorAll('#rp-speed-seg .wb-preset-btn').forEach((b) =>
+          b.classList.toggle('active', b === btn)
+        );
+        if (playing) startTimer();
+      });
+    });
+
+    const footer = document.createElement('div');
+    footer.className = 'omni-modal-actions';
+    footer.innerHTML = opts.onBack
+      ? `<button type="button" class="omni-btn ghost sm" id="rp-back-btn">返回极速榜</button><button type="button" class="omni-btn primary sm" id="rp-done-btn">完成</button>`
+      : `<button type="button" class="omni-btn primary sm" id="rp-done-btn">关闭</button>`;
+
+    const close = this.modals.openCustom({
+      title: `▶ 解题回放 · ${vMeta.name}`,
+      subtitle: `${diffLabel}级 · 共 ${total} 步 · 用时 ${formatDuration(opts.elapsedSeconds)}`,
+      body,
+      footer,
+      onClose: stopTimer,
+    });
+
+    footer.querySelector('#rp-back-btn')?.addEventListener('click', () => {
+      stopTimer();
+      opts.onBack?.();
+    });
+    footer.querySelector('#rp-done-btn')?.addEventListener('click', () => close());
+
+    renderFrame();
+    startTimer();
   }
 }

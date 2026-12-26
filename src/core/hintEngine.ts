@@ -1,6 +1,7 @@
 import type { HintResult, PuzzleData } from './types.ts';
 import {
   compileContext,
+  computeFogRevealed,
   DISJOINT_GROUPS,
   getDisjointGroupIndex,
   getKingDiagCells,
@@ -106,6 +107,11 @@ export function findTeachingHint(puzzle: PuzzleData, values: readonly number[]):
     }
   }
   if (empties.length === 0) return null;
+
+  if (variant === 'fog') {
+    const rev = computeFogRevealed(puzzle, values);
+    empties.sort((a, b) => rev[b] - rev[a]);
+  }
 
   // 1. Prefer variant-specific singles first so players experience variant deduction!
   for (const cell of empties) {
@@ -317,7 +323,7 @@ export function findTeachingHint(puzzle: PuzzleData, values: readonly number[]):
         };
       }
 
-      if (variant === 'kropki' && ctx.kropkiAdj[cell].length > 0) {
+      if ((variant === 'kropki' || variant === 'fog') && ctx.kropkiAdj[cell].length > 0) {
         const ev = ctx.kropkiAdj[cell].map((e) => e.other);
         const hasBlack = ctx.kropkiAdj[cell].some((e) => e.kind === 'black');
         const hasWhite = ctx.kropkiAdj[cell].some((e) => e.kind === 'white');

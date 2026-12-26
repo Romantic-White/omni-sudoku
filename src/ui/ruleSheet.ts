@@ -1266,6 +1266,53 @@ const RULE_SPECS: Record<VariantId, VariantRuleSpec> = {
       return out + SVG_CLOSE;
     },
   },
+
+  fog: {
+    specs: ['9×9 棋盘', '填入 1~9', '迷雾探索 · 隐藏黑白点'],
+    cards: [
+      {
+        icon: '☁',
+        label: '填对驱散迷雾',
+        html: `盘面初始被 ${pill('迷雾', 'blue')} 覆盖；每填入一个 ${pill('正确数字', 'jade')}，立即照亮周围 ${pill('3×3 范围', 'accent')}，填错则迷雾不散。`,
+      },
+      {
+        icon: '◐',
+        label: '隐藏黑白点线索',
+        html: `迷雾下藏有黑白点：${pill('白点两数差 1', 'amber')}，${pill('黑点两数成 2 倍', 'accent')}，显露后即可参与推理。`,
+      },
+    ],
+    caption: '每填对一格即点亮周围 3×3 区域并显露隐藏黑白点，步步拨云见日',
+    tips: [
+      '从已点亮岛屿内已显露的黑白点与已知数入手，先推出边缘必定的数字来向外开图。',
+      '填入数字后若周边迷雾立刻散开，即印证该步正确；迷雾未动则说明该数字有误。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 12;
+      const s = 24;
+      const cells = [
+        ['4', '5', '?'],
+        ['2', '8', '?'],
+        ['?', '?', '?'],
+      ];
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const isFog = cells[r][c] === '?';
+          const cls = isFog ? 'rd-fog-tile' : r === 0 && c < 2 ? 'rd-fill-jade' : '';
+          out += svgCell(ox + c * s, oy + r * s, s, s, isFog ? '☁' : cells[r][c], cls, isFog ? 'rd-fog-q' : '');
+        }
+      }
+      // Revealed white dot between 4 and 5, black dot between 4 and 2
+      out += `<circle cx="${ox + s}" cy="${oy + s / 2}" r="4.5" class="rd-kropki-w"/>`;
+      out += `<circle cx="${ox + s / 2}" cy="${oy + s}" r="4.5" class="rd-kropki-b"/>`;
+      out += `<rect x="${ox}" y="${oy}" width="${s * 3}" height="${s * 3}" rx="4" class="rd-frame-thick"/>`;
+      out += `<text x="108" y="30" class="rd-note-jade">✓ 填对数字 → 照亮 3×3</text>`;
+      out += `<text x="108" y="51" class="rd-note-bold">显露隐藏 ○ 差一 / ● 两倍</text>`;
+      out += `<text x="108" y="72" class="rd-note-muted">未探明格以迷雾遮蔽</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
 };
 
 export function renderVariantRuleSheet(variant: VariantId): HTMLElement {

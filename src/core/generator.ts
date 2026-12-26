@@ -56,6 +56,7 @@ const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
   thermo:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   arrow:          { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   kropki:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
+  fog:            { beginner: 22,  intermediate: 16,  expert: 12,  master: 9   },
   oddeven:        { beginner: 38,  intermediate: 30,  expert: 24,  master: 19  },
   greater:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   killer:         { beginner: 28,  intermediate: 18,  expert: 8,   master: 0   },
@@ -947,7 +948,29 @@ function carveClues(
 ): number[] {
   const puzzle = solution.slice();
   const order = ctx.activeIndices.slice();
-  rng.shuffle(order);
+  if (ctx.variant === 'fog') {
+    // Cluster initial givens around 2 random lantern centers so ~45%-75% of the grid starts in atmospheric fog!
+    const lanterns: Array<[number, number]> = [
+      [rng.int(1, 4), rng.int(1, 4)],
+      [rng.int(5, 8), rng.int(5, 8)],
+    ];
+    if (rng.next() < 0.5) {
+      lanterns[0][1] = 8 - lanterns[0][1];
+      lanterns[1][1] = 8 - lanterns[1][1];
+    }
+    const distScore = new Float64Array(81);
+    for (let i = 0; i < 81; i++) {
+      const r = Math.floor(i / 9);
+      const c = i % 9;
+      const d0 = Math.hypot(r - lanterns[0][0], c - lanterns[0][1]);
+      const d1 = Math.hypot(r - lanterns[1][0], c - lanterns[1][1]);
+      distScore[i] = Math.min(d0, d1) + rng.next() * 1.4;
+    }
+    // Carve farthest cells first so remaining givens stay organically clustered
+    order.sort((a, b) => distScore[b] - distScore[a]);
+  } else {
+    rng.shuffle(order);
+  }
 
   let remaining = order.length;
   const startTime = performance.now();
@@ -1072,7 +1095,7 @@ export function generatePuzzle(
       constraints.killerCages = extractKillerCages(solution, rng);
     } else if (variant === 'oddeven') {
       constraints.oddEven = extractOddEven(solution, rng);
-    } else if (variant === 'kropki') {
+    } else if (variant === 'kropki' || variant === 'fog') {
       constraints.kropkiDots = extractKropkiDots(solution, rng);
     } else if (variant === 'thermo') {
       constraints.thermos = extractThermos(solution, rng);

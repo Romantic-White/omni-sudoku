@@ -21,6 +21,7 @@ export type VariantId =
   | 'thermo'
   | 'arrow'
   | 'kropki'
+  | 'fog'
   | 'oddeven'
   | 'greater'
   | 'killer'
@@ -239,14 +240,25 @@ export interface PuzzleData {
   createdAt: number;
 }
 
+export interface MoveLogEntry {
+  /** Elapsed solve seconds when move happened */
+  t: number;
+  /** Cell index */
+  c: number;
+  /** Placed digit (0 = cleared, 1..maxDigit = value) */
+  v: number;
+}
+
 export interface BoardSnapshot {
   values: number[];
   /** Bitmask per cell: bit d (1 << d) indicates candidate d */
   centerNotes: number[];
   /** Bitmask per cell: bit d (1 << d) indicates Snyder corner note d */
   cornerNotes: number[];
-  /** 0 = none, 1..9 = pastel color index */
+  /** Legacy/primary single color index 0..9 */
   colors: number[];
+  /** 9-bit multi-color surface mask per cell: bit (1 << (colorId - 1)) for colors 1..9 */
+  colorMasks?: number[];
   /** Individual candidate color map: "${cellIdx}:${digit}" -> 1..8 */
   candidateColors?: Record<string, number>;
   /** Drawn chains & arrows */
@@ -285,6 +297,10 @@ export interface GameSession {
   centerNotes: number[];
   cornerNotes: number[];
   colors: number[];
+  /** 9-bit multi-color surface mask per cell (bit 0..8 = color 1..9) */
+  colorMasks: number[];
+  /** Compact chronological move history for step-by-step solve replay */
+  moveLog: MoveLogEntry[];
   /** Individual candidate color map: "${cellIdx}:${digit}" -> 1..8 */
   candidateColors: Record<string, number>;
   /** Drawn chains & arrows between cell centers */
@@ -330,13 +346,15 @@ export interface RecordEntry {
   errorCheckMode: ErrorCheckMode;
   dailyDate?: string;
   completedAt: number;
-  /** Compact optional board snapshot (symbols joined) for rendering mini-board in leaderboard poster */
+  /** Compact optional board snapshot (symbols joined) for rendering mini-board in leaderboard poster & replay */
   boardSnap?: {
     size: GridSize;
     maxDigit?: MaxDigit;
     givens: string;
     solution: string;
   };
+  /** Optional chronological move log for step-by-step solve replay */
+  moveLog?: MoveLogEntry[];
 }
 
 export interface DailyRecord {

@@ -10,6 +10,7 @@ import type {
 } from '../core/types.ts';
 import {
   compileContext,
+  computeFogRevealed,
   evaluateAllLittleKillerClues,
   evaluateAllSandwichClues,
   evaluateAllSkyscraperClues,
@@ -41,6 +42,35 @@ const INK_HEX: Record<DrawInkColor, string> = {
   green: '#1E9E63',
   amber: '#D98218',
 };
+
+/** Builds clean diagonal (2-color) or conic (3+ color) split gradient for SudokuPad multi-color cells */
+function resolveCellColorVisual(mask: number): { singleId: number; bgImage: string } {
+  const m = mask & 0x1ff;
+  if (m === 0) return { singleId: 0, bgImage: '' };
+  const ids: number[] = [];
+  for (let c = 1; c <= 9; c++) {
+    if (m & (1 << (c - 1))) ids.push(c);
+  }
+  if (ids.length === 1) return { singleId: ids[0], bgImage: '' };
+  if (ids.length === 2) {
+    return {
+      singleId: 0,
+      bgImage: `linear-gradient(135deg, var(--tint-${ids[0]}) 0% 50%, var(--tint-${ids[1]}) 50% 100%)`,
+    };
+  }
+  const step = 360 / ids.length;
+  const stops = ids
+    .map((id, idx) => {
+      const a0 = (idx * step).toFixed(2);
+      const a1 = ((idx + 1) * step).toFixed(2);
+      return `var(--tint-${id}) ${a0}deg ${a1}deg`;
+    })
+    .join(', ');
+  return {
+    singleId: 0,
+    bgImage: `conic-gradient(from -45deg, ${stops})`,
+  };
+}
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
   tag: K,
@@ -203,6 +233,8 @@ export class BoardRenderer {
   private skyLeftEls: HTMLElement[] = [];
   private skyRightEls: HTMLElement[] = [];
   private littleKillerEls: HTMLElement[] = [];
+  private fogClueEls: Array<{ el: SVGElement; a: number; b: number }> = [];
+  private prevFogRevealed: Uint8Array | null = null;
 
   private currentPuzzleId = '';
   private currentSize: GridSize = 9;
@@ -832,6 +864,8 @@ export class BoardRenderer {
     this.skyLeftEls = [];
     this.skyRightEls = [];
     this.littleKillerEls = [];
+    this.fogClueEls = [];
+    this.prevFogRevealed = null;
 
     if (isSky && puzzle.constraints.skyscraper) {
       const sky = puzzle.constraints.skyscraper;
@@ -1450,11 +1484,22 @@ export class BoardRenderer {
       }
     }
 
-    if (puzzle.variant === 'kropki' && puzzle.constraints.kropkiDots) {
+    if ((puzzle.variant === 'kropki' || puzzle.variant === 'fog') && puzzle.constraints.kropkiDots) {
       for (const dot of puzzle.constraints.kropkiDots) {
         const mx = ((dot.a % n) + (dot.b % n)) * 50 + 50;
         const my = (Math.floor(dot.a / n) + Math.floor(dot.b / n)) * 50 + 50;
-        this.overlaySvg.appendChild(svgEl('circle', { cx: mx, cy: my, r: 11.5, class: dot.kind === 'white' ? 'svg-kropki-white' : 'svg-kropki-black' }));
+        const dotEl = svgEl('circle', {
+          cx: mx,
+          cy: my,
+          r: 11.5,
+          class:
+            (dot.kind === 'white' ? 'svg-kropki-white' : 'svg-kropki-black') +
+            (puzzle.variant === 'fog' ? ' svg-fog-clue' : ''),
+        });
+        this.overlaySvg.appendChild(dotEl);
+        if (puzzle.variant === 'fog') {
+          this.fogClueEls.push({ el: dotEl, a: dot.a, b: dot.b });
+        }
       }
     }
 
@@ -2015,6 +2060,7 @@ export class BoardRenderer {
       centerNotes,
       cornerNotes,
       colors,
+      colorMasks,
       topNotes,
       bottomNotes,
       leftNotes,
@@ -2023,6 +2069,15 @@ export class BoardRenderer {
     } = session;
     const n = puzzle.size;
     const maxD = ctx.maxDigit;
+
+    const isFog = puzzle.variant === 'fog';
+    const fogRev = isFog ? computeFogRevealed(puzzle, values) : null;
+    if (isFog && fogRev) {
+      for (const item of this.fogClueEls) {
+        const visible = fogRev[item.a] === 1 && fogRev[item.b] === 1;
+        item.el.classList.toggle('is-fog-hidden', !visible);
+      }
+    }
 
     this.pauseCurtain.classList.toggle('visible', paused);
 
@@ -2205,14 +2260,31 @@ export class BoardRenderer {
           ? related.standardPeers.has(i) && (r === selRow || c === selCol)
           : r === selRow || c === selCol);
       const isStdPeer = !isFocused && !isCrosshairAxis && related.standardPeers.has(i);
-      const isVarPeer = !isFocused && related.variantPeers.has(i);
+      const isVarPeer =
+        !isFocused &&
+        related.variantPeers.has(i) &&
+        (!isFog || (fogRev !== null && fogRev[i] === 1 && focusedCell >= 0 && fogRev[focusedCell] === 1));
       const isSameVal = val > 0 && activeDigitSet.has(val);
       const isError = errorCells.has(i);
       const isHintTarget = activeHint !== null && activeHint.cell === i;
       const isHintEv = activeHint !== null && !isHintTarget && hintEvSet.has(i);
-      const colorIdx = colors[i] || 0;
+      const rawColorMask =
+        colorMasks && colorMasks.length === values.length
+          ? colorMasks[i] || 0
+          : colors[i] >= 1 && colors[i] <= 9
+            ? 1 << (colors[i] - 1)
+            : 0;
+      const colorVis = resolveCellColorVisual(rawColorMask);
       const hasKillerSum = this.killerSumAnchors.has(i);
       const hadRipple = el.classList.contains('is-unit-complete');
+      const isFoggedCell = isFog && fogRev !== null && fogRev[i] === 0;
+      const justClearedFog =
+        isFog &&
+        fogRev !== null &&
+        fogRev[i] === 1 &&
+        this.prevFogRevealed !== null &&
+        this.prevFogRevealed[i] === 0;
+      const hadFogClearAnim = !isFoggedCell && el.classList.contains('is-fog-clearing');
 
       el.className = 'board-cell';
       if (hadRipple) el.classList.add('is-unit-complete');
@@ -2232,7 +2304,21 @@ export class BoardRenderer {
       if (isPinned) el.classList.add('is-pinned-cell');
       if (isFocused) el.classList.add('is-selected');
       if (isError) el.classList.add('is-error');
-      if (colorIdx >= 1 && colorIdx <= 9) el.classList.add(`tint-${colorIdx}`);
+      if (isFoggedCell) el.classList.add('is-fogged');
+      if (justClearedFog || hadFogClearAnim) el.classList.add('is-fog-clearing');
+      if (justClearedFog) {
+        window.setTimeout(() => el.classList.remove('is-fog-clearing'), 520);
+      }
+
+      if (colorVis.singleId >= 1 && colorVis.singleId <= 9) {
+        el.classList.add(`tint-${colorVis.singleId}`);
+        el.style.backgroundImage = '';
+      } else if (colorVis.bgImage) {
+        el.classList.add('has-multi-tint');
+        el.style.backgroundImage = colorVis.bgImage;
+      } else {
+        el.style.backgroundImage = '';
+      }
 
       const cornerEl = el.children[0] as HTMLElement;
       const centerEl = el.children[1] as HTMLElement;
@@ -2288,6 +2374,10 @@ export class BoardRenderer {
           cornerEl.innerHTML = '';
         }
       }
+    }
+
+    if (isFog && fogRev) {
+      this.prevFogRevealed = fogRev;
     }
   }
 }
