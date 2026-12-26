@@ -1921,17 +1921,17 @@ button:disabled {
 
 .svg-fog-stop-light-0 { stop-color: var(--fog-puff-light-0); }
 .svg-fog-stop-light-1 { stop-color: var(--fog-puff-light-1); }
-.svg-fog-stop-light-2 { stop-color: transparent; }
+.svg-fog-stop-light-2 { stop-color: var(--fog-puff-light-1); stop-opacity: 0; }
 
 .svg-fog-stop-deep-0 { stop-color: var(--fog-puff-deep-0); }
 .svg-fog-stop-deep-1 { stop-color: var(--fog-puff-deep-1); }
-.svg-fog-stop-deep-2 { stop-color: transparent; }
+.svg-fog-stop-deep-2 { stop-color: var(--fog-puff-deep-1); stop-opacity: 0; }
 
 .svg-fog-rim {
   stroke: var(--fog-rim);
-  stroke-width: 10;
+  stroke-width: 12;
   stroke-linecap: round;
-  opacity: 0.52;
+  opacity: 0.45;
 }
 
 .svg-fog-typed-digit {

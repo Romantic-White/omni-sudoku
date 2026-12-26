@@ -2549,12 +2549,12 @@ export class BoardRenderer {
 
       const gradLight = svgEl('radialGradient', { id: 'omni-fog-puff-light', cx: '50%', cy: '50%', r: '50%' });
       gradLight.appendChild(svgEl('stop', { offset: '0%', class: 'svg-fog-stop-light-0' }));
-      gradLight.appendChild(svgEl('stop', { offset: '65%', class: 'svg-fog-stop-light-1' }));
+      gradLight.appendChild(svgEl('stop', { offset: '52%', class: 'svg-fog-stop-light-1' }));
       gradLight.appendChild(svgEl('stop', { offset: '100%', class: 'svg-fog-stop-light-2' }));
 
       const gradDeep = svgEl('radialGradient', { id: 'omni-fog-puff-deep', cx: '50%', cy: '50%', r: '50%' });
       gradDeep.appendChild(svgEl('stop', { offset: '0%', class: 'svg-fog-stop-deep-0' }));
-      gradDeep.appendChild(svgEl('stop', { offset: '70%', class: 'svg-fog-stop-deep-1' }));
+      gradDeep.appendChild(svgEl('stop', { offset: '55%', class: 'svg-fog-stop-deep-1' }));
       gradDeep.appendChild(svgEl('stop', { offset: '100%', class: 'svg-fog-stop-deep-2' }));
 
       defs.appendChild(clip);
@@ -2570,14 +2570,14 @@ export class BoardRenderer {
 
       // Broad multi-cell organic atmospheric cloud wisps spanning smoothly across the unified bank
       const puffs: Array<{ cx: number; cy: number; rx: number; ry: number; deep?: boolean }> = [
-        { cx: 140, cy: 130, rx: 240, ry: 170 },
-        { cx: 480, cy: 210, rx: 290, ry: 200, deep: true },
-        { cx: 760, cy: 160, rx: 230, ry: 185 },
-        { cx: 240, cy: 460, rx: 280, ry: 210, deep: true },
-        { cx: 590, cy: 520, rx: 310, ry: 220 },
-        { cx: 160, cy: 760, rx: 250, ry: 190 },
-        { cx: 740, cy: 740, rx: 270, ry: 205, deep: true },
-        { cx: 430, cy: 820, rx: 240, ry: 160 },
+        { cx: 140, cy: 130, rx: 280, ry: 210 },
+        { cx: 480, cy: 210, rx: 330, ry: 240, deep: true },
+        { cx: 760, cy: 160, rx: 280, ry: 220 },
+        { cx: 240, cy: 460, rx: 320, ry: 240, deep: true },
+        { cx: 590, cy: 520, rx: 350, ry: 260 },
+        { cx: 160, cy: 760, rx: 300, ry: 230 },
+        { cx: 740, cy: 740, rx: 310, ry: 240, deep: true },
+        { cx: 430, cy: 820, rx: 290, ry: 210 },
       ];
       for (const p of puffs) {
         cloudGroup.appendChild(
@@ -2590,9 +2590,8 @@ export class BoardRenderer {
           })
         );
       }
-      this.fogSvg.appendChild(cloudGroup);
 
-      // Soft feathered silver-mist rim along boundaries touching revealed cells
+      // Soft feathered silver-mist rim strictly clipped inside fog edges touching revealed cells
       const rimGroup = svgEl('g', { class: 'svg-fog-rim-group' });
       for (let r = 0; r < n; r++) {
         for (let c = 0; c < n; c++) {
@@ -2613,7 +2612,8 @@ export class BoardRenderer {
           }
         }
       }
-      this.fogSvg.appendChild(rimGroup);
+      cloudGroup.appendChild(rimGroup);
+      this.fogSvg.appendChild(cloudGroup);
 
       // If player typed a wrong digit directly inside a fogged cell, render it cleanly above mist so they can see & erase it
       for (let i = 0; i < fogRev.length; i++) {
