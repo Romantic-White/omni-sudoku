@@ -4,6 +4,7 @@ import type {
   ErrorCheckMode,
   GameSession,
   HintResult,
+  MarginSide,
   QuickMarkSymbol,
 } from '../core/types.ts';
 import {
@@ -100,15 +101,18 @@ function assignKillerCageColors(
 }
 
 export interface ActiveMarginNote {
-  axis: 'row' | 'col';
+  side: MarginSide;
   index: number;
 }
 
 export interface BoardRenderParams {
   session: GameSession;
-  selectedCell: number;
-  selectedCells: ReadonlySet<number>;
+  focusedCell: number;
+  pinnedCells: ReadonlySet<number>;
+  batchTargetActive: boolean;
   activeMarginNote: ActiveMarginNote | null;
+  showRulers: boolean;
+  showMarginNotes: boolean;
   highlightDigit: number;
   highlightedDigits: ReadonlySet<number>;
   highlightBivalue: boolean;
@@ -127,8 +131,8 @@ export interface BoardInteractionHandlers {
   onRowRulerClick: (rowIndex: number) => void;
   onColRulerClick: (colIndex: number) => void;
   onCornerRulerClick: () => void;
-  onMarginNoteClick: (axis: 'row' | 'col', index: number) => void;
-  onClearAllMarginNotes: () => void;
+  onMarginNoteClick: (side: MarginSide, index: number) => void;
+  onMarginNoteClearSingle: (side: MarginSide, index: number) => void;
   onChainLinkCreate: (from: number, to: number) => void;
   onEdgeWallAction: (a: number, b: number, isStart: boolean) => void;
 }
@@ -137,18 +141,17 @@ export class BoardRenderer {
   private container: HTMLElement;
   private cornerBtnEl: HTMLButtonElement;
   private colRulerEl: HTMLElement;
-  private topRightSpacerEl: HTMLElement;
   private rowRulerEl: HTMLElement;
+  private topNotesRailEl: HTMLElement;
+  private bottomNotesRailEl: HTMLElement;
+  private leftNotesRailEl: HTMLElement;
+  private rightNotesRailEl: HTMLElement;
   private centerSlotEl: HTMLElement;
   private skyTopEl: HTMLElement;
   private skyBottomEl: HTMLElement;
   private skyLeftEl: HTMLElement;
   private skyRightEl: HTMLElement;
   private boardStageEl: HTMLElement;
-  private rowNotesRailEl: HTMLElement;
-  private botLeftSpacerEl: HTMLElement;
-  private colNotesRailEl: HTMLElement;
-  private clearNotesBtnEl: HTMLButtonElement;
 
   private underlaySvg: SVGSVGElement;
   private marksSvg: SVGSVGElement;
@@ -161,8 +164,10 @@ export class BoardRenderer {
   private cellEls: HTMLButtonElement[] = [];
   private colLabelEls: HTMLButtonElement[] = [];
   private rowLabelEls: HTMLButtonElement[] = [];
-  private rowNoteEls: HTMLButtonElement[] = [];
-  private colNoteEls: HTMLButtonElement[] = [];
+  private topNoteEls: HTMLElement[] = [];
+  private bottomNoteEls: HTMLElement[] = [];
+  private leftNoteEls: HTMLElement[] = [];
+  private rightNoteEls: HTMLElement[] = [];
   private skyTopEls: HTMLElement[] = [];
   private skyBottomEls: HTMLElement[] = [];
   private skyLeftEls: HTMLElement[] = [];
@@ -190,24 +195,32 @@ export class BoardRenderer {
     this.container.innerHTML = '';
     this.container.classList.add('board-with-rulers');
 
-    // Row 1 of 3x3 grid
+    // Optional Coordinate Rulers (hidden when .hide-rulers is set)
     this.cornerBtnEl = document.createElement('button');
     this.cornerBtnEl.type = 'button';
     this.cornerBtnEl.className = 'ruler-corner-btn';
-    this.cornerBtnEl.setAttribute('aria-label', '清除多格选中');
+    this.cornerBtnEl.setAttribute('aria-label', '清除选框');
     this.cornerBtnEl.textContent = '⊞';
     this.cornerBtnEl.addEventListener('click', () => this.handlers.onCornerRulerClick());
 
     this.colRulerEl = document.createElement('div');
     this.colRulerEl.className = 'board-ruler col-ruler';
 
-    this.topRightSpacerEl = document.createElement('div');
-    this.topRightSpacerEl.className = 'margin-rail-header';
-    this.topRightSpacerEl.textContent = '行记';
-
-    // Row 2 of 3x3 grid
     this.rowRulerEl = document.createElement('div');
     this.rowRulerEl.className = 'board-ruler row-ruler';
+
+    // Symmetrical 4-Side Editable Margin Note Rails (NO corner headers, NO corner 清边!)
+    this.topNotesRailEl = document.createElement('div');
+    this.topNotesRailEl.className = 'margin-notes-rail top-notes-rail';
+
+    this.bottomNotesRailEl = document.createElement('div');
+    this.bottomNotesRailEl.className = 'margin-notes-rail bottom-notes-rail';
+
+    this.leftNotesRailEl = document.createElement('div');
+    this.leftNotesRailEl.className = 'margin-notes-rail left-notes-rail';
+
+    this.rightNotesRailEl = document.createElement('div');
+    this.rightNotesRailEl.className = 'margin-notes-rail right-notes-rail';
 
     // Center slot houses optional Skyscraper 4-edge strips + Main Board
     this.centerSlotEl = document.createElement('div');
@@ -225,48 +238,25 @@ export class BoardRenderer {
     this.boardStageEl = document.createElement('div');
     this.boardStageEl.className = 'board-stage';
 
-    this.rowNotesRailEl = document.createElement('div');
-    this.rowNotesRailEl.className = 'margin-notes-rail row-notes-rail';
-
-    // Row 3 of 3x3 grid
-    this.botLeftSpacerEl = document.createElement('div');
-    this.botLeftSpacerEl.className = 'margin-rail-header';
-    this.botLeftSpacerEl.textContent = '列';
-
-    this.colNotesRailEl = document.createElement('div');
-    this.colNotesRailEl.className = 'margin-notes-rail col-notes-rail';
-
-    this.clearNotesBtnEl = document.createElement('button');
-    this.clearNotesBtnEl.type = 'button';
-    this.clearNotesBtnEl.className = 'margin-clear-btn';
-    this.clearNotesBtnEl.setAttribute('aria-label', '清空全部边栏数字');
-    this.clearNotesBtnEl.textContent = '清边';
-    this.clearNotesBtnEl.addEventListener('click', () => this.handlers.onClearAllMarginNotes());
-
     // Layers inside Main Board
     this.underlaySvg = svgEl('svg', {
       class: 'board-svg-layer board-underlay',
       'aria-hidden': 'true',
     });
-
     this.marksSvg = svgEl('svg', {
       class: 'board-svg-layer board-marks-layer',
       'aria-hidden': 'true',
     });
-
     this.gridEl = document.createElement('div');
     this.gridEl.className = 'board-grid';
-
     this.overlaySvg = svgEl('svg', {
       class: 'board-svg-layer board-overlay',
       'aria-hidden': 'true',
     });
-
     this.annotationsSvg = svgEl('svg', {
       class: 'board-svg-layer board-annotations-layer',
       'aria-hidden': 'true',
     });
-
     this.dynamicOverlaySvg = svgEl('svg', {
       class: 'board-svg-layer board-dynamic-overlay',
       'aria-hidden': 'true',
@@ -297,17 +287,15 @@ export class BoardRenderer {
     this.centerSlotEl.appendChild(this.skyRightEl);
     this.centerSlotEl.appendChild(this.skyBottomEl);
 
+    // Explicit CSS grid-area elements inside .board-with-rulers (4x4 track architecture)
     this.container.appendChild(this.cornerBtnEl);
     this.container.appendChild(this.colRulerEl);
-    this.container.appendChild(this.topRightSpacerEl);
-
     this.container.appendChild(this.rowRulerEl);
+    this.container.appendChild(this.topNotesRailEl);
+    this.container.appendChild(this.leftNotesRailEl);
     this.container.appendChild(this.centerSlotEl);
-    this.container.appendChild(this.rowNotesRailEl);
-
-    this.container.appendChild(this.botLeftSpacerEl);
-    this.container.appendChild(this.colNotesRailEl);
-    this.container.appendChild(this.clearNotesBtnEl);
+    this.container.appendChild(this.rightNotesRailEl);
+    this.container.appendChild(this.bottomNotesRailEl);
 
     this.bindBoardPointers();
   }
@@ -328,15 +316,11 @@ export class BoardRenderer {
     const threshold = 0.34;
     if (dx <= dy && dx <= threshold && nearColLine >= 1 && nearColLine <= n - 1) {
       const r = Math.min(n - 1, Math.max(0, Math.floor(gy)));
-      const a = r * n + (nearColLine - 1);
-      const b = r * n + nearColLine;
-      return { a, b };
+      return { a: r * n + (nearColLine - 1), b: r * n + nearColLine };
     }
     if (dy < dx && dy <= threshold && nearRowLine >= 1 && nearRowLine <= n - 1) {
       const c = Math.min(n - 1, Math.max(0, Math.floor(gx)));
-      const a = (nearRowLine - 1) * n + c;
-      const b = nearRowLine * n + c;
-      return { a, b };
+      return { a: (nearRowLine - 1) * n + c, b: nearRowLine * n + c };
     }
     return null;
   }
@@ -403,7 +387,6 @@ export class BoardRenderer {
           this.pendingLinkStart = -1;
           this.handlers.onChainLinkCreate(from, to);
         } else {
-          // Support click-from then click-to!
           if (this.pendingLinkStart >= 0 && this.pendingLinkStart !== from) {
             const start = this.pendingLinkStart;
             this.pendingLinkStart = -1;
@@ -434,7 +417,13 @@ export class BoardRenderer {
     const g = svgEl('g', { class: 'svg-link-preview-group' });
     const color = INK_HEX[this.activeDrawColor];
 
-    if (this.dragLinkFrom >= 0 && this.dragLinkHover >= 0 && this.dragLinkFrom !== this.dragLinkHover && this.activeDrawTool && this.activeDrawTool !== 'edge-wall') {
+    if (
+      this.dragLinkFrom >= 0 &&
+      this.dragLinkHover >= 0 &&
+      this.dragLinkFrom !== this.dragLinkHover &&
+      this.activeDrawTool &&
+      this.activeDrawTool !== 'edge-wall'
+    ) {
       this.appendLinkGeometry(g, this.activeDrawTool, this.dragLinkFrom, this.dragLinkHover, color, n, true);
     } else if (this.pendingLinkStart >= 0) {
       const r = Math.floor(this.pendingLinkStart / n);
@@ -472,6 +461,44 @@ export class BoardRenderer {
         el.classList.remove('is-unit-complete');
       }, 780 + order * 28);
     });
+  }
+
+  private makeMarginNoteBox(side: MarginSide, index: number): HTMLElement {
+    const box = document.createElement('div');
+    box.className = `margin-note-cell side-${side}`;
+    box.setAttribute('role', 'button');
+    box.setAttribute('tabindex', '0');
+    const desc =
+      side === 'top'
+        ? `顶部第 ${COL_LABELS[index]} 列手记框`
+        : side === 'bottom'
+          ? `底部第 ${COL_LABELS[index]} 列手记框`
+          : side === 'left'
+            ? `左侧第 ${index + 1} 行手记框`
+            : `右侧第 ${index + 1} 行手记框`;
+    box.setAttribute('aria-label', desc);
+    box.addEventListener('click', () => this.handlers.onMarginNoteClick(side, index));
+
+    const textEl = document.createElement('span');
+    textEl.className = 'mnc-text';
+
+    const evalEl = document.createElement('span');
+    evalEl.className = 'mnc-eval';
+
+    const clearX = document.createElement('button');
+    clearX.type = 'button';
+    clearX.className = 'mnc-clear-x';
+    clearX.setAttribute('aria-label', `清空${desc}`);
+    clearX.textContent = '×';
+    clearX.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onMarginNoteClearSingle(side, index);
+    });
+
+    box.appendChild(textEl);
+    box.appendChild(evalEl);
+    box.appendChild(clearX);
+    return box;
   }
 
   private rebuildStructure(session: GameSession): void {
@@ -545,7 +572,7 @@ export class BoardRenderer {
       }
     }
 
-    // 1. Column Ruler
+    // Optional Coordinate Rulers
     this.colRulerEl.innerHTML = '';
     this.colRulerEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
     this.colLabelEls = [];
@@ -554,13 +581,12 @@ export class BoardRenderer {
       btn.type = 'button';
       btn.className = 'ruler-btn';
       btn.textContent = COL_LABELS[c];
-      btn.setAttribute('aria-label', `选中第 ${COL_LABELS[c]} 列`);
+      btn.setAttribute('aria-label', `框选第 ${COL_LABELS[c]} 列`);
       btn.addEventListener('click', () => this.handlers.onColRulerClick(c));
       this.colRulerEl.appendChild(btn);
       this.colLabelEls.push(btn);
     }
 
-    // 2. Row Ruler
     this.rowRulerEl.innerHTML = '';
     this.rowRulerEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
     this.rowLabelEls = [];
@@ -569,53 +595,44 @@ export class BoardRenderer {
       btn.type = 'button';
       btn.className = 'ruler-btn';
       btn.textContent = String(r + 1);
-      btn.setAttribute('aria-label', `选中第 ${r + 1} 行`);
+      btn.setAttribute('aria-label', `框选第 ${r + 1} 行`);
       btn.addEventListener('click', () => this.handlers.onRowRulerClick(r));
       this.rowRulerEl.appendChild(btn);
       this.rowLabelEls.push(btn);
     }
 
-    // 3. Right Margin Row Note Cells
-    this.rowNotesRailEl.innerHTML = '';
-    this.rowNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
-    this.rowNoteEls = [];
-    for (let r = 0; r < n; r++) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'margin-note-cell row-note-cell';
-      btn.setAttribute('aria-label', `第 ${r + 1} 行边栏数字记录格`);
-      btn.addEventListener('click', () => this.handlers.onMarginNoteClick('row', r));
-      const span = document.createElement('span');
-      span.className = 'mnc-text';
-      const evalBadge = document.createElement('span');
-      evalBadge.className = 'mnc-eval';
-      btn.appendChild(span);
-      btn.appendChild(evalBadge);
-      this.rowNotesRailEl.appendChild(btn);
-      this.rowNoteEls.push(btn);
-    }
-
-    // 4. Bottom Margin Column Note Cells
-    this.colNotesRailEl.innerHTML = '';
-    this.colNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-    this.colNoteEls = [];
+    // 4-Side Editable Margin Note Boxes
+    this.topNotesRailEl.innerHTML = '';
+    this.topNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    this.topNoteEls = [];
+    this.bottomNotesRailEl.innerHTML = '';
+    this.bottomNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    this.bottomNoteEls = [];
     for (let c = 0; c < n; c++) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'margin-note-cell col-note-cell';
-      btn.setAttribute('aria-label', `第 ${COL_LABELS[c]} 列边栏数字记录格`);
-      btn.addEventListener('click', () => this.handlers.onMarginNoteClick('col', c));
-      const span = document.createElement('span');
-      span.className = 'mnc-text';
-      const evalBadge = document.createElement('span');
-      evalBadge.className = 'mnc-eval';
-      btn.appendChild(span);
-      btn.appendChild(evalBadge);
-      this.colNotesRailEl.appendChild(btn);
-      this.colNoteEls.push(btn);
+      const tBox = this.makeMarginNoteBox('top', c);
+      const bBox = this.makeMarginNoteBox('bottom', c);
+      this.topNotesRailEl.appendChild(tBox);
+      this.bottomNotesRailEl.appendChild(bBox);
+      this.topNoteEls.push(tBox);
+      this.bottomNoteEls.push(bBox);
     }
 
-    // 5. Main Board Grid
+    this.leftNotesRailEl.innerHTML = '';
+    this.leftNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    this.leftNoteEls = [];
+    this.rightNotesRailEl.innerHTML = '';
+    this.rightNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    this.rightNoteEls = [];
+    for (let r = 0; r < n; r++) {
+      const lBox = this.makeMarginNoteBox('left', r);
+      const rBox = this.makeMarginNoteBox('right', r);
+      this.leftNotesRailEl.appendChild(lBox);
+      this.rightNotesRailEl.appendChild(rBox);
+      this.leftNoteEls.push(lBox);
+      this.rightNoteEls.push(rBox);
+    }
+
+    // Main Board Grid
     this.gridEl.innerHTML = '';
     this.gridEl.dataset.size = String(n);
     this.gridEl.classList.toggle('is-killer', puzzle.variant === 'killer');
@@ -633,7 +650,7 @@ export class BoardRenderer {
       btn.setAttribute('aria-label', `第${r + 1}行第${COL_LABELS[c]}列`);
       btn.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
-        if (this.activeDrawTool === 'edge-wall') return; // Handled on boardStageEl
+        if (this.activeDrawTool === 'edge-wall') return;
         e.preventDefault();
         this.isPointerDown = true;
         this.lastDragCell = i;
@@ -671,7 +688,6 @@ export class BoardRenderer {
     const { puzzle } = session;
     const n = puzzle.size;
 
-    // Killer cage soft 4-color pastel tinting (non-adjacent distinct soft fills!)
     if (puzzle.variant === 'killer' && puzzle.constraints.killerCages) {
       const cages = puzzle.constraints.killerCages;
       const palette = assignKillerCageColors(cages, n);
@@ -922,7 +938,6 @@ export class BoardRenderer {
     }
   }
 
-  /** Renders translucent Quick Draw Marks (○, ×, □, ◇, /, ★) cleanly below digits */
   private renderQuickMarks(session: GameSession): void {
     this.marksSvg.innerHTML = '';
     const marks = session.cellMarks;
@@ -934,10 +949,7 @@ export class BoardRenderer {
       if (!Number.isInteger(idx) || idx < 0 || idx >= n * n) continue;
       const r = Math.floor(idx / n);
       const c = idx % n;
-      const cx = c * 100 + 50;
-      const cy = r * 100 + 50;
-      const stroke = INK_HEX[mark.color];
-      this.appendMarkGeometry(this.marksSvg, mark.symbol, cx, cy, stroke);
+      this.appendMarkGeometry(this.marksSvg, mark.symbol, c * 100 + 50, r * 100 + 50, INK_HEX[mark.color]);
     }
   }
 
@@ -1003,13 +1015,11 @@ export class BoardRenderer {
     const ux = dx / dist;
     const uy = dy / dist;
 
-    // Trim ends slightly so digits stay readable
-    const padStart = Math.min(20, dist * 0.22);
-    const padEnd = Math.min(20, dist * 0.22);
-    const sx = x1 + ux * padStart;
-    const sy = y1 + uy * padStart;
-    const ex = x2 - ux * padEnd;
-    const ey = y2 - uy * padEnd;
+    const pad = Math.min(20, dist * 0.22);
+    const sx = x1 + ux * pad;
+    const sy = y1 + uy * pad;
+    const ex = x2 - ux * pad;
+    const ey = y2 - uy * pad;
 
     const dashed = kind === 'dashed-arrow' || kind === 'dashed-link';
     const isArrow = kind === 'solid-arrow' || kind === 'dashed-arrow';
@@ -1028,7 +1038,6 @@ export class BoardRenderer {
       })
     );
 
-    // Subtle start dot
     parent.appendChild(
       svgEl('circle', {
         cx: sx.toFixed(1),
@@ -1070,12 +1079,10 @@ export class BoardRenderer {
     }
   }
 
-  /** Renders user-drawn Edge Walls and Chain/Arrow Links */
   private renderAnnotations(session: GameSession): void {
     this.annotationsSvg.innerHTML = '';
     const n = session.puzzle.size;
 
-    // 1. Edge Walls (bold crisp Chaos Construction style region dividers)
     if (session.edgeWalls) {
       for (const wall of session.edgeWalls) {
         const ra = Math.floor(wall.a / n);
@@ -1115,7 +1122,6 @@ export class BoardRenderer {
       }
     }
 
-    // 2. Chain / Arrow Links
     if (session.links) {
       for (const link of session.links) {
         this.appendLinkGeometry(
@@ -1130,23 +1136,22 @@ export class BoardRenderer {
       }
     }
 
-    // Re-attach live drag preview if active
     if (this.pendingLinkStart >= 0 || this.dragLinkFrom >= 0) {
       this.renderDragLinkPreview();
     }
   }
 
-  /** Renders unified contiguous SVG outer-contour border around ANY multi-cell selection */
   private renderContiguousSelectionContour(
-    selectedCells: ReadonlySet<number>,
-    n: number
+    cells: ReadonlySet<number>,
+    n: number,
+    activeBatch: boolean
   ): void {
     const pad = 3.5;
     const dParts: string[] = [];
     const has = (r: number, c: number): boolean =>
-      r >= 0 && r < n && c >= 0 && c < n && selectedCells.has(r * n + c);
+      r >= 0 && r < n && c >= 0 && c < n && cells.has(r * n + c);
 
-    for (const idx of selectedCells) {
+    for (const idx of cells) {
       const r = Math.floor(idx / n);
       const c = idx % n;
       const top = has(r - 1, c);
@@ -1180,16 +1185,17 @@ export class BoardRenderer {
       this.dynamicOverlaySvg.appendChild(
         svgEl('path', {
           d: dParts.join(' '),
-          class: 'svg-selection-contour',
+          class: `svg-selection-contour${activeBatch ? ' is-batch-active' : ''}`,
         })
       );
     }
   }
 
-  private renderDynamicCrosshair(
+  private renderDynamicOverlay(
     n: number,
-    selectedCell: number,
-    selectedCells: ReadonlySet<number>,
+    focusedCell: number,
+    pinnedCells: ReadonlySet<number>,
+    batchTargetActive: boolean,
     activeMarginNote: ActiveMarginNote | null,
     highlightPeers: boolean,
     paused: boolean
@@ -1199,8 +1205,14 @@ export class BoardRenderer {
 
     const viewSize = n * 100;
 
+    // 1. Always keep Ctrl-pinned selection boxes visibly rendered with unified continuous blue contour!
+    if (pinnedCells.size > 0) {
+      this.renderContiguousSelectionContour(pinnedCells, n, batchTargetActive);
+    }
+
+    // 2. Active margin note linked full row / full col band
     if (activeMarginNote) {
-      if (activeMarginNote.axis === 'row') {
+      if (activeMarginNote.side === 'left' || activeMarginNote.side === 'right') {
         this.dynamicOverlaySvg.appendChild(
           svgEl('rect', {
             x: 2,
@@ -1226,28 +1238,20 @@ export class BoardRenderer {
       return;
     }
 
-    if (selectedCells.size > 1) {
-      this.renderContiguousSelectionContour(selectedCells, n);
-      return;
-    }
-
-    if (highlightPeers && selectedCell >= 0) {
-      const r = Math.floor(selectedCell / n);
-      const c = selectedCell % n;
+    // 3. Normal single-cell focus crosshair & accent border (even while pinnedCells remain visible!)
+    if (!batchTargetActive && focusedCell >= 0) {
+      const r = Math.floor(focusedCell / n);
+      const c = focusedCell % n;
+      if (highlightPeers) {
+        this.dynamicOverlaySvg.appendChild(
+          svgEl('rect', { x: 2, y: r * 100 + 2, width: viewSize - 4, height: 96, rx: 4, class: 'svg-crosshair-band' })
+        );
+        this.dynamicOverlaySvg.appendChild(
+          svgEl('rect', { x: c * 100 + 2, y: 2, width: 96, height: viewSize - 4, rx: 4, class: 'svg-crosshair-band' })
+        );
+      }
       this.dynamicOverlaySvg.appendChild(
-        svgEl('rect', { x: 2, y: r * 100 + 2, width: viewSize - 4, height: 96, rx: 4, class: 'svg-crosshair-band' })
-      );
-      this.dynamicOverlaySvg.appendChild(
-        svgEl('rect', { x: c * 100 + 2, y: 2, width: 96, height: viewSize - 4, rx: 4, class: 'svg-crosshair-band' })
-      );
-      this.dynamicOverlaySvg.appendChild(
-        svgEl('rect', { x: c * 100 + 3, y: r * 100 + 3, width: 94, height: 94, rx: 6, class: 'svg-primary-focus-frame' })
-      );
-    } else if (selectedCell >= 0) {
-      const r = Math.floor(selectedCell / n);
-      const c = selectedCell % n;
-      this.dynamicOverlaySvg.appendChild(
-        svgEl('rect', { x: c * 100 + 3, y: r * 100 + 3, width: 94, height: 94, rx: 6, class: 'svg-primary-focus-frame' })
+        svgEl('rect', { x: c * 100 + 4, y: r * 100 + 4, width: 92, height: 92, rx: 6, class: 'svg-primary-focus-frame' })
       );
     }
   }
@@ -1255,9 +1259,12 @@ export class BoardRenderer {
   render(params: BoardRenderParams): void {
     const {
       session,
-      selectedCell,
-      selectedCells,
+      focusedCell,
+      pinnedCells,
+      batchTargetActive,
       activeMarginNote,
+      showRulers,
+      showMarginNotes,
       highlightDigit,
       highlightedDigits,
       highlightBivalue,
@@ -1276,17 +1283,30 @@ export class BoardRenderer {
     this.boardStageEl.classList.toggle('draw-mode-active', activeDrawTool !== null);
     this.boardStageEl.classList.toggle('edge-wall-mode', activeDrawTool === 'edge-wall');
 
+    this.container.classList.toggle('hide-rulers', !showRulers);
+    this.container.classList.toggle('hide-margins', !showMarginNotes);
+
     if (session.puzzle.id !== this.currentPuzzleId || !this.ctx) {
       this.rebuildStructure(session);
     }
     const ctx = this.ctx!;
-    const { puzzle, values, centerNotes, cornerNotes, colors, candidateColors, rowNotes, colNotes } =
-      session;
+    const {
+      puzzle,
+      values,
+      centerNotes,
+      cornerNotes,
+      colors,
+      candidateColors,
+      topNotes,
+      bottomNotes,
+      leftNotes,
+      rightNotes,
+    } = session;
     const n = puzzle.size;
 
     this.pauseCurtain.classList.toggle('visible', paused);
 
-    // Update Skyscraper live clue statuses (satisfied emerald / violated crimson)
+    // Update Skyscraper live clue statuses
     if (puzzle.variant === 'skyscraper' && puzzle.constraints.skyscraper) {
       const statuses = evaluateAllSkyscraperClues(values, puzzle.constraints.skyscraper, n);
       const showErr = errorCheckMode !== 'off';
@@ -1302,23 +1322,16 @@ export class BoardRenderer {
       applyStatus(this.skyRightEls, statuses.right);
     }
 
-    // Render user Quick Marks & Chain/Wall Annotations
     this.renderQuickMarks(session);
     this.renderAnnotations(session);
 
-    // Update Right & Bottom Margin Note Cells + safe auto-eval `=N` badge!
-    let anyMarginNote = false;
-    const updateMarginEl = (
-      btn: HTMLButtonElement,
-      txt: string,
-      isFocused: boolean
-    ): void => {
-      if (txt.length > 0) anyMarginNote = true;
-      btn.classList.toggle('active', isFocused);
-      btn.classList.toggle('has-value', txt.length > 0);
-      const span = btn.children[0] as HTMLElement | undefined;
-      const evalEl = btn.children[1] as HTMLElement | undefined;
-      if (span) span.textContent = txt;
+    // Update ALL 4 Sides Editable Margin Note Boxes + per-box `×` + auto-eval `=N`
+    const updateMarginBox = (el: HTMLElement, txt: string, isFocused: boolean): void => {
+      el.classList.toggle('active', isFocused);
+      el.classList.toggle('has-value', txt.length > 0);
+      const textEl = el.children[0] as HTMLElement | undefined;
+      const evalEl = el.children[1] as HTMLElement | undefined;
+      if (textEl) textEl.textContent = txt;
       const evalVal = evaluateMarginMath(txt);
       if (evalEl) {
         if (evalVal !== null) {
@@ -1331,78 +1344,77 @@ export class BoardRenderer {
       }
     };
 
-    this.rowNoteEls.forEach((btn, r) => {
-      updateMarginEl(
-        btn,
-        rowNotes[r] ?? '',
-        !paused && activeMarginNote?.axis === 'row' && activeMarginNote.index === r
-      );
-    });
-    this.colNoteEls.forEach((btn, c) => {
-      updateMarginEl(
-        btn,
-        colNotes[c] ?? '',
-        !paused && activeMarginNote?.axis === 'col' && activeMarginNote.index === c
-      );
-    });
-    this.clearNotesBtnEl.disabled = !anyMarginNote;
+    this.topNoteEls.forEach((el, i) =>
+      updateMarginBox(el, topNotes[i] ?? '', !paused && activeMarginNote?.side === 'top' && activeMarginNote.index === i)
+    );
+    this.bottomNoteEls.forEach((el, i) =>
+      updateMarginBox(el, bottomNotes[i] ?? '', !paused && activeMarginNote?.side === 'bottom' && activeMarginNote.index === i)
+    );
+    this.leftNoteEls.forEach((el, i) =>
+      updateMarginBox(el, leftNotes[i] ?? '', !paused && activeMarginNote?.side === 'left' && activeMarginNote.index === i)
+    );
+    this.rightNoteEls.forEach((el, i) =>
+      updateMarginBox(el, rightNotes[i] ?? '', !paused && activeMarginNote?.side === 'right' && activeMarginNote.index === i)
+    );
 
-    // Update coordinate ruler active highlights
-    const activeRows = new Set<number>();
-    const activeCols = new Set<number>();
-    if (!paused) {
-      if (activeMarginNote) {
-        if (activeMarginNote.axis === 'row') activeRows.add(activeMarginNote.index);
-        else activeCols.add(activeMarginNote.index);
-      } else if (selectedCells.size > 0) {
-        for (const idx of selectedCells) {
-          activeRows.add(Math.floor(idx / n));
-          activeCols.add(idx % n);
+    // Update optional coordinate rulers
+    if (showRulers) {
+      const activeRows = new Set<number>();
+      const activeCols = new Set<number>();
+      if (!paused) {
+        if (activeMarginNote) {
+          if (activeMarginNote.side === 'left' || activeMarginNote.side === 'right') {
+            activeRows.add(activeMarginNote.index);
+          } else {
+            activeCols.add(activeMarginNote.index);
+          }
+        } else if (focusedCell >= 0) {
+          activeRows.add(Math.floor(focusedCell / n));
+          activeCols.add(focusedCell % n);
         }
-      } else if (selectedCell >= 0) {
-        activeRows.add(Math.floor(selectedCell / n));
-        activeCols.add(selectedCell % n);
       }
+      this.rowLabelEls.forEach((btn, r) => {
+        btn.classList.toggle('active', activeRows.has(r));
+        btn.classList.toggle(
+          'has-scratch',
+          (leftNotes[r]?.length ?? 0) > 0 || (rightNotes[r]?.length ?? 0) > 0
+        );
+      });
+      this.colLabelEls.forEach((btn, c) => {
+        btn.classList.toggle('active', activeCols.has(c));
+        btn.classList.toggle(
+          'has-scratch',
+          (topNotes[c]?.length ?? 0) > 0 || (bottomNotes[c]?.length ?? 0) > 0
+        );
+      });
+      this.cornerBtnEl.classList.toggle('has-multi', pinnedCells.size > 0);
     }
-    this.rowLabelEls.forEach((btn, r) => {
-      btn.classList.toggle('active', activeRows.has(r));
-      btn.classList.toggle('has-scratch', (rowNotes[r]?.trim().length ?? 0) > 0);
-    });
-    this.colLabelEls.forEach((btn, c) => {
-      btn.classList.toggle('active', activeCols.has(c));
-      btn.classList.toggle('has-scratch', (colNotes[c]?.trim().length ?? 0) > 0);
-    });
-    this.cornerBtnEl.classList.toggle('has-multi', !activeMarginNote && selectedCells.size > 1);
 
-    // Dynamic SVG Crosshair / Contiguous Multi-Selection Contour
-    this.renderDynamicCrosshair(
+    // Dynamic SVG Overlay (Pinned Contiguous Contour + Normal Focus Crosshair)
+    this.renderDynamicOverlay(
       n,
-      selectedCell,
-      selectedCells,
+      focusedCell,
+      pinnedCells,
+      batchTargetActive,
       activeMarginNote,
       highlightPeers,
       paused
     );
 
     const related =
-      !activeMarginNote &&
-      highlightPeers &&
-      selectedCell >= 0 &&
-      selectedCell < ctx.cellCount &&
-      selectedCells.size <= 1
-        ? getRelatedHighlights(ctx, selectedCell)
+      !activeMarginNote && !batchTargetActive && highlightPeers && focusedCell >= 0 && focusedCell < ctx.cellCount
+        ? getRelatedHighlights(ctx, focusedCell)
         : { standardPeers: new Set<number>(), variantPeers: new Set<number>() };
 
-    const selRow = !activeMarginNote && selectedCell >= 0 ? Math.floor(selectedCell / n) : -1;
-    const selCol = !activeMarginNote && selectedCell >= 0 ? selectedCell % n : -1;
+    const selRow = !activeMarginNote && !batchTargetActive && focusedCell >= 0 ? Math.floor(focusedCell / n) : -1;
+    const selCol = !activeMarginNote && !batchTargetActive && focusedCell >= 0 ? focusedCell % n : -1;
 
-    // Combine explicit multi-digit highlights + auto same-digit highlight
     const activeDigitSet = new Set<number>(highlightedDigits);
     if (!activeMarginNote && highlightSameDigit) {
       if (highlightDigit > 0) {
         activeDigitSet.add(highlightDigit);
-      } else if (selectedCell >= 0 && values[selectedCell] > 0) {
-        activeDigitSet.add(values[selectedCell]);
+      } else if (focusedCell >= 0 && values[focusedCell] > 0) {
+        activeDigitSet.add(values[focusedCell]);
       }
     }
 
@@ -1428,19 +1440,19 @@ export class BoardRenderer {
       const isGiven = puzzle.givens[i] !== 0;
       const isMarginLinked =
         activeMarginNote !== null &&
-        ((activeMarginNote.axis === 'row' && r === activeMarginNote.index) ||
-          (activeMarginNote.axis === 'col' && c === activeMarginNote.index));
-      const isPrimarySelected = !activeMarginNote && i === selectedCell;
-      const isMultiSelected = !activeMarginNote && selectedCells.size > 1 && selectedCells.has(i);
+        (((activeMarginNote.side === 'left' || activeMarginNote.side === 'right') && r === activeMarginNote.index) ||
+          ((activeMarginNote.side === 'top' || activeMarginNote.side === 'bottom') && c === activeMarginNote.index));
+      const isPinned = pinnedCells.has(i);
+      const isFocused = !activeMarginNote && !batchTargetActive && i === focusedCell;
       const isCrosshairAxis =
         !activeMarginNote &&
+        !batchTargetActive &&
         highlightPeers &&
-        selectedCells.size <= 1 &&
-        selectedCell >= 0 &&
-        !isPrimarySelected &&
+        focusedCell >= 0 &&
+        !isFocused &&
         (r === selRow || c === selCol);
-      const isStdPeer = !activeMarginNote && !isPrimarySelected && !isCrosshairAxis && related.standardPeers.has(i);
-      const isVarPeer = !activeMarginNote && !isPrimarySelected && related.variantPeers.has(i);
+      const isStdPeer = !isFocused && !isCrosshairAxis && related.standardPeers.has(i);
+      const isVarPeer = !isFocused && related.variantPeers.has(i);
       const isSameVal = val > 0 && activeDigitSet.has(val);
       const isBivalue = highlightBivalue && val === 0 && popcount(centerNotes[i]) === 2;
       const isError = errorCells.has(i);
@@ -1465,8 +1477,8 @@ export class BoardRenderer {
       if (isSameVal) el.classList.add('is-same-digit');
       if (isHintEv) el.classList.add('is-hint-evidence');
       if (isHintTarget) el.classList.add('is-hint-target');
-      if (isMultiSelected) el.classList.add('is-multi-selected');
-      if (isPrimarySelected) el.classList.add('is-selected');
+      if (isPinned) el.classList.add('is-pinned-cell');
+      if (isFocused) el.classList.add('is-selected');
       if (isError) el.classList.add('is-error');
       if (colorIdx >= 1 && colorIdx <= 9) el.classList.add(`tint-${colorIdx}`);
 

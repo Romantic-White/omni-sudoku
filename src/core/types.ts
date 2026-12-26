@@ -25,12 +25,16 @@ export type EntryMode = 'value' | 'center' | 'corner' | 'color' | 'cand-color';
 
 export type ToolPanelId =
   | 'input'
+  | 'candidates'
   | 'highlight'
-  | 'coloring'
-  | 'drawing'
+  | 'cellColor'
+  | 'candColor'
   | 'marks'
+  | 'drawing'
   | 'calc45'
   | 'assist';
+
+export type MarginSide = 'top' | 'bottom' | 'left' | 'right';
 
 export type DrawToolId =
   | 'solid-arrow'
@@ -194,11 +198,14 @@ export interface GameSession {
   /** Translucent quick-draw symbols stamped onto cells */
   cellMarks: Record<number, CellMark>;
   killerEliminated: Record<number, string[]>;
-  /** Direct-editable margin notes beside each row (length = puzzle.size) */
-  rowNotes: string[];
-  /** Direct-editable margin notes below each column (length = puzzle.size) */
-  colNotes: string[];
-  /** Legacy optional field kept for backwards-compatible save loading */
+  /** Direct-editable margin notes on all 4 outer sides (length = puzzle.size) */
+  topNotes: string[];
+  bottomNotes: string[];
+  leftNotes: string[];
+  rightNotes: string[];
+  /** Legacy optional fields kept for backwards-compatible save loading */
+  rowNotes?: string[];
+  colNotes?: string[];
   scratchpad?: ScratchpadData;
   undoStack: BoardSnapshot[];
   redoStack: BoardSnapshot[];
@@ -251,6 +258,10 @@ export interface UserPreferences {
   highlightSameDigit: boolean;
   lastVariant: VariantId;
   lastDifficulty: Difficulty;
+  /** Whether outer A~I / 1~9 coordinate rulers are visible (default: false) */
+  showRulers: boolean;
+  /** Whether 4-side editable margin note boxes are visible (default: true) */
+  showMarginNotes: boolean;
   /** Per-panel collapsed/expanded persistence */
   toolPanels: Record<ToolPanelId, boolean>;
 }

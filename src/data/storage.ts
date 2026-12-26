@@ -20,10 +20,12 @@ export const STORAGE_KEY = 'omni_sudoku_store_v1';
 
 export const ALL_TOOL_PANEL_IDS: readonly ToolPanelId[] = [
   'input',
+  'candidates',
   'highlight',
-  'coloring',
-  'drawing',
+  'cellColor',
+  'candColor',
   'marks',
+  'drawing',
   'calc45',
   'assist',
 ] as const;
@@ -31,10 +33,12 @@ export const ALL_TOOL_PANEL_IDS: readonly ToolPanelId[] = [
 export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
   return {
     input: true,
+    candidates: true,
     highlight: false,
-    coloring: false,
-    drawing: false,
+    cellColor: false,
+    candColor: false,
     marks: false,
+    drawing: false,
     calc45: false,
     assist: false,
   };
@@ -52,6 +56,8 @@ export function createDefaultPreferences(): UserPreferences {
     highlightSameDigit: true,
     lastVariant: 'classic',
     lastDifficulty: 'intermediate',
+    showRulers: false,
+    showMarginNotes: true,
     toolPanels: createDefaultToolPanels(),
   };
 }
@@ -189,6 +195,10 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
   const size = session.puzzle.size;
   const cellCount = size * size;
   const raw = session as unknown as {
+    topNotes?: unknown;
+    bottomNotes?: unknown;
+    leftNotes?: unknown;
+    rightNotes?: unknown;
     rowNotes?: unknown;
     colNotes?: unknown;
     candidateColors?: unknown;
@@ -198,28 +208,40 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
     scratchpad?: { rows?: Array<{ memo?: string }>; cols?: Array<{ memo?: string }> };
   };
 
-  if (Array.isArray(raw.rowNotes)) {
-    session.rowNotes = sanitizeMarginNotes(raw.rowNotes, size);
+  session.topNotes = Array.isArray(raw.topNotes)
+    ? sanitizeMarginNotes(raw.topNotes, size)
+    : new Array<string>(size).fill('');
+
+  session.leftNotes = Array.isArray(raw.leftNotes)
+    ? sanitizeMarginNotes(raw.leftNotes, size)
+    : new Array<string>(size).fill('');
+
+  if (Array.isArray(raw.rightNotes)) {
+    session.rightNotes = sanitizeMarginNotes(raw.rightNotes, size);
+  } else if (Array.isArray(raw.rowNotes)) {
+    session.rightNotes = sanitizeMarginNotes(raw.rowNotes, size);
   } else if (Array.isArray(raw.scratchpad?.rows)) {
-    session.rowNotes = Array.from({ length: size }, (_, i) =>
+    session.rightNotes = Array.from({ length: size }, (_, i) =>
       typeof raw.scratchpad?.rows?.[i]?.memo === 'string'
         ? raw.scratchpad.rows[i].memo!.slice(0, 20)
         : ''
     );
   } else {
-    session.rowNotes = new Array<string>(size).fill('');
+    session.rightNotes = new Array<string>(size).fill('');
   }
 
-  if (Array.isArray(raw.colNotes)) {
-    session.colNotes = sanitizeMarginNotes(raw.colNotes, size);
+  if (Array.isArray(raw.bottomNotes)) {
+    session.bottomNotes = sanitizeMarginNotes(raw.bottomNotes, size);
+  } else if (Array.isArray(raw.colNotes)) {
+    session.bottomNotes = sanitizeMarginNotes(raw.colNotes, size);
   } else if (Array.isArray(raw.scratchpad?.cols)) {
-    session.colNotes = Array.from({ length: size }, (_, i) =>
+    session.bottomNotes = Array.from({ length: size }, (_, i) =>
       typeof raw.scratchpad?.cols?.[i]?.memo === 'string'
         ? raw.scratchpad.cols[i].memo!.slice(0, 20)
         : ''
     );
   } else {
-    session.colNotes = new Array<string>(size).fill('');
+    session.bottomNotes = new Array<string>(size).fill('');
   }
 
   session.candidateColors = sanitizeCandidateColors(raw.candidateColors, cellCount, size);
@@ -243,8 +265,10 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     edgeWalls: [],
     cellMarks: {},
     killerEliminated: {},
-    rowNotes: new Array<string>(puzzle.size).fill(''),
-    colNotes: new Array<string>(puzzle.size).fill(''),
+    topNotes: new Array<string>(puzzle.size).fill(''),
+    bottomNotes: new Array<string>(puzzle.size).fill(''),
+    leftNotes: new Array<string>(puzzle.size).fill(''),
+    rightNotes: new Array<string>(puzzle.size).fill(''),
     undoStack: [],
     redoStack: [],
     bookmark: null,
@@ -263,6 +287,11 @@ function sanitizeToolPanels(raw: unknown): Record<ToolPanelId, boolean> {
   const def = createDefaultToolPanels();
   if (!raw || typeof raw !== 'object') return def;
   const r = raw as Record<string, unknown>;
+  // Backward compatibility: old 'coloring' key maps to both cellColor & candColor
+  if (typeof r.coloring === 'boolean') {
+    def.cellColor = r.coloring;
+    def.candColor = r.coloring;
+  }
   for (const id of ALL_TOOL_PANEL_IDS) {
     if (typeof r[id] === 'boolean') {
       def[id] = r[id] as boolean;
@@ -308,6 +337,8 @@ function sanitizePreferences(raw: unknown): UserPreferences {
       typeof r.highlightSameDigit === 'boolean' ? r.highlightSameDigit : def.highlightSameDigit,
     lastVariant,
     lastDifficulty,
+    showRulers: typeof r.showRulers === 'boolean' ? r.showRulers : def.showRulers,
+    showMarginNotes: typeof r.showMarginNotes === 'boolean' ? r.showMarginNotes : def.showMarginNotes,
     toolPanels: sanitizeToolPanels(r.toolPanels),
   };
 }

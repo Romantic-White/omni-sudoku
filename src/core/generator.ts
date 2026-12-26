@@ -458,7 +458,7 @@ function carveClues(
 
   for (let i = 0; i < order.length; i++) {
     if (remaining <= targetGivens) break;
-    if (i > 0 && (i & 3) === 0 && performance.now() - startTime > timeBudgetMs) {
+    if (i > 0 && performance.now() - startTime > timeBudgetMs) {
       break;
     }
 
@@ -469,7 +469,7 @@ function carveClues(
     // Fast node budget per removal check so generation never stalls
     const res = solveWithContext(ctx, puzzle, {
       limit: 2,
-      maxNodes: 6000,
+      maxNodes: ctx.variant === 'skyscraper' ? 3500 : 6000,
     });
 
     if (!res.aborted && res.count === 1) {

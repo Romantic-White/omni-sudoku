@@ -144,11 +144,23 @@ assert(evaluateMarginMath('13 + 11') === 24, 'Margin math 13 + 11 must equal 24'
 assert(evaluateMarginMath('17') === null, 'Plain number should not trigger eval badge');
 console.log('  [PASS] Killer combinations & Margin quick math auto-eval verified');
 
-console.log('\n=== 3. Save / Transfer (OMNI1: + JSON + Tamper + Cross-Game) Check ===');
+console.log('\n=== 3. Save / Transfer (OMNI1: + JSON + 4-Side Notes + Legacy Migration) Check ===');
 const store = createEmptyStore();
+assert(store.preferences.showRulers === false, 'Default showRulers must be false');
+assert(store.preferences.showMarginNotes === true, 'Default showMarginNotes must be true');
+assert(
+  store.preferences.toolPanels.input === true &&
+    store.preferences.toolPanels.candidates === true &&
+    store.preferences.toolPanels.highlight === false &&
+    store.preferences.toolPanels.cellColor === false &&
+    store.preferences.toolPanels.candColor === false,
+  'Default toolPanels should open only input & candidates'
+);
+
 store.preferences.theme = 'bamboo';
 store.preferences.largeFont = true;
 store.preferences.errorCheckMode = 'off';
+store.preferences.showRulers = true;
 const pClassic = generatePuzzle('classic', 'beginner', { seed: 'save-test-classic' });
 const pKiller = generatePuzzle('killer', 'expert', { seed: 'save-test-killer' });
 const sClassic = createFreshSession(pClassic);
@@ -159,9 +171,13 @@ sClassic.candidateColors[`${firstEmpty}:5`] = 3;
 sClassic.links.push({ kind: 'solid-arrow', from: 0, to: 10, color: 'blue' });
 sClassic.edgeWalls.push({ a: 4, b: 5, color: 'red' });
 sClassic.cellMarks[12] = { symbol: 'star', color: 'amber' };
-sClassic.rowNotes[3] = '45-17-14';
-sClassic.rowNotes[7] = '258';
-sClassic.colNotes[1] = '4+7';
+sClassic.topNotes[2] = '13+11';
+sClassic.bottomNotes[1] = '4+7';
+sClassic.leftNotes[5] = '9';
+sClassic.rightNotes[3] = '45-17-14';
+sClassic.rightNotes[7] = '258';
+store.preferences.toolPanels.cellColor = true;
+store.preferences.toolPanels.candColor = true;
 store.preferences.toolPanels.drawing = true;
 store.preferences.toolPanels.calc45 = true;
 store.sessions.classic = sClassic;
@@ -193,6 +209,10 @@ assert(decoded.ok, `Save code decode failed: ${decoded.ok ? '' : decoded.error}`
 if (decoded.ok) {
   assert(decoded.store.preferences.theme === 'bamboo', 'Theme mismatch after roundtrip');
   assert(decoded.store.preferences.largeFont === true, 'largeFont mismatch after roundtrip');
+  assert(decoded.store.preferences.showRulers === true, 'showRulers mismatch after roundtrip');
+  assert(decoded.store.preferences.showMarginNotes === true, 'showMarginNotes mismatch after roundtrip');
+  assert(decoded.store.preferences.toolPanels.cellColor === true, 'toolPanels.cellColor lost after roundtrip');
+  assert(decoded.store.preferences.toolPanels.candColor === true, 'toolPanels.candColor lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');
   assert(decoded.store.sessions.classic?.colors[firstEmpty] === 7, '9-color cell tint lost after roundtrip');
@@ -201,17 +221,61 @@ if (decoded.ok) {
   assert(decoded.store.sessions.classic?.edgeWalls.length === 1 && decoded.store.sessions.classic.edgeWalls[0].a === 4, 'edgeWalls lost after roundtrip');
   assert(decoded.store.sessions.classic?.cellMarks[12]?.symbol === 'star', 'cellMarks lost after roundtrip');
   assert(
-    decoded.store.sessions.classic?.rowNotes[3] === '45-17-14' &&
-      decoded.store.sessions.classic?.rowNotes[7] === '258',
-    'Row margin notes lost after roundtrip'
-  );
-  assert(
-    decoded.store.sessions.classic?.colNotes[1] === '4+7',
-    'Col margin notes lost after roundtrip'
+    decoded.store.sessions.classic?.topNotes[2] === '13+11' &&
+      decoded.store.sessions.classic?.bottomNotes[1] === '4+7' &&
+      decoded.store.sessions.classic?.leftNotes[5] === '9' &&
+      decoded.store.sessions.classic?.rightNotes[3] === '45-17-14' &&
+      decoded.store.sessions.classic?.rightNotes[7] === '258',
+    '4-side margin notes lost after roundtrip'
   );
   assert(Boolean(decoded.store.sessions.killer), 'Independent killer session lost after roundtrip');
   assert(getTopRecords(decoded.store, 'classic', 'beginner', 50).length === 1, 'Top record lost after roundtrip');
   assert(Boolean(decoded.store.dailyCompleted['2026-12-25']), 'Daily check-in lost after roundtrip');
+}
+
+// Legacy save migration check (rowNotes -> rightNotes, colNotes -> bottomNotes, coloring -> cellColor + candColor)
+const legacySession = {
+  ...createFreshSession(pClassic),
+  rowNotes: ['17', '', '', '45-12', '', '', '', '', ''],
+  colNotes: ['', '4+7', '', '', '', '', '', '', ''],
+} as Record<string, unknown>;
+delete legacySession.topNotes;
+delete legacySession.bottomNotes;
+delete legacySession.leftNotes;
+delete legacySession.rightNotes;
+const legacyRawPayload = {
+  app: 'omni-sudoku',
+  schemaVersion: 1,
+  appVersion: 'v0.1.0',
+  preferences: {
+    theme: 'paper',
+    toolPanels: { input: true, coloring: true },
+  },
+  sessions: { classic: legacySession },
+  dailySession: null,
+  records: [],
+  dailyCompleted: {},
+};
+const legacyRes = parseSaveJson(JSON.stringify(legacyRawPayload));
+assert(legacyRes.ok, `Legacy migration parse failed: ${legacyRes.ok ? '' : legacyRes.error}`);
+if (legacyRes.ok) {
+  const migSess = legacyRes.store.sessions.classic;
+  assert(legacyRes.store.preferences.showRulers === false, 'Migrated legacy save showRulers should default false');
+  assert(
+    legacyRes.store.preferences.toolPanels.cellColor === true &&
+      legacyRes.store.preferences.toolPanels.candColor === true,
+    'Legacy coloring panel should migrate to cellColor & candColor'
+  );
+  assert(
+    migSess?.rightNotes[0] === '17' &&
+      migSess?.rightNotes[3] === '45-12' &&
+      migSess?.bottomNotes[1] === '4+7' &&
+      migSess?.topNotes.length === 9 &&
+      migSess?.leftNotes.length === 9 &&
+      migSess?.topNotes[0] === '' &&
+      migSess?.leftNotes[0] === '',
+    'Legacy rowNotes/colNotes migration to 4-side notes failed'
+  );
 }
 
 // Tamper check on OMNI1:
