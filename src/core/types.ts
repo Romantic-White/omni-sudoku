@@ -43,7 +43,7 @@ export type ThemeId = 'paper' | 'bamboo' | 'night';
 
 export type ErrorCheckMode = 'off' | 'conflict' | 'solution';
 
-export type SelectionMode = 'sudokupad' | 'sticky';
+export type SelectionMode = 'auto' | 'sudokupad' | 'sticky';
 
 export type InputDirection = 'cell-first' | 'digit-first';
 

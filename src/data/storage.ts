@@ -67,7 +67,7 @@ export function createDefaultPreferences(): UserPreferences {
     showRulers: false,
     showMarginNotes: true,
     allowRightDragPan: false,
-    selectionMode: 'sudokupad',
+    selectionMode: 'auto',
     toolPreset: 'minimal',
     toolPanels: createDefaultToolPanels(),
   };
@@ -573,7 +573,10 @@ function sanitizePreferences(raw: unknown): UserPreferences {
     showRulers: typeof r.showRulers === 'boolean' ? r.showRulers : def.showRulers,
     showMarginNotes: typeof r.showMarginNotes === 'boolean' ? r.showMarginNotes : def.showMarginNotes,
     allowRightDragPan: typeof r.allowRightDragPan === 'boolean' ? r.allowRightDragPan : false,
-    selectionMode: r.selectionMode === 'sticky' ? 'sticky' : 'sudokupad',
+    selectionMode:
+      r.selectionMode === 'sticky' || r.selectionMode === 'sudokupad' || r.selectionMode === 'auto'
+        ? r.selectionMode
+        : 'auto',
     dismissedLandscapeTip: typeof r.dismissedLandscapeTip === 'boolean' ? r.dismissedLandscapeTip : false,
     toolPreset:
       r.toolPreset === 'minimal' ||

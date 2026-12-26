@@ -1158,6 +1158,17 @@ export class OmniSudokuApp {
     this.renderMobileContextStrip();
   }
 
+  private isStickySelectionActive(): boolean {
+    const mode = this.store.preferences.selectionMode ?? 'auto';
+    if (mode === 'sticky') return true;
+    if (mode === 'sudokupad') return false;
+    const isTouchOrMobile =
+      window.innerWidth <= 1023 ||
+      (window.innerHeight <= 540 && window.innerWidth > window.innerHeight) ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+    return !isTouchOrMobile;
+  }
+
   private toggleBatchTarget(): void {
     if (this.pinnedCells.size === 0) return;
     this.batchTargetActive = !this.batchTargetActive;
@@ -2035,7 +2046,7 @@ export class OmniSudokuApp {
       }
     }
 
-    const isSticky = this.store.preferences.selectionMode === 'sticky';
+    const isSticky = this.isStickySelectionActive();
 
     if (isSticky) {
       // Sticky additive mode: normal single click keeps existing blue boxes intact!
@@ -2088,7 +2099,7 @@ export class OmniSudokuApp {
 
     // 2. Direct mouse/touch drag across >= 2 cells smoothly builds multi-selection!
     if (this.normalDragStartCell >= 0) {
-      const isSticky = this.store.preferences.selectionMode === 'sticky';
+      const isSticky = this.isStickySelectionActive();
       if (!this.normalDragTriggered) {
         if (cellIdx === this.normalDragStartCell) return;
         this.normalDragTriggered = true;
@@ -3145,7 +3156,7 @@ export class OmniSudokuApp {
       return;
     }
 
-    const isSticky = this.store.preferences.selectionMode === 'sticky';
+    const isSticky = this.isStickySelectionActive();
     if (isSticky && this.pinnedCells.size > 0) {
       this.stageFooterRowEl.classList.add('visible');
       this.statusBadgeEl.className = 'multi-select-badge visible';
@@ -4430,7 +4441,7 @@ export class OmniSudokuApp {
       return;
     }
 
-    const isSticky = this.store.preferences.selectionMode === 'sticky';
+    const isSticky = this.isStickySelectionActive();
     if (isSticky && this.pinnedCells.size > 0) {
       el.classList.add('visible');
       el.innerHTML = `
@@ -4596,8 +4607,9 @@ export class OmniSudokuApp {
         <div class="setting-group">
           <div class="setting-label">多选框选规则</div>
           <div class="qp-seg" id="st-sel-seg">
-            <button type="button" class="qp-seg-btn${(p.selectionMode ?? 'sudokupad') === 'sudokupad' ? ' active' : ''}" data-sel="sudokupad">自动替换（单点清旧框）</button>
-            <button type="button" class="qp-seg-btn${p.selectionMode === 'sticky' ? ' active' : ''}" data-sel="sticky">叠加保留（重拖原框擦除）</button>
+            <button type="button" class="qp-seg-btn${(p.selectionMode ?? 'auto') === 'auto' ? ' active' : ''}" data-sel="auto">自动（电脑叠加/手机替换）</button>
+            <button type="button" class="qp-seg-btn${p.selectionMode === 'sticky' ? ' active' : ''}" data-sel="sticky">叠加保留</button>
+            <button type="button" class="qp-seg-btn${p.selectionMode === 'sudokupad' ? ' active' : ''}" data-sel="sudokupad">自动替换</button>
           </div>
         </div>
 
@@ -4662,7 +4674,8 @@ export class OmniSudokuApp {
 
       body.querySelectorAll('#st-sel-seg .qp-seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const mode = (btn as HTMLElement).dataset.sel === 'sticky' ? 'sticky' : 'sudokupad';
+          const raw = (btn as HTMLElement).dataset.sel;
+          const mode = raw === 'sticky' || raw === 'sudokupad' ? raw : 'auto';
           this.store.preferences.selectionMode = mode;
           saveStore(this.store);
           soundEngine.tap();
