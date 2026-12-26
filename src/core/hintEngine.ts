@@ -236,6 +236,24 @@ export function findTeachingHint(puzzle: PuzzleData, values: readonly number[]):
           evidenceCells: ev,
         };
       }
+
+      if (variant === 'skyscraper' && constraints.skyscraper) {
+        const r = Math.floor(cell / size);
+        const c = cell % size;
+        const lineEv: number[] = [];
+        for (let k = 0; k < size; k++) {
+          if (k !== c && values[r * size + k] !== 0) lineEv.push(r * size + k);
+          if (k !== r && values[k * size + c] !== 0) lineEv.push(k * size + c);
+        }
+        return {
+          cell,
+          digit,
+          technique: 'skyscraper-single',
+          title: '摩天大楼视线推演',
+          explanation: `结合第 ${r + 1} 行与第 ${c + 1} 列盘外摩天大楼可见楼栋数限制（高楼遮挡矮楼）及行列宫排除，${pos}只能填入 ${digit}。`,
+          evidenceCells: lineEv,
+        };
+      }
     }
   }
 

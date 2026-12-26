@@ -1,16 +1,44 @@
 import type {
+  CellMark,
+  ChainLink,
   DailyRecord,
   Difficulty,
+  DrawInkColor,
+  EdgeWall,
   GameSession,
   PersistedStore,
   PuzzleData,
+  QuickMarkSymbol,
   RecordEntry,
+  ToolPanelId,
   UserPreferences,
   VariantId,
 } from '../core/types.ts';
 import { APP_VERSION, VARIANTS } from '../core/variants.ts';
 
 export const STORAGE_KEY = 'omni_sudoku_store_v1';
+
+export const ALL_TOOL_PANEL_IDS: readonly ToolPanelId[] = [
+  'input',
+  'highlight',
+  'coloring',
+  'drawing',
+  'marks',
+  'calc45',
+  'assist',
+] as const;
+
+export function createDefaultToolPanels(): Record<ToolPanelId, boolean> {
+  return {
+    input: true,
+    highlight: false,
+    coloring: false,
+    drawing: false,
+    marks: false,
+    calc45: false,
+    assist: false,
+  };
+}
 
 export function createDefaultPreferences(): UserPreferences {
   return {
@@ -24,6 +52,7 @@ export function createDefaultPreferences(): UserPreferences {
     highlightSameDigit: true,
     lastVariant: 'classic',
     lastDifficulty: 'intermediate',
+    toolPanels: createDefaultToolPanels(),
   };
 }
 
@@ -40,6 +69,22 @@ export function createEmptyStore(): PersistedStore {
   };
 }
 
+const VALID_INK_COLORS = new Set<string>(['red', 'blue', 'green', 'amber']);
+const VALID_LINK_KINDS = new Set<string>([
+  'solid-arrow',
+  'dashed-arrow',
+  'solid-link',
+  'dashed-link',
+]);
+const VALID_MARK_SYMBOLS = new Set<string>([
+  'circle',
+  'cross',
+  'box',
+  'diamond',
+  'slash',
+  'star',
+]);
+
 function sanitizeMarginNotes(raw: unknown, size: 6 | 9): string[] {
   const arr = Array.isArray(raw) ? raw : [];
   return Array.from({ length: size }, (_, i) => {
@@ -48,11 +93,108 @@ function sanitizeMarginNotes(raw: unknown, size: 6 | 9): string[] {
   });
 }
 
+function sanitizeCandidateColors(raw: unknown, cellCount: number, size: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const m = /^(\d+):([1-9])$/.exec(k);
+    if (!m) continue;
+    const cell = Number(m[1]);
+    const digit = Number(m[2]);
+    if (cell >= 0 && cell < cellCount && digit >= 1 && digit <= size && typeof v === 'number' && v >= 1 && v <= 8) {
+      out[k] = Math.floor(v);
+    }
+  }
+  return out;
+}
+
+function sanitizeLinks(raw: unknown, cellCount: number): ChainLink[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChainLink[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.kind === 'string' &&
+      VALID_LINK_KINDS.has(obj.kind) &&
+      typeof obj.from === 'number' &&
+      typeof obj.to === 'number' &&
+      obj.from >= 0 &&
+      obj.from < cellCount &&
+      obj.to >= 0 &&
+      obj.to < cellCount &&
+      obj.from !== obj.to &&
+      typeof obj.color === 'string' &&
+      VALID_INK_COLORS.has(obj.color)
+    ) {
+      out.push({
+        kind: obj.kind as ChainLink['kind'],
+        from: obj.from,
+        to: obj.to,
+        color: obj.color as DrawInkColor,
+      });
+    }
+  }
+  return out;
+}
+
+function sanitizeEdgeWalls(raw: unknown, cellCount: number): EdgeWall[] {
+  if (!Array.isArray(raw)) return [];
+  const out: EdgeWall[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.a === 'number' &&
+      typeof obj.b === 'number' &&
+      obj.a >= 0 &&
+      obj.a < cellCount &&
+      obj.b >= 0 &&
+      obj.b < cellCount &&
+      obj.a !== obj.b &&
+      typeof obj.color === 'string' &&
+      VALID_INK_COLORS.has(obj.color)
+    ) {
+      const a = Math.min(obj.a, obj.b);
+      const b = Math.max(obj.a, obj.b);
+      out.push({ a, b, color: obj.color as DrawInkColor });
+    }
+  }
+  return out;
+}
+
+function sanitizeCellMarks(raw: unknown, cellCount: number): Record<number, CellMark> {
+  const out: Record<number, CellMark> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= cellCount || !v || typeof v !== 'object') continue;
+    const obj = v as Record<string, unknown>;
+    if (
+      typeof obj.symbol === 'string' &&
+      VALID_MARK_SYMBOLS.has(obj.symbol) &&
+      typeof obj.color === 'string' &&
+      VALID_INK_COLORS.has(obj.color)
+    ) {
+      out[idx] = {
+        symbol: obj.symbol as QuickMarkSymbol,
+        color: obj.color as DrawInkColor,
+      };
+    }
+  }
+  return out;
+}
+
 export function normalizeSessionNotes(session: GameSession): GameSession {
   const size = session.puzzle.size;
+  const cellCount = size * size;
   const raw = session as unknown as {
     rowNotes?: unknown;
     colNotes?: unknown;
+    candidateColors?: unknown;
+    links?: unknown;
+    edgeWalls?: unknown;
+    cellMarks?: unknown;
     scratchpad?: { rows?: Array<{ memo?: string }>; cols?: Array<{ memo?: string }> };
   };
 
@@ -80,6 +222,11 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
     session.colNotes = new Array<string>(size).fill('');
   }
 
+  session.candidateColors = sanitizeCandidateColors(raw.candidateColors, cellCount, size);
+  session.links = sanitizeLinks(raw.links, cellCount);
+  session.edgeWalls = sanitizeEdgeWalls(raw.edgeWalls, cellCount);
+  session.cellMarks = sanitizeCellMarks(raw.cellMarks, cellCount);
+
   return session;
 }
 
@@ -91,6 +238,10 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     centerNotes: new Array<number>(n).fill(0),
     cornerNotes: new Array<number>(n).fill(0),
     colors: new Array<number>(n).fill(0),
+    candidateColors: {},
+    links: [],
+    edgeWalls: [],
+    cellMarks: {},
     killerEliminated: {},
     rowNotes: new Array<string>(puzzle.size).fill(''),
     colNotes: new Array<string>(puzzle.size).fill(''),
@@ -107,6 +258,18 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
 }
 
 const VALID_VARIANTS = new Set<string>(VARIANTS.map((v) => v.id));
+
+function sanitizeToolPanels(raw: unknown): Record<ToolPanelId, boolean> {
+  const def = createDefaultToolPanels();
+  if (!raw || typeof raw !== 'object') return def;
+  const r = raw as Record<string, unknown>;
+  for (const id of ALL_TOOL_PANEL_IDS) {
+    if (typeof r[id] === 'boolean') {
+      def[id] = r[id] as boolean;
+    }
+  }
+  return def;
+}
 
 function sanitizePreferences(raw: unknown): UserPreferences {
   const def = createDefaultPreferences();
@@ -145,6 +308,7 @@ function sanitizePreferences(raw: unknown): UserPreferences {
       typeof r.highlightSameDigit === 'boolean' ? r.highlightSameDigit : def.highlightSameDigit,
     lastVariant,
     lastDifficulty,
+    toolPanels: sanitizeToolPanels(r.toolPanels),
   };
 }
 
@@ -235,7 +399,6 @@ export function loadStore(): PersistedStore {
 export function saveStore(store: PersistedStore): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    // Trim undoStack per stored session to max 120 entries so storage stays light
     const compact: PersistedStore = {
       ...store,
       appVersion: APP_VERSION,
@@ -265,10 +428,6 @@ export function saveStore(store: PersistedStore): void {
   }
 }
 
-/**
- * Adds a completion record, keeping up to 50 fastest entries per (variant, difficulty) bucket
- * so Top 50 filtering works cleanly for every variant/difficulty combination.
- */
 export function addCompletionRecord(store: PersistedStore, entry: RecordEntry): void {
   store.records.push(entry);
   const buckets = new Map<string, RecordEntry[]>();

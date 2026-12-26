@@ -290,6 +290,99 @@ export function compileContext(
   };
 }
 
+export function countVisibleSkyscrapers(seq: readonly number[]): number {
+  let maxH = 0;
+  let visible = 0;
+  for (let i = 0; i < seq.length; i++) {
+    const v = seq[i];
+    if (v > maxH) {
+      maxH = v;
+      visible++;
+    }
+  }
+  return visible;
+}
+
+export type SkyscraperLineStatus = 'neutral' | 'satisfied' | 'violated';
+
+/**
+ * Evaluates a partial or full 9-cell line against a Skyscraper clue (1..9).
+ * 100% sound (never falsely flags a valid partial line) and complete on full lines.
+ */
+export function evaluateSkyscraperLine(seq: readonly number[], clue: number): SkyscraperLineStatus {
+  if (clue <= 0) return 'neutral';
+  const n = seq.length;
+
+  let allFilled = true;
+  for (let i = 0; i < n; i++) {
+    const v = seq[i];
+    if (v === 0) {
+      allFilled = false;
+      continue;
+    }
+    if (clue === 1 && i === 0 && v !== n) return 'violated';
+    if (clue === n && v !== i + 1) return 'violated';
+    if (v > n - clue + 1 + i) return 'violated';
+  }
+
+  if (allFilled) {
+    return countVisibleSkyscrapers(seq) === clue ? 'satisfied' : 'violated';
+  }
+
+  // Contiguous prefix visibility check
+  let maxH = 0;
+  let seen = 0;
+  let prefixEnd = 0;
+  while (prefixEnd < n && seq[prefixEnd] !== 0) {
+    const v = seq[prefixEnd];
+    if (v > maxH) {
+      maxH = v;
+      seen++;
+    }
+    prefixEnd++;
+  }
+  if (seen > clue) return 'violated';
+  if (maxH === n && seen !== clue) return 'violated';
+  const remaining = n - prefixEnd;
+  if (seen + Math.min(remaining, n - maxH) < clue) return 'violated';
+
+  return 'neutral';
+}
+
+export interface SkyscraperClueStatuses {
+  top: SkyscraperLineStatus[];
+  bottom: SkyscraperLineStatus[];
+  left: SkyscraperLineStatus[];
+  right: SkyscraperLineStatus[];
+}
+
+export function evaluateAllSkyscraperClues(
+  board: readonly number[],
+  clues: NonNullable<PuzzleConstraints['skyscraper']>,
+  size: number = 9
+): SkyscraperClueStatuses {
+  const top: SkyscraperLineStatus[] = new Array(size);
+  const bottom: SkyscraperLineStatus[] = new Array(size);
+  const left: SkyscraperLineStatus[] = new Array(size);
+  const right: SkyscraperLineStatus[] = new Array(size);
+  const buf = new Array<number>(size);
+
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) buf[c] = board[r * size + c];
+    left[r] = evaluateSkyscraperLine(buf, clues.left[r] ?? 0);
+    for (let c = 0; c < size; c++) buf[c] = board[r * size + (size - 1 - c)];
+    right[r] = evaluateSkyscraperLine(buf, clues.right[r] ?? 0);
+  }
+  for (let c = 0; c < size; c++) {
+    for (let r = 0; r < size; r++) buf[r] = board[r * size + c];
+    top[c] = evaluateSkyscraperLine(buf, clues.top[c] ?? 0);
+    for (let r = 0; r < size; r++) buf[r] = board[(size - 1 - r) * size + c];
+    bottom[c] = evaluateSkyscraperLine(buf, clues.bottom[c] ?? 0);
+  }
+
+  return { top, bottom, left, right };
+}
+
 /**
  * Computes the bitmask of legal digits (bits 1..size) for empty cell `cell` given current board state.
  */
@@ -479,6 +572,88 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
         }
       }
       if (mask === 0) return 0;
+    }
+  }
+
+  // 8. Skyscraper visibility clues (top, bottom, left, right)
+  const sky = ctx.constraints.skyscraper;
+  if (sky) {
+    const r = Math.floor(cell / size);
+    const c = cell % size;
+    const cLeft = sky.left[r] ?? 0;
+    const cRight = sky.right[r] ?? 0;
+    const cTop = sky.top[c] ?? 0;
+    const cBottom = sky.bottom[c] ?? 0;
+
+    // Fast O(1) static distance bounds
+    const applyStaticBound = (clue: number, pos: number): void => {
+      if (clue <= 0 || mask === 0) return;
+      if (clue === 1 && pos === 0) {
+        mask &= 1 << size;
+        return;
+      }
+      if (clue === size) {
+        mask &= 1 << (pos + 1);
+        return;
+      }
+      const maxH = Math.min(size, size - clue + 1 + pos);
+      mask &= RANGE_MASK[1][maxH];
+    };
+
+    applyStaticBound(cLeft, c);
+    applyStaticBound(cRight, size - 1 - c);
+    applyStaticBound(cTop, r);
+    applyStaticBound(cBottom, size - 1 - r);
+    if (mask === 0) return 0;
+
+    // Dynamic partial/full line check for each remaining candidate digit
+    if (cLeft > 0 || cRight > 0 || cTop > 0 || cBottom > 0) {
+      const rowFwd = new Array<number>(size);
+      const rowRev = new Array<number>(size);
+      const colFwd = new Array<number>(size);
+      const colRev = new Array<number>(size);
+
+      if (cLeft > 0 || cRight > 0) {
+        for (let k = 0; k < size; k++) {
+          const v = board[r * size + k];
+          rowFwd[k] = v;
+          rowRev[size - 1 - k] = v;
+        }
+      }
+      if (cTop > 0 || cBottom > 0) {
+        for (let k = 0; k < size; k++) {
+          const v = board[k * size + c];
+          colFwd[k] = v;
+          colRev[size - 1 - k] = v;
+        }
+      }
+
+      let filtered = 0;
+      let m = mask;
+      while (m !== 0) {
+        const bit = m & -m;
+        m ^= bit;
+        const d = 31 - Math.clz32(bit);
+        let ok = true;
+        if (cLeft > 0) {
+          rowFwd[c] = d;
+          if (evaluateSkyscraperLine(rowFwd, cLeft) === 'violated') ok = false;
+        }
+        if (ok && cRight > 0) {
+          rowRev[size - 1 - c] = d;
+          if (evaluateSkyscraperLine(rowRev, cRight) === 'violated') ok = false;
+        }
+        if (ok && cTop > 0) {
+          colFwd[r] = d;
+          if (evaluateSkyscraperLine(colFwd, cTop) === 'violated') ok = false;
+        }
+        if (ok && cBottom > 0) {
+          colRev[size - 1 - r] = d;
+          if (evaluateSkyscraperLine(colRev, cBottom) === 'violated') ok = false;
+        }
+        if (ok) filtered |= bit;
+      }
+      mask = filtered;
     }
   }
 
@@ -734,6 +909,25 @@ export function findRuleConflicts(ctx: CompiledContext, board: readonly number[]
         if (!ok) {
           conflicts.add(gs.a);
           conflicts.add(gs.b);
+        }
+      }
+    }
+  }
+
+  // 8. Skyscraper visibility violations
+  if (ctx.constraints.skyscraper) {
+    const statuses = evaluateAllSkyscraperClues(board, ctx.constraints.skyscraper, size);
+    for (let r = 0; r < size; r++) {
+      if (statuses.left[r] === 'violated' || statuses.right[r] === 'violated') {
+        for (let c = 0; c < size; c++) {
+          if (board[r * size + c] !== 0) conflicts.add(r * size + c);
+        }
+      }
+    }
+    for (let c = 0; c < size; c++) {
+      if (statuses.top[c] === 'violated' || statuses.bottom[c] === 'violated') {
+        for (let r = 0; r < size; r++) {
+          if (board[r * size + c] !== 0) conflicts.add(r * size + c);
         }
       }
     }

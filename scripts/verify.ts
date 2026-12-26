@@ -22,6 +22,7 @@ import {
   parseSaveCode,
   parseSaveJson,
 } from '../src/data/transfer.ts';
+import { evaluateMarginMath } from '../src/ui/boardRenderer.ts';
 
 let passed = 0;
 let failed = 0;
@@ -35,7 +36,7 @@ function assert(cond: boolean, msg: string): void {
   }
 }
 
-console.log('=== 1. 12 Variants x 4 Difficulties (48 Combinations) Verification ===');
+console.log('=== 1. 13 Variants x 4 Difficulties (52 Combinations) Verification ===');
 
 let maxGenMs = 0;
 let totalGenMs = 0;
@@ -94,6 +95,12 @@ for (const v of VARIANTS) {
       assert((puzzle.constraints.arrows?.length ?? 0) >= 4, `${tag}: too few arrows`);
     } else if (v.id === 'greater') {
       assert((puzzle.constraints.greaterSigns?.length ?? 0) >= 20, `${tag}: too few greater signs`);
+    } else if (v.id === 'skyscraper') {
+      const sky = puzzle.constraints.skyscraper;
+      const clueTotal = sky
+        ? [...sky.top, ...sky.bottom, ...sky.left, ...sky.right].filter((x) => x > 0).length
+        : 0;
+      assert(clueTotal >= 20, `${tag}: too few skyscraper clues (${clueTotal})`);
     }
 
     // 6. Auto-candidate legality check: every empty cell's legal mask MUST include solution[i]
@@ -124,15 +131,18 @@ for (const v of VARIANTS) {
 }
 
 console.log(
-  `\n48-combo timing summary: avg=${(totalGenMs / comboCount).toFixed(1)}ms, max=${maxGenMs.toFixed(1)}ms (limit < 150ms)\n`
+  `\n52-combo timing summary: avg=${(totalGenMs / comboCount).toFixed(1)}ms, max=${maxGenMs.toFixed(1)}ms (limit < 150ms)\n`
 );
 
-console.log('=== 2. Killer Sum Partition Helper Check ===');
+console.log('=== 2. Killer Sum Partition & Margin Math Auto-Eval Check ===');
 const c3_7 = getKillerCombinations(3, 7);
 assert(c3_7.length === 1 && c3_7[0].join('+') === '1+2+4', `3 cells sum 7 expected [1+2+4], got ${JSON.stringify(c3_7)}`);
 const c2_17 = getKillerCombinations(2, 17);
 assert(c2_17.length === 1 && c2_17[0].join('+') === '8+9', `2 cells sum 17 expected [8+9], got ${JSON.stringify(c2_17)}`);
-console.log('  [PASS] Killer combinations exact match (3=7 -> 1+2+4, 2=17 -> 8+9)');
+assert(evaluateMarginMath('45-17-14') === 14, 'Margin math 45-17-14 must equal 14');
+assert(evaluateMarginMath('13 + 11') === 24, 'Margin math 13 + 11 must equal 24');
+assert(evaluateMarginMath('17') === null, 'Plain number should not trigger eval badge');
+console.log('  [PASS] Killer combinations & Margin quick math auto-eval verified');
 
 console.log('\n=== 3. Save / Transfer (OMNI1: + JSON + Tamper + Cross-Game) Check ===');
 const store = createEmptyStore();
@@ -144,10 +154,16 @@ const pKiller = generatePuzzle('killer', 'expert', { seed: 'save-test-killer' })
 const sClassic = createFreshSession(pClassic);
 const firstEmpty = sClassic.values.indexOf(0);
 sClassic.values[firstEmpty] = pClassic.solution[firstEmpty];
-sClassic.colors[firstEmpty] = 3;
-sClassic.rowNotes[3] = '17';
+sClassic.colors[firstEmpty] = 7;
+sClassic.candidateColors[`${firstEmpty}:5`] = 3;
+sClassic.links.push({ kind: 'solid-arrow', from: 0, to: 10, color: 'blue' });
+sClassic.edgeWalls.push({ a: 4, b: 5, color: 'red' });
+sClassic.cellMarks[12] = { symbol: 'star', color: 'amber' };
+sClassic.rowNotes[3] = '45-17-14';
 sClassic.rowNotes[7] = '258';
 sClassic.colNotes[1] = '4+7';
+store.preferences.toolPanels.drawing = true;
+store.preferences.toolPanels.calc45 = true;
 store.sessions.classic = sClassic;
 store.sessions.killer = createFreshSession(pKiller);
 addCompletionRecord(store, {
@@ -177,9 +193,15 @@ assert(decoded.ok, `Save code decode failed: ${decoded.ok ? '' : decoded.error}`
 if (decoded.ok) {
   assert(decoded.store.preferences.theme === 'bamboo', 'Theme mismatch after roundtrip');
   assert(decoded.store.preferences.largeFont === true, 'largeFont mismatch after roundtrip');
-  assert(decoded.store.sessions.classic?.colors[firstEmpty] === 3, 'Color tint lost after roundtrip');
+  assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
+  assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');
+  assert(decoded.store.sessions.classic?.colors[firstEmpty] === 7, '9-color cell tint lost after roundtrip');
+  assert(decoded.store.sessions.classic?.candidateColors[`${firstEmpty}:5`] === 3, 'candidateColors lost after roundtrip');
+  assert(decoded.store.sessions.classic?.links.length === 1 && decoded.store.sessions.classic.links[0].kind === 'solid-arrow', 'links lost after roundtrip');
+  assert(decoded.store.sessions.classic?.edgeWalls.length === 1 && decoded.store.sessions.classic.edgeWalls[0].a === 4, 'edgeWalls lost after roundtrip');
+  assert(decoded.store.sessions.classic?.cellMarks[12]?.symbol === 'star', 'cellMarks lost after roundtrip');
   assert(
-    decoded.store.sessions.classic?.rowNotes[3] === '17' &&
+    decoded.store.sessions.classic?.rowNotes[3] === '45-17-14' &&
       decoded.store.sessions.classic?.rowNotes[7] === '258',
     'Row margin notes lost after roundtrip'
   );

@@ -6,12 +6,14 @@ import type {
   KropkiDot,
   PuzzleConstraints,
   PuzzleData,
+  SkyscraperClues,
   VariantId,
 } from './types.ts';
 import { createRng, type Rng } from './prng.ts';
 import { VARIANT_MAP } from './variants.ts';
 import {
   compileContext,
+  countVisibleSkyscrapers,
   solveWithContext,
   type CompiledContext,
 } from './solver.ts';
@@ -36,6 +38,7 @@ const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
   arrow:      { beginner: 36, intermediate: 28, expert: 22, master: 16 },
   greater:    { beginner: 36, intermediate: 28, expert: 22, master: 16 },
   antiknight: { beginner: 34, intermediate: 26, expert: 20, master: 16 },
+  skyscraper: { beginner: 34, intermediate: 24, expert: 15, master: 6  },
 };
 
 /** Apply one of 8 D4 dihedral symmetries to a size x size grid */
@@ -389,6 +392,55 @@ function extractGreaterSigns(solution: readonly number[], rng: Rng): GreaterSign
   return picked;
 }
 
+/** Extract outside Skyscraper visibility clues from a completed 9x9 board */
+function extractSkyscraperClues(
+  solution: readonly number[],
+  difficulty: Difficulty,
+  rng: Rng
+): SkyscraperClues {
+  const top = new Array<number>(9).fill(0);
+  const bottom = new Array<number>(9).fill(0);
+  const left = new Array<number>(9).fill(0);
+  const right = new Array<number>(9).fill(0);
+  const buf = new Array<number>(9);
+
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) buf[c] = solution[r * 9 + c];
+    left[r] = countVisibleSkyscrapers(buf);
+    for (let c = 0; c < 9; c++) buf[c] = solution[r * 9 + (8 - c)];
+    right[r] = countVisibleSkyscrapers(buf);
+  }
+  for (let c = 0; c < 9; c++) {
+    for (let r = 0; r < 9; r++) buf[r] = solution[r * 9 + c];
+    top[c] = countVisibleSkyscrapers(buf);
+    for (let r = 0; r < 9; r++) buf[r] = solution[(8 - r) * 9 + c];
+    bottom[c] = countVisibleSkyscrapers(buf);
+  }
+
+  // Keep rich set of clues: Master keeps almost all clues so fewer inside givens stay unique & crisp;
+  // Beginner/Intermediate hide ~8-10 clues for visual breathing room
+  const hideCount =
+    difficulty === 'master' ? 4 : difficulty === 'expert' ? 6 : difficulty === 'intermediate' ? 8 : 10;
+  const slots: Array<{ arr: number[]; idx: number; val: number }> = [];
+  for (let i = 0; i < 9; i++) {
+    slots.push({ arr: top, idx: i, val: top[i] });
+    slots.push({ arr: bottom, idx: i, val: bottom[i] });
+    slots.push({ arr: left, idx: i, val: left[i] });
+    slots.push({ arr: right, idx: i, val: right[i] });
+  }
+  rng.shuffle(slots);
+  // Prefer hiding neutral mid clues (2 or 3) over iconic 1 / 5+ clues
+  slots.sort((a, b) => {
+    const score = (v: number) => (v === 2 || v === 3 ? 0 : 1);
+    return score(a.val) - score(b.val);
+  });
+  for (let i = 0; i < hideCount && i < slots.length; i++) {
+    slots[i].arr[slots[i].idx] = 0;
+  }
+
+  return { top, bottom, left, right };
+}
+
 function carveClues(
   ctx: CompiledContext,
   solution: readonly number[],
@@ -473,6 +525,8 @@ export function generatePuzzle(
       constraints.arrows = extractArrows(solution, rng);
     } else if (variant === 'greater') {
       constraints.greaterSigns = extractGreaterSigns(solution, rng);
+    } else if (variant === 'skyscraper') {
+      constraints.skyscraper = extractSkyscraperClues(solution, difficulty, rng);
     }
   }
 

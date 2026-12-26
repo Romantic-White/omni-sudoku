@@ -10,7 +10,8 @@ export type VariantId =
   | 'thermo'
   | 'arrow'
   | 'greater'
-  | 'antiknight';
+  | 'antiknight'
+  | 'skyscraper';
 
 export type Difficulty = 'beginner' | 'intermediate' | 'expert' | 'master';
 
@@ -20,7 +21,58 @@ export type ErrorCheckMode = 'off' | 'conflict' | 'solution';
 
 export type InputDirection = 'cell-first' | 'digit-first';
 
-export type EntryMode = 'value' | 'center' | 'corner' | 'color';
+export type EntryMode = 'value' | 'center' | 'corner' | 'color' | 'cand-color';
+
+export type ToolPanelId =
+  | 'input'
+  | 'highlight'
+  | 'coloring'
+  | 'drawing'
+  | 'marks'
+  | 'calc45'
+  | 'assist';
+
+export type DrawToolId =
+  | 'solid-arrow'
+  | 'dashed-arrow'
+  | 'solid-link'
+  | 'dashed-link'
+  | 'edge-wall';
+
+export type DrawInkColor = 'red' | 'blue' | 'green' | 'amber';
+
+export type QuickMarkSymbol = 'circle' | 'cross' | 'box' | 'diamond' | 'slash' | 'star';
+
+export interface ChainLink {
+  kind: 'solid-arrow' | 'dashed-arrow' | 'solid-link' | 'dashed-link';
+  from: number;
+  to: number;
+  color: DrawInkColor;
+}
+
+export interface EdgeWall {
+  /** Smaller cell index */
+  a: number;
+  /** Larger orthogonally adjacent cell index */
+  b: number;
+  color: DrawInkColor;
+}
+
+export interface CellMark {
+  symbol: QuickMarkSymbol;
+  color: DrawInkColor;
+}
+
+export interface SkyscraperClues {
+  /** Visible building counts looking down each column (0 = hidden) */
+  top: number[];
+  /** Visible building counts looking up each column (0 = hidden) */
+  bottom: number[];
+  /** Visible building counts looking right along each row (0 = hidden) */
+  left: number[];
+  /** Visible building counts looking left along each row (0 = hidden) */
+  right: number[];
+}
 
 export interface KillerCage {
   id: number;
@@ -68,6 +120,8 @@ export interface PuzzleConstraints {
   arrows?: ArrowSpec[];
   /** Greater/Less inequality signs between adjacent cells */
   greaterSigns?: GreaterSign[];
+  /** Skyscraper outside visibility clues */
+  skyscraper?: SkyscraperClues;
 }
 
 export interface PuzzleData {
@@ -93,8 +147,16 @@ export interface BoardSnapshot {
   centerNotes: number[];
   /** Bitmask per cell: bit d (1 << d) indicates Snyder corner note d */
   cornerNotes: number[];
-  /** 0 = none, 1..6 = pastel color index */
+  /** 0 = none, 1..9 = pastel color index */
   colors: number[];
+  /** Individual candidate color map: "${cellIdx}:${digit}" -> 1..8 */
+  candidateColors?: Record<string, number>;
+  /** Drawn chains & arrows */
+  links?: ChainLink[];
+  /** Drawn cell-edge walls */
+  edgeWalls?: EdgeWall[];
+  /** Quick-draw cell marks keyed by cell index */
+  cellMarks?: Record<number, CellMark>;
   /** Killer combo strikethrough state: cageId -> array of combo key strings e.g. "1+2+4" */
   killerEliminated?: Record<number, string[]>;
 }
@@ -123,6 +185,14 @@ export interface GameSession {
   centerNotes: number[];
   cornerNotes: number[];
   colors: number[];
+  /** Individual candidate color map: "${cellIdx}:${digit}" -> 1..8 */
+  candidateColors: Record<string, number>;
+  /** Drawn chains & arrows between cell centers */
+  links: ChainLink[];
+  /** Drawn bold walls along edges between adjacent cells */
+  edgeWalls: EdgeWall[];
+  /** Translucent quick-draw symbols stamped onto cells */
+  cellMarks: Record<number, CellMark>;
   killerEliminated: Record<number, string[]>;
   /** Direct-editable margin notes beside each row (length = puzzle.size) */
   rowNotes: string[];
@@ -181,6 +251,8 @@ export interface UserPreferences {
   highlightSameDigit: boolean;
   lastVariant: VariantId;
   lastDifficulty: Difficulty;
+  /** Per-panel collapsed/expanded persistence */
+  toolPanels: Record<ToolPanelId, boolean>;
 }
 
 export interface PersistedStore {
@@ -189,7 +261,7 @@ export interface PersistedStore {
   appVersion: string;
   exportedAt?: number;
   preferences: UserPreferences;
-  /** Independent saved game session per variant (plus optional 'daily' key or keyed by variant) */
+  /** Independent saved game session per variant */
   sessions: Partial<Record<VariantId, GameSession>>;
   /** Dedicated daily session if currently playing today's challenge */
   dailySession: GameSession | null;

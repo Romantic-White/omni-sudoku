@@ -161,6 +161,19 @@ export const VARIANTS: readonly VariantMeta[] = [
     ruleDetail: '除标准规则外，任意相距一个象棋马步（横2竖1或横1竖2）的两格不可填入相同数字。选中格子会自动高亮其关联马步格。',
     accentIcon: '♞',
   },
+  {
+    id: 'skyscraper',
+    name: '摩天大楼数独',
+    shortName: '摩天大楼',
+    enName: 'Skyscraper',
+    size: 9,
+    boxRows: 3,
+    boxCols: 3,
+    tag: '四边视线数',
+    ruleSummary: '盘外数字表示从该方向望去能看到的高楼栋数（高数遮挡矮数）',
+    ruleDetail: '把 1~9 视为高度为 1~9 层的高楼，盘外四边标注的数字表示从该方向沿该行/列望去能看到的楼栋数量（较高的楼会挡住后面较矮的楼）。',
+    accentIcon: '🏙',
+  },
 ] as const;
 
 export const VARIANT_MAP: Record<VariantId, VariantMeta> = VARIANTS.reduce(
