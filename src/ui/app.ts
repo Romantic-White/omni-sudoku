@@ -3000,13 +3000,13 @@ export class OmniSudokuApp {
       modules.push({
         id: 'input',
         icon: '⌨',
-        title: '出数',
+        title: '数字',
         buildBody: (body) => this.buildValuePadTile(body, maxD),
       });
       modules.push({
         id: 'candidates',
         icon: '⊞',
-        title: '数字',
+        title: '候选',
         buildBody: (body) => this.buildCandidatePadTile(body, maxD, rerenderHost),
       });
     }
@@ -3632,8 +3632,8 @@ export class OmniSudokuApp {
 
     // 1. Far-Right Slim Vertical Icon Rail (normal gameplay tools + separated 辅助 & 设置 triggers)
     const railItems: Array<{ id: LandscapeTabId; icon: string; label: string }> = [
-      { id: 'input', icon: '1', label: '出数' },
-      { id: 'candidates', icon: '123', label: '数字' },
+      { id: 'input', icon: '1', label: '数字' },
+      { id: 'candidates', icon: '123', label: '候选' },
       { id: 'highlight', icon: '✦', label: '高亮' },
       { id: 'cellColor', icon: '🎨', label: '涂色' },
       { id: 'drawing', icon: '↗', label: '标线' },
