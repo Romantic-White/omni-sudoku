@@ -97,7 +97,6 @@ const DRAW_TOOLS: ReadonlyArray<{ id: DrawToolId; icon: string; label: string }>
   { id: 'solid-link', icon: '—', label: '强链' },
   { id: 'dashed-link', icon: '---', label: '弱链' },
   { id: 'edge-wall', icon: '┃', label: '格边墙' },
-  { id: 'joint-note', icon: '⌖', label: '边角标' },
 ];
 
 const QUICK_MARKS: ReadonlyArray<{ id: QuickMarkSymbol; icon: string; label: string }> = [
@@ -246,8 +245,8 @@ export class OmniSudokuApp {
   private activeJointKey: string | null = null;
   /** Primary keyboard entry mode (value / center / corner / color) */
   private entryMode: EntryMode = 'value';
-  /** Candidate pad sub-mode ('center' vs 'corner') */
-  private candPadKind: 'center' | 'corner' = 'center';
+  /** Number/candidate card sub-mode ('center' = 格内, 'corner' = 角落, 'joint' = 边角) */
+  private candPadKind: 'center' | 'corner' | 'joint' = 'center';
   private activeCellColor = 1;
   private activeDrawTool: DrawToolId | null = null;
   private activeDrawColor: DrawInkColor = 'blue';
@@ -630,7 +629,7 @@ export class OmniSudokuApp {
       this.floatingMinimized = false;
       if (this.floatPos.x < 0) {
         this.floatPos = {
-          x: Math.max(12, window.innerWidth - 386),
+          x: Math.max(12, window.innerWidth - 420),
           y: 66,
         };
       }
@@ -651,7 +650,8 @@ export class OmniSudokuApp {
     this.desktopFloatBtnEl.classList.toggle('active', this.floatingTools);
 
     if (this.floatingTools) {
-      const clampedX = Math.max(8, Math.min(window.innerWidth - (this.floatingMinimized ? 116 : 280), this.floatPos.x));
+      const panelW = this.floatingMinimized ? 116 : Math.min(412, Math.max(368, Math.round(window.innerWidth * 0.31)));
+      const clampedX = Math.max(8, Math.min(window.innerWidth - panelW - 8, this.floatPos.x));
       const clampedY = Math.max(54, Math.min(window.innerHeight - 64, this.floatPos.y));
       this.floatPos.x = clampedX;
       this.floatPos.y = clampedY;
@@ -664,10 +664,7 @@ export class OmniSudokuApp {
   }
 
   private bindCanvasPanZoom(): void {
-    this.boardViewportEl.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-    });
-
+    // NEVER intercept right-mouse button (button === 2) so browser mouse gestures work cleanly!
     this.boardViewportEl.addEventListener(
       'wheel',
       (e) => {
@@ -681,7 +678,8 @@ export class OmniSudokuApp {
     );
 
     this.boardViewportEl.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('.canvas-hud-bar')) return;
+      const tgt = e.target as HTMLElement | null;
+      if (tgt?.closest('.canvas-hud-bar')) return;
 
       if (e.pointerType === 'touch') {
         this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -694,9 +692,23 @@ export class OmniSudokuApp {
         }
       }
 
+      const isGiant = Boolean(VARIANT_MAP[this.session?.puzzle.variant]?.isGiant);
+      const canBackdropPan = isGiant || this.floatingTools || Math.abs(this.canvasZoom - 1) > 0.02;
+      const onEmptyBackdrop =
+        canBackdropPan &&
+        e.button === 0 &&
+        this.activeDrawTool === null &&
+        tgt !== null &&
+        !tgt.closest('.board-cell') &&
+        !tgt.closest('.margin-note-cell') &&
+        !tgt.closest('.joint-editor-popover') &&
+        !tgt.closest('.ruler-btn') &&
+        !tgt.closest('.ruler-corner-btn');
+
+      // 4 zero-conflict pan methods: empty-backdrop left-drag, Space+left-drag, middle-mouse drag, or ✋ hand mode
       const wantsPan =
+        onEmptyBackdrop ||
         e.button === 1 ||
-        e.button === 2 ||
         (e.button === 0 && (this.panHandMode || this.spacePanHeld));
 
       if (wantsPan) {
@@ -761,7 +773,7 @@ export class OmniSudokuApp {
 
     window.addEventListener('pointermove', (e) => {
       if (!this.isDraggingFloat || !this.floatingTools) return;
-      const maxW = this.floatingMinimized ? 116 : Math.min(360, this.rightWorkbenchEl.offsetWidth || 340);
+      const maxW = this.floatingMinimized ? 116 : Math.min(420, this.rightWorkbenchEl.offsetWidth || 390);
       this.floatPos.x = Math.max(8, Math.min(window.innerWidth - maxW, e.clientX - this.floatDragOffsetX));
       this.floatPos.y = Math.max(54, Math.min(window.innerHeight - 54, e.clientY - this.floatDragOffsetY));
       this.rightWorkbenchEl.style.left = `${this.floatPos.x}px`;
@@ -1107,6 +1119,11 @@ export class OmniSudokuApp {
     }
     this.activeDrawTool = this.activeDrawTool === tool ? null : tool;
     this.activeJointKey = null;
+    if (this.activeDrawTool === 'joint-note') {
+      this.candPadKind = 'joint';
+    } else if (this.candPadKind === 'joint') {
+      this.candPadKind = 'center';
+    }
     if (this.activeDrawTool) {
       this.activeMarginNote = null;
       this.activeEdgeScratchKey = null;
@@ -1114,6 +1131,7 @@ export class OmniSudokuApp {
     soundEngine.tap();
     this.renderBoard();
     this.renderWorkbench();
+    this.renderMobileDock();
     this.renderStatusBadge();
     this.renderMobileContextStrip();
   }
@@ -1225,18 +1243,27 @@ export class OmniSudokuApp {
   }
 
   private clearAllDrawingAnnotations(): void {
-    const hasJoints = Object.keys(this.session.jointNotes).length > 0;
-    if (this.session.links.length === 0 && this.session.edgeWalls.length === 0 && !hasJoints) return;
-    this.activeJointKey = null;
+    if (this.session.links.length === 0 && this.session.edgeWalls.length === 0) return;
     this.pushUndo();
     this.session.links = [];
     this.session.edgeWalls = [];
+    soundEngine.erase();
+    this.persist();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.modals.toast('已清空全部画链与格边墙', 'info', 1600);
+  }
+
+  private clearAllJointNotes(): void {
+    if (Object.keys(this.session.jointNotes).length === 0) return;
+    this.activeJointKey = null;
+    this.pushUndo();
     this.session.jointNotes = {};
     soundEngine.erase();
     this.persist();
     this.renderBoard();
     this.renderWorkbench();
-    this.modals.toast('已清空全部画链、格边墙与边角标', 'info', 1600);
+    this.modals.toast('已清空全部边角微标', 'info', 1600);
   }
 
   private stampQuickMark(symbol: QuickMarkSymbol): void {
@@ -1464,7 +1491,7 @@ export class OmniSudokuApp {
     this.floatingTools = isGiant;
     this.floatingMinimized = false;
     if (isGiant && this.floatPos.x < 0) {
-      this.floatPos = { x: Math.max(12, window.innerWidth - 360), y: 66 };
+      this.floatPos = { x: Math.max(12, window.innerWidth - 420), y: 66 };
     }
     this.canvasZoom = 1;
     this.canvasPanX = 0;
@@ -1661,12 +1688,20 @@ export class OmniSudokuApp {
 
   private setEntryMode(mode: EntryMode): void {
     this.entryMode = mode;
-    if (mode !== 'color') this.activeDrawTool = null;
+    if (this.activeDrawTool === 'joint-note') {
+      if (this.activeJointKey) this.boardRenderer.commitActiveJointEditor();
+      this.activeDrawTool = null;
+      this.activeJointKey = null;
+      if (this.candPadKind === 'joint') this.candPadKind = 'center';
+    } else if (mode !== 'color') {
+      this.activeDrawTool = null;
+    }
     soundEngine.tap();
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
     this.renderStatusBadge();
+    this.renderMobileContextStrip();
   }
 
   private pushUndo(): void {
@@ -2731,7 +2766,10 @@ export class OmniSudokuApp {
 
   private renderStatusBadge(): void {
     if (this.activeDrawTool) {
-      const meta = DRAW_TOOLS.find((t) => t.id === this.activeDrawTool);
+      const label =
+        this.activeDrawTool === 'joint-note'
+          ? '边角标'
+          : (DRAW_TOOLS.find((t) => t.id === this.activeDrawTool)?.label ?? '绘制');
       const hint =
         this.activeDrawTool === 'edge-wall'
           ? '点击或沿格边拖拽画墙，重复即擦除'
@@ -2740,7 +2778,7 @@ export class OmniSudokuApp {
             : '拖拽或点两格画链，重复即擦除';
       this.statusBadgeEl.className = 'multi-select-badge visible is-draw-badge';
       this.statusBadgeEl.innerHTML = `
-        <span>✏ <strong>${meta?.label ?? '绘制'}</strong> · ${hint}</span>
+        <span>✏ <strong>${label}</strong> · ${hint}</span>
         <button type="button" class="msb-clear" id="msb-exit-draw">退出</button>
       `;
       this.statusBadgeEl
@@ -2953,13 +2991,8 @@ export class OmniSudokuApp {
       id: ToolPanelId;
       icon: string;
       title: string;
-      statusTag: string;
-      recommended: boolean;
       buildBody: (bodyEl: HTMLElement) => void;
     }
-
-    const isRec = (id: ToolPanelId): boolean =>
-      id !== 'input' && id !== 'candidates' && recSet.has(id);
 
     const modules: ModuleDef[] = [];
 
@@ -2968,16 +3001,12 @@ export class OmniSudokuApp {
         id: 'input',
         icon: '⌨',
         title: '出数',
-        statusTag: '',
-        recommended: false,
         buildBody: (body) => this.buildValuePadTile(body, maxD),
       });
       modules.push({
         id: 'candidates',
         icon: '⊞',
-        title: '候选数',
-        statusTag: this.candPadKind === 'corner' ? '角落' : '候选',
-        recommended: false,
+        title: '数字',
         buildBody: (body) => this.buildCandidatePadTile(body, maxD, rerenderHost),
       });
     }
@@ -2986,8 +3015,6 @@ export class OmniSudokuApp {
       id: 'highlight',
       icon: '✦',
       title: '数字高亮',
-      statusTag: this.highlightedDigits.size > 0 ? `亮${this.highlightedDigits.size}` : '',
-      recommended: isRec('highlight'),
       buildBody: (body) => this.buildHighlightTile(body, maxD, rerenderHost),
     });
 
@@ -2995,49 +3022,34 @@ export class OmniSudokuApp {
       id: 'cellColor',
       icon: '🎨',
       title: '整格涂色',
-      statusTag: this.entryMode === 'color' ? '画笔中' : '',
-      recommended: isRec('cellColor'),
       buildBody: (body) => this.buildCellColorTile(body, rerenderHost),
     });
 
-    const markCount = Object.keys(this.session.cellMarks).length;
     modules.push({
       id: 'marks',
       icon: '◇',
       title: '快速符号',
-      statusTag: markCount > 0 ? `${markCount}` : '',
-      recommended: isRec('marks'),
       buildBody: (body) => this.buildQuickMarksTile(body, rerenderHost),
     });
 
-    const drawCount =
-      this.session.links.length +
-      this.session.edgeWalls.length +
-      Object.keys(this.session.jointNotes).length;
-    const activeDrawMeta = DRAW_TOOLS.find((t) => t.id === this.activeDrawTool);
     modules.push({
       id: 'drawing',
       icon: '⤢',
       title: '画链 / 标线',
-      statusTag: activeDrawMeta ? activeDrawMeta.label : drawCount > 0 ? `${drawCount}` : '',
-      recommended: isRec('drawing'),
       buildBody: (body) => this.buildDrawingTile(body, rerenderHost),
     });
 
-    const calcRefCount = this.pinnedCells.size > 0 ? this.pinnedCells.size : this.focusedCell >= 0 ? 1 : 0;
     modules.push({
       id: 'calc45',
       icon: '🧮',
       title: '计算',
-      statusTag: calcRefCount > 1 ? `${calcRefCount}格` : '',
-      recommended: isRec('calc45'),
       buildBody: (body) => this.buildCalcTile(body),
     });
 
     const openMods = modules.filter((m) => panels[m.id]);
     const collapsedMods = modules.filter((m) => !panels[m.id]);
 
-    // 1. Multi-column Open Modules Grid (7 clean normal play modules; in 3-col grid, 计算 spans full bottom bar!)
+    // 1. Multi-column Open Modules Grid (计算 ALWAYS spans full width in both docked 3-col and floating 2-col!)
     if (openMods.length > 0) {
       const openGrid = document.createElement('div');
       const cols = isMobileModal ? 1 : this.floatingTools ? Math.min(2, openMods.length) : openMods.length <= 2 ? 2 : 3;
@@ -3045,23 +3057,16 @@ export class OmniSudokuApp {
 
       for (const mod of openMods) {
         const tile = document.createElement('div');
-        const spanFull = !isMobileModal && cols === 3 && openMods.length % 3 === 1 && mod.id === 'calc45';
-        const spanTwo = !isMobileModal && cols === 3 && openMods.length % 3 === 2 && mod.id === 'calc45';
-        tile.className = `panel-card wb-tile tile-${mod.id}${spanFull ? ' span-3' : spanTwo ? ' span-2' : ''}`;
+        const spanFull = !isMobileModal && mod.id === 'calc45';
+        tile.className = `panel-card wb-tile tile-${mod.id}${spanFull ? ' span-full' : ''}`;
 
         const head = document.createElement('button');
         head.type = 'button';
         head.className = 'wb-tile-head';
         head.setAttribute('aria-expanded', 'true');
         head.innerHTML = `
-          <span class="wb-sec-title">
-            <span class="wb-sec-icon">${mod.icon}</span>${mod.title}
-            ${mod.recommended ? '<span class="wb-rec-badge">推荐</span>' : ''}
-          </span>
-          <span class="wb-sec-right">
-            ${mod.statusTag ? `<span class="wb-sec-tag">${mod.statusTag}</span>` : ''}
-            <span class="wb-sec-caret">▾</span>
-          </span>
+          <span class="wb-sec-title"><span class="wb-sec-icon">${mod.icon}</span>${mod.title}</span>
+          <span class="wb-sec-caret">▾</span>
         `;
         head.addEventListener('click', () => {
           this.toggleToolPanel(mod.id);
@@ -3079,20 +3084,18 @@ export class OmniSudokuApp {
       container.appendChild(openGrid);
     }
 
-    // 2. Compact Collapsed Modules Tray (zero wasted vertical space!)
+    // 2. Compact Collapsed Modules Tray (zero noisy pills, zero wasted vertical space!)
     if (collapsedMods.length > 0) {
       const tray = document.createElement('div');
       tray.className = 'wb-collapsed-tray';
       for (const mod of collapsedMods) {
         const chip = document.createElement('button');
         chip.type = 'button';
-        chip.className = `wb-collapsed-chip${mod.recommended ? ' is-rec' : ''}`;
+        chip.className = 'wb-collapsed-chip';
         chip.setAttribute('aria-expanded', 'false');
         chip.innerHTML = `
           <span class="wb-sec-icon">${mod.icon}</span>
           <span class="wcc-name">${mod.title}</span>
-          ${mod.recommended ? '<span class="wb-rec-badge">推荐</span>' : ''}
-          ${mod.statusTag ? `<span class="wb-sec-tag">${mod.statusTag}</span>` : ''}
           <span class="wb-sec-caret">▸</span>
         `;
         chip.addEventListener('click', () => {
@@ -3108,9 +3111,12 @@ export class OmniSudokuApp {
     if (!isMobileModal && openMods.length <= 4) {
       const tip = document.createElement('div');
       tip.className = 'wb-minimal-tip';
+      const panNote = vMeta.isGiant
+        ? ' · <strong>拖空白处 / 空格+左键 / 中键</strong>可平移画布'
+        : '';
       tip.innerHTML = `
-        <span><strong>${vMeta.shortName}推荐：</strong>${vMeta.recommendedNoteTip}</span>
-        <span><strong>直接拖拽</strong>叠加画蓝框，从蓝框内再拖即擦除 · <kbd>1-9</kbd>填数 · <kbd>Shift+1-9</kbd>候选 · <kbd>Space</kbd>切模式</span>
+        <span><strong>直接拖拽</strong>叠加画蓝框，从蓝框内再拖即擦除${panNote}</span>
+        <span><kbd>1-9</kbd>填数 · <kbd>Shift+1-9</kbd>格内小字 · <kbd>Space</kbd>切模式</span>
       `;
       container.appendChild(tip);
     }
@@ -3148,20 +3154,69 @@ export class OmniSudokuApp {
   }
 
   private buildCandidatePadTile(body: HTMLElement, maxD: number, rerender: () => void): void {
+    const isJointActive = this.candPadKind === 'joint' && this.activeDrawTool === 'joint-note';
     const seg = document.createElement('div');
-    seg.className = 'tile-seg-2';
+    seg.className = 'tile-seg-3';
     seg.innerHTML = `
-      <button type="button" class="tile-seg-btn${this.candPadKind === 'center' ? ' active' : ''}" data-k="center">常规候选</button>
-      <button type="button" class="tile-seg-btn${this.candPadKind === 'corner' ? ' active' : ''}" data-k="corner">角落记号</button>
+      <button type="button" class="tile-seg-btn${this.candPadKind === 'center' && !isJointActive ? ' active' : ''}" data-k="center">格内</button>
+      <button type="button" class="tile-seg-btn${this.candPadKind === 'corner' && !isJointActive ? ' active' : ''}" data-k="corner">角落</button>
+      <button type="button" class="tile-seg-btn${isJointActive ? ' active' : ''}" data-k="joint">边角</button>
     `;
     seg.querySelectorAll('button').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.candPadKind = (btn as HTMLElement).dataset.k as 'center' | 'corner';
-        soundEngine.tap();
-        rerender();
+        const nextKind = (btn as HTMLElement).dataset.k as 'center' | 'corner' | 'joint';
+        if (nextKind === 'joint') {
+          this.candPadKind = 'joint';
+          if (this.activeDrawTool !== 'joint-note') {
+            this.setDrawTool('joint-note');
+          } else {
+            rerender();
+          }
+        } else {
+          this.candPadKind = nextKind;
+          if (this.activeDrawTool === 'joint-note') {
+            this.setDrawTool(null);
+          } else {
+            soundEngine.tap();
+            rerender();
+          }
+        }
       });
     });
     body.appendChild(seg);
+
+    if (isJointActive) {
+      const inkRow = document.createElement('div');
+      inkRow.className = 'ink-bar';
+      const dots = document.createElement('div');
+      dots.className = 'ink-dots';
+      for (const c of INK_COLORS) {
+        const dotBtn = document.createElement('button');
+        dotBtn.type = 'button';
+        dotBtn.className = `ink-dot sm ink-${c.id}${this.activeDrawColor === c.id ? ' active' : ''}`;
+        dotBtn.setAttribute('aria-label', c.name);
+        dotBtn.addEventListener('click', () => {
+          this.activeDrawColor = c.id;
+          soundEngine.tap();
+          this.renderBoard();
+          rerender();
+        });
+        dots.appendChild(dotBtn);
+      }
+      inkRow.appendChild(dots);
+
+      const clrJointBtn = document.createElement('button');
+      clrJointBtn.type = 'button';
+      clrJointBtn.className = 'wb-mini-btn';
+      clrJointBtn.textContent = '清空边角';
+      clrJointBtn.disabled = Object.keys(this.session.jointNotes).length === 0;
+      clrJointBtn.addEventListener('click', () => {
+        this.clearAllJointNotes();
+        rerender();
+      });
+      inkRow.appendChild(clrJointBtn);
+      body.appendChild(inkRow);
+    }
 
     const pad = document.createElement('div');
     pad.className = `tile-pad-3x3 pad-max-${maxD}`;
@@ -3170,7 +3225,17 @@ export class OmniSudokuApp {
       btn.type = 'button';
       btn.className = 'tile-num-key cand-style';
       btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span>`;
-      btn.addEventListener('click', () => this.handleDigitAction(d, this.candPadKind));
+      btn.addEventListener('click', () => {
+        if (isJointActive) {
+          if (this.activeJointKey) {
+            this.handleDigitAction(d);
+          } else {
+            this.modals.toast('请先点击棋盘格边中点或四角交点展开输入框', 'info', 1600);
+          }
+        } else {
+          this.handleDigitAction(d, this.candPadKind === 'corner' ? 'corner' : 'center');
+        }
+      });
       pad.appendChild(btn);
     }
     body.appendChild(pad);
@@ -3370,10 +3435,7 @@ export class OmniSudokuApp {
     clearBtn.type = 'button';
     clearBtn.className = 'wb-mini-btn';
     clearBtn.textContent = '清空';
-    clearBtn.disabled =
-      this.session.links.length === 0 &&
-      this.session.edgeWalls.length === 0 &&
-      Object.keys(this.session.jointNotes).length === 0;
+    clearBtn.disabled = this.session.links.length === 0 && this.session.edgeWalls.length === 0;
     clearBtn.addEventListener('click', () => {
       this.clearAllDrawingAnnotations();
       rerender();
@@ -3390,8 +3452,6 @@ export class OmniSudokuApp {
   private buildCalcTile(body: HTMLElement): void {
     const { values, puzzle } = this.session;
     const maxD = getPuzzleMaxDigit(puzzle);
-    const comboRec =
-      puzzle.variant === 'killer' || puzzle.variant === 'arrow' || puzzle.variant === 'sandwich';
 
     const refCells =
       this.pinnedCells.size > 0
@@ -3445,7 +3505,7 @@ export class OmniSudokuApp {
           <span class="calc-op">− <strong>${filledSum}</strong> =</span>
           <strong class="calc-accent calc-diff-res${initialDiff.tone}" id="calc-diff-res">${initialDiff.text}</strong>
           <button type="button" class="calc-combo-toggle${this.calcComboOpen ? ' active' : ''}" id="calc-combo-toggle">
-            凑数拆分${comboRec ? '<span class="wb-rec-badge sm">推荐</span>' : ''} <span>${this.calcComboOpen ? '▴' : '▾'}</span>
+            凑数拆分 <span>${this.calcComboOpen ? '▴' : '▾'}</span>
           </button>
         </div>
       </div>
@@ -3573,7 +3633,7 @@ export class OmniSudokuApp {
     // 1. Far-Right Slim Vertical Icon Rail (normal gameplay tools + separated 辅助 & 设置 triggers)
     const railItems: Array<{ id: LandscapeTabId; icon: string; label: string }> = [
       { id: 'input', icon: '1', label: '出数' },
-      { id: 'candidates', icon: '123', label: '候选' },
+      { id: 'candidates', icon: '123', label: '数字' },
       { id: 'highlight', icon: '✦', label: '高亮' },
       { id: 'cellColor', icon: '🎨', label: '涂色' },
       { id: 'drawing', icon: '↗', label: '标线' },
@@ -3665,19 +3725,25 @@ export class OmniSudokuApp {
   }
 
   private renderMobileDock(): void {
-    const modes: Array<{ id: EntryMode; label: string }> = [
+    const modes: Array<{ id: EntryMode | 'joint'; label: string }> = [
       { id: 'value', label: '填数' },
-      { id: 'center', label: '候选' },
+      { id: 'center', label: '格内' },
       { id: 'corner', label: '角落' },
+      { id: 'joint', label: '边角' },
       { id: 'color', label: '涂色' },
     ];
+    const jointOn = this.activeDrawTool === 'joint-note';
     this.modeSwitchMobileEl.innerHTML = '';
     for (const m of modes) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `mode-tab${this.entryMode === m.id ? ' active' : ''}`;
+      const active = m.id === 'joint' ? jointOn : !jointOn && this.entryMode === m.id;
+      btn.className = `mode-tab${active ? ' active' : ''}`;
       btn.textContent = m.label;
-      btn.addEventListener('click', () => this.setEntryMode(m.id));
+      btn.addEventListener('click', () => {
+        if (m.id === 'joint') this.setDrawTool('joint-note');
+        else this.setEntryMode(m.id);
+      });
       this.modeSwitchMobileEl.appendChild(btn);
     }
 

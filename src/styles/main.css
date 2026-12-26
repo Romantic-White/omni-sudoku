@@ -835,12 +835,12 @@ button:disabled {
 .right-panel.is-floating {
   position: fixed;
   z-index: 65;
-  width: 348px;
-  max-height: calc(100dvh - 76px);
-  padding: 8px;
-  border-radius: 14px;
+  width: clamp(372px, 31vw, 412px);
+  max-height: calc(100dvh - 72px);
+  padding: 6px;
+  border-radius: 12px;
   background: var(--bg-panel);
-  border: 1.5px solid var(--border-soft);
+  border: 1px solid var(--border-soft);
   box-shadow: var(--shadow-modal);
   overflow-y: auto;
 }
@@ -2157,7 +2157,7 @@ html.large-font .nk-digit { font-size: 27px; }
 .right-panel {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
   min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
@@ -2179,9 +2179,9 @@ html.large-font .nk-digit { font-size: 27px; }
   align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 6px;
-  padding: 5px 8px;
-  border-radius: 12px;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 9px;
   background: var(--bg-panel);
   border: 1px solid var(--border-soft);
   box-shadow: var(--shadow-soft);
@@ -2444,7 +2444,7 @@ html.large-font .nk-digit { font-size: 27px; }
 /* Multi-Column Tile Grid */
 .wb-open-grid {
   display: grid;
-  gap: 7px;
+  gap: 5px;
   align-items: start;
 }
 
@@ -2460,19 +2460,23 @@ html.large-font .nk-digit { font-size: 27px; }
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.wb-tile {
+.panel-card.wb-tile {
   padding: 0;
-  border-radius: 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  box-shadow: none;
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 
-.wb-tile.span-2 {
+.panel-card.wb-tile.span-2 {
   grid-column: span 2;
 }
 
-.wb-tile.span-3 {
+.panel-card.wb-tile.span-3,
+.panel-card.wb-tile.span-full,
+.panel-card.wb-tile.tile-calc45 {
   grid-column: 1 / -1;
 }
 
@@ -2488,11 +2492,11 @@ html.large-font .nk-digit { font-size: 27px; }
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
-  padding: 7px 10px;
-  border-radius: 9px;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border-radius: 7px;
   background: var(--bg-subtle);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-secondary);
 }
 
@@ -2662,8 +2666,8 @@ html.large-font .nk-digit { font-size: 27px; }
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 6px 8px;
-  font-size: 11.5px;
+  padding: 4px 7px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--ink-primary);
   background: var(--bg-panel);
@@ -2675,11 +2679,11 @@ html.large-font .nk-digit { font-size: 27px; }
 }
 
 .wb-tile-body {
-  padding: 7px 8px 8px;
+  padding: 5px 6px 6px;
   border-top: 1px solid var(--border-soft);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .wb-sec-title {
@@ -2726,9 +2730,9 @@ html.large-font .nk-digit { font-size: 27px; }
 .wb-collapsed-tray {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 12px;
+  gap: 5px;
+  padding: 5px 6px;
+  border-radius: 9px;
   background: var(--bg-panel);
   border: 1px dashed var(--border-soft);
   flex-shrink: 0;
@@ -2738,9 +2742,9 @@ html.large-font .nk-digit { font-size: 27px; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  font-size: 11.5px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  font-size: 11px;
   font-weight: 700;
   background: var(--bg-elevated);
   border: 1px solid var(--border-soft);
@@ -2783,6 +2787,15 @@ html.large-font .nk-digit { font-size: 27px; }
 .tile-seg-2 {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+}
+
+.tile-seg-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   padding: 2px;
   border-radius: 7px;
@@ -3436,8 +3449,8 @@ html.large-font .nk-digit { font-size: 27px; }
 
 .entry-mode-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
   background: var(--bg-subtle);
   padding: 3px;
   border-radius: 10px;
