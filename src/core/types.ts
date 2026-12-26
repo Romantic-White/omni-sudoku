@@ -364,6 +364,8 @@ export interface UserPreferences {
   showRulers: boolean;
   /** Whether 4-side editable margin note boxes are visible (default: true) */
   showMarginNotes: boolean;
+  /** Optional: allow right-mouse button drag to pan canvas (default: false to avoid browser mouse gestures) */
+  allowRightDragPan?: boolean;
   /** Whether portrait mobile landscape-tip pill was dismissed */
   dismissedLandscapeTip?: boolean;
   /** Active workbench preset ('minimal' | 'recommended' | 'expanded' | 'custom') */

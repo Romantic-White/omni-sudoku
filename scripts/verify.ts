@@ -187,6 +187,7 @@ console.log('\n=== 3. Save / Transfer (OMNI1: + JSON + 4-Side Notes + Legacy Mig
 const store = createEmptyStore();
 assert(store.preferences.showRulers === false, 'Default showRulers must be false');
 assert(store.preferences.showMarginNotes === true, 'Default showMarginNotes must be true');
+assert(store.preferences.allowRightDragPan === false, 'Default allowRightDragPan must be false');
 assert(
   store.preferences.toolPanels.input === true &&
     store.preferences.toolPanels.candidates === true &&
@@ -200,6 +201,7 @@ store.preferences.theme = 'bamboo';
 store.preferences.largeFont = true;
 store.preferences.errorCheckMode = 'off';
 store.preferences.showRulers = true;
+store.preferences.allowRightDragPan = true;
 const pClassic = generatePuzzle('classic', 'beginner', { seed: 'save-test-classic' });
 const pKiller = generatePuzzle('killer', 'expert', { seed: 'save-test-killer' });
 const sClassic = createFreshSession(pClassic);
@@ -267,6 +269,7 @@ if (decoded.ok) {
   assert(decoded.store.preferences.largeFont === true, 'largeFont mismatch after roundtrip');
   assert(decoded.store.preferences.showRulers === true, 'showRulers mismatch after roundtrip');
   assert(decoded.store.preferences.showMarginNotes === true, 'showMarginNotes mismatch after roundtrip');
+  assert(decoded.store.preferences.allowRightDragPan === true, 'allowRightDragPan mismatch after roundtrip');
   assert(decoded.store.preferences.toolPanels.cellColor === true, 'toolPanels.cellColor lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
   assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');

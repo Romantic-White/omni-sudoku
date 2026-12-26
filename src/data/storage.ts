@@ -64,6 +64,7 @@ export function createDefaultPreferences(): UserPreferences {
     lastDifficulty: 'intermediate',
     showRulers: false,
     showMarginNotes: true,
+    allowRightDragPan: false,
     toolPreset: 'minimal',
     toolPanels: createDefaultToolPanels(),
   };
@@ -395,6 +396,7 @@ function sanitizePreferences(raw: unknown): UserPreferences {
     lastDifficulty,
     showRulers: typeof r.showRulers === 'boolean' ? r.showRulers : def.showRulers,
     showMarginNotes: typeof r.showMarginNotes === 'boolean' ? r.showMarginNotes : def.showMarginNotes,
+    allowRightDragPan: typeof r.allowRightDragPan === 'boolean' ? r.allowRightDragPan : false,
     dismissedLandscapeTip: typeof r.dismissedLandscapeTip === 'boolean' ? r.dismissedLandscapeTip : false,
     toolPreset:
       r.toolPreset === 'minimal' ||

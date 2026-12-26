@@ -294,10 +294,14 @@ export class OmniSudokuApp {
 
   private floatingTools = false;
   private floatingMinimized = false;
-  private floatPos = { x: -1, y: 66 };
+  private floatUserDragged = false;
+  private floatPos = { x: -1, y: 64 };
   private isDraggingFloat = false;
+  private floatDragStartX = 0;
+  private floatDragStartY = 0;
   private floatDragOffsetX = 0;
   private floatDragOffsetY = 0;
+  private lastNarrowDesktop = false;
 
   private landscapeTab: LandscapeTabId = 'input';
 
@@ -615,14 +619,9 @@ export class OmniSudokuApp {
 
   private toggleFloatingTools(force?: boolean): void {
     this.floatingTools = force !== undefined ? force : !this.floatingTools;
+    this.floatUserDragged = false;
     if (this.floatingTools) {
       this.floatingMinimized = false;
-      if (this.floatPos.x < 0) {
-        this.floatPos = {
-          x: Math.max(12, window.innerWidth - 420),
-          y: 66,
-        };
-      }
     }
     soundEngine.tap();
     this.syncFloatingLayout();
@@ -640,21 +639,39 @@ export class OmniSudokuApp {
     this.desktopFloatBtnEl.classList.toggle('active', this.floatingTools);
 
     if (this.floatingTools) {
-      const panelW = this.floatingMinimized ? 116 : Math.min(412, Math.max(368, Math.round(window.innerWidth * 0.31)));
-      const clampedX = Math.max(8, Math.min(window.innerWidth - panelW - 8, this.floatPos.x));
-      const clampedY = Math.max(54, Math.min(window.innerHeight - 64, this.floatPos.y));
-      this.floatPos.x = clampedX;
-      this.floatPos.y = clampedY;
-      this.rightWorkbenchEl.style.left = `${clampedX}px`;
-      this.rightWorkbenchEl.style.top = `${clampedY}px`;
+      if (!this.floatUserDragged) {
+        // Right-edge CSS anchored (right: 14px; top: 64px; left: auto) — never stale across resizes or wide screens!
+        this.rightWorkbenchEl.style.left = '';
+        this.rightWorkbenchEl.style.right = '';
+        this.rightWorkbenchEl.style.top = '';
+      } else {
+        const panelW = this.floatingMinimized
+          ? 124
+          : Math.min(412, Math.max(336, this.rightWorkbenchEl.offsetWidth || Math.round(window.innerWidth * 0.31)));
+        const clampedX = Math.max(8, Math.min(window.innerWidth - panelW - 8, this.floatPos.x));
+        const clampedY = Math.max(54, Math.min(window.innerHeight - 64, this.floatPos.y));
+        this.floatPos.x = clampedX;
+        this.floatPos.y = clampedY;
+        this.rightWorkbenchEl.style.right = 'auto';
+        this.rightWorkbenchEl.style.left = `${clampedX}px`;
+        this.rightWorkbenchEl.style.top = `${clampedY}px`;
+      }
     } else {
       this.rightWorkbenchEl.style.left = '';
+      this.rightWorkbenchEl.style.right = '';
       this.rightWorkbenchEl.style.top = '';
     }
   }
 
   private bindCanvasPanZoom(): void {
-    // NEVER intercept right-mouse button (button === 2) so browser mouse gestures work cleanly!
+    this.lastNarrowDesktop = window.innerWidth >= 1024 && window.innerWidth < 1240;
+
+    this.boardViewportEl.addEventListener('contextmenu', (e) => {
+      if (this.store.preferences.allowRightDragPan) {
+        e.preventDefault();
+      }
+    });
+
     this.boardViewportEl.addEventListener(
       'wheel',
       (e) => {
@@ -700,10 +717,12 @@ export class OmniSudokuApp {
         !tgt.closest('.ruler-btn') &&
         !tgt.closest('.ruler-corner-btn');
 
-      // 4 zero-conflict pan methods: empty-backdrop left-drag, Space+left-drag, middle-mouse drag, or ✋ hand mode
+      // Pan methods: empty-backdrop left-drag, Space+left-drag, middle-mouse drag, ✋ hand mode, or optional right-drag
+      const allowRightPan = Boolean(this.store.preferences.allowRightDragPan) && e.button === 2;
       const wantsPan =
         onEmptyBackdrop ||
         e.button === 1 ||
+        allowRightPan ||
         (e.button === 0 && (this.panHandMode || this.spacePanHeld));
 
       if (wantsPan) {
@@ -755,6 +774,11 @@ export class OmniSudokuApp {
 
     window.addEventListener('resize', () => {
       if (this.floatingTools) this.syncFloatingLayout();
+      const narrow = window.innerWidth >= 1024 && window.innerWidth < 1240;
+      if (narrow !== this.lastNarrowDesktop) {
+        this.lastNarrowDesktop = narrow;
+        this.renderWorkbench();
+      }
     });
   }
 
@@ -766,15 +790,22 @@ export class OmniSudokuApp {
       e.preventDefault();
       this.isDraggingFloat = true;
       const rect = this.rightWorkbenchEl.getBoundingClientRect();
+      this.floatDragStartX = e.clientX;
+      this.floatDragStartY = e.clientY;
       this.floatDragOffsetX = e.clientX - rect.left;
       this.floatDragOffsetY = e.clientY - rect.top;
     });
 
     window.addEventListener('pointermove', (e) => {
       if (!this.isDraggingFloat || !this.floatingTools) return;
-      const maxW = this.floatingMinimized ? 116 : Math.min(420, this.rightWorkbenchEl.offsetWidth || 390);
-      this.floatPos.x = Math.max(8, Math.min(window.innerWidth - maxW, e.clientX - this.floatDragOffsetX));
+      if (!this.floatUserDragged && Math.hypot(e.clientX - this.floatDragStartX, e.clientY - this.floatDragStartY) < 3) {
+        return;
+      }
+      this.floatUserDragged = true;
+      const maxW = this.floatingMinimized ? 124 : Math.min(420, this.rightWorkbenchEl.offsetWidth || 390);
+      this.floatPos.x = Math.max(8, Math.min(window.innerWidth - maxW - 8, e.clientX - this.floatDragOffsetX));
       this.floatPos.y = Math.max(54, Math.min(window.innerHeight - 54, e.clientY - this.floatDragOffsetY));
+      this.rightWorkbenchEl.style.right = 'auto';
       this.rightWorkbenchEl.style.left = `${this.floatPos.x}px`;
       this.rightWorkbenchEl.style.top = `${this.floatPos.y}px`;
     });
@@ -1537,9 +1568,7 @@ export class OmniSudokuApp {
     const isGiant = Boolean(VARIANT_MAP[variant]?.isGiant);
     this.floatingTools = isGiant;
     this.floatingMinimized = false;
-    if (isGiant && this.floatPos.x < 0) {
-      this.floatPos = { x: Math.max(12, window.innerWidth - 420), y: 66 };
-    }
+    this.floatUserDragged = false;
     this.canvasZoom = 1;
     this.canvasPanX = 0;
     this.canvasPanY = 0;
@@ -1587,6 +1616,7 @@ export class OmniSudokuApp {
 
     this.floatingTools = Boolean(VARIANT_MAP[spec.variant]?.isGiant);
     this.floatingMinimized = false;
+    this.floatUserDragged = false;
     this.canvasZoom = 1;
     this.canvasPanX = 0;
     this.canvasPanY = 0;
@@ -3098,10 +3128,17 @@ export class OmniSudokuApp {
     const openMods = modules.filter((m) => panels[m.id]);
     const collapsedMods = modules.filter((m) => !panels[m.id]);
 
-    // 1. Multi-column Open Modules Grid (计算 ALWAYS spans full width in both docked 3-col and floating 2-col!)
+    // 1. Multi-column Open Modules Grid (计算 ALWAYS spans full width in docked 3-col, narrow 2-col, and floating 2-col!)
     if (openMods.length > 0) {
       const openGrid = document.createElement('div');
-      const cols = isMobileModal ? 1 : this.floatingTools ? Math.min(2, openMods.length) : openMods.length <= 2 ? 2 : 3;
+      const isNarrowDesktop = window.innerWidth >= 1024 && window.innerWidth < 1240;
+      const cols = isMobileModal
+        ? 1
+        : this.floatingTools || isNarrowDesktop
+          ? Math.min(2, openMods.length)
+          : openMods.length <= 2
+            ? 2
+            : 3;
       openGrid.className = `wb-open-grid cols-${cols}`;
 
       for (const mod of openMods) {
@@ -4287,6 +4324,10 @@ export class OmniSudokuApp {
             <span>全局高亮相同数字及对应草稿候选</span>
             <input type="checkbox" id="st-same" ${p.highlightSameDigit ? 'checked' : ''} />
           </label>
+          <label class="switch-row">
+            <span>右键拖动画布（开启前建议在浏览器鼠标手势中排除本站）</span>
+            <input type="checkbox" id="st-right-drag" ${p.allowRightDragPan ? 'checked' : ''} />
+          </label>
         </div>
 
         <div class="setting-group">
@@ -4336,6 +4377,7 @@ export class OmniSudokuApp {
       bindChk('#st-sound', 'soundEnabled', () => soundEngine.setEnabled(this.store.preferences.soundEnabled));
       bindChk('#st-peers', 'highlightPeers');
       bindChk('#st-same', 'highlightSameDigit');
+      bindChk('#st-right-drag', 'allowRightDragPan');
       body.querySelector('#st-open-transfer')?.addEventListener('click', () => {
         this.openSaveTransferModal();
       });

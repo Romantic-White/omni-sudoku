@@ -835,10 +835,10 @@ export class BoardRenderer {
 
     if (isSky && puzzle.constraints.skyscraper) {
       const sky = puzzle.constraints.skyscraper;
-      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-      this.skyBottomEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
-      this.skyRightEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+      this.skyBottomEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
+      this.skyRightEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
 
       const makeClueCell = (val: number): HTMLElement => {
         const el = document.createElement('div');
@@ -863,8 +863,8 @@ export class BoardRenderer {
       }
     } else if (isSandwich && puzzle.constraints.sandwich) {
       const sand = puzzle.constraints.sandwich;
-      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
 
       const makeSandCell = (val: number): HTMLElement => {
         const el = document.createElement('div');
@@ -882,10 +882,10 @@ export class BoardRenderer {
         this.skyLeftEls.push(lEl);
       }
     } else if (isLittleKiller && puzzle.constraints.littleKillers) {
-      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-      this.skyBottomEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
-      this.skyRightEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+      this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+      this.skyBottomEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+      this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
+      this.skyRightEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
 
       const makeSlot = (): HTMLElement => {
         const el = document.createElement('div');
@@ -929,7 +929,7 @@ export class BoardRenderer {
 
     // Optional Coordinate Rulers
     this.colRulerEl.innerHTML = '';
-    this.colRulerEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    this.colRulerEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
     this.colLabelEls = [];
     for (let c = 0; c < n; c++) {
       const btn = document.createElement('button');
@@ -943,7 +943,7 @@ export class BoardRenderer {
     }
 
     this.rowRulerEl.innerHTML = '';
-    this.rowRulerEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    this.rowRulerEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
     this.rowLabelEls = [];
     for (let r = 0; r < n; r++) {
       const btn = document.createElement('button');
@@ -967,10 +967,10 @@ export class BoardRenderer {
     this.rightNoteEls = [];
     this.edgeScratchEls.clear();
 
-    this.topNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-    this.bottomNotesRailEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-    this.leftNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
-    this.rightNotesRailEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    this.topNotesRailEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+    this.bottomNotesRailEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+    this.leftNotesRailEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
+    this.rightNotesRailEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
 
     if (!isComposite) {
       for (let c = 0; c < n; c++) {
@@ -1021,8 +1021,8 @@ export class BoardRenderer {
     this.gridEl.dataset.maxDigit = String(maxD);
     this.gridEl.classList.toggle('is-killer', puzzle.variant === 'killer');
     this.gridEl.classList.toggle('is-composite', isComposite);
-    this.gridEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-    this.gridEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    this.gridEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+    this.gridEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
 
     const hasOrthogonalActiveNeighbor = (r: number, c: number): boolean => {
       const m = this.ctx!.activeMask;
