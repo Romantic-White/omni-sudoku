@@ -14,6 +14,7 @@ import {
   evaluateAllLittleKillerClues,
   evaluateAllSandwichClues,
   evaluateAllSkyscraperClues,
+  evaluateAllXSumClues,
   findRuleConflicts,
   getDisjointGroupIndex,
   getRelatedHighlights,
@@ -209,6 +210,7 @@ export class BoardRenderer {
   private marksSvg: SVGSVGElement;
   private gridEl: HTMLElement;
   private overlaySvg: SVGSVGElement;
+  private fogSvg: SVGSVGElement;
   private annotationsSvg: SVGSVGElement;
   private dynamicOverlaySvg: SVGSVGElement;
   private jointNotesLayerEl: HTMLElement;
@@ -318,6 +320,10 @@ export class BoardRenderer {
       class: 'board-svg-layer board-overlay',
       'aria-hidden': 'true',
     });
+    this.fogSvg = svgEl('svg', {
+      class: 'board-svg-layer board-fog-layer',
+      'aria-hidden': 'true',
+    });
     this.annotationsSvg = svgEl('svg', {
       class: 'board-svg-layer board-annotations-layer',
       'aria-hidden': 'true',
@@ -397,6 +403,7 @@ export class BoardRenderer {
     this.boardStageEl.appendChild(this.marksSvg);
     this.boardStageEl.appendChild(this.gridEl);
     this.boardStageEl.appendChild(this.overlaySvg);
+    this.boardStageEl.appendChild(this.fogSvg);
     this.boardStageEl.appendChild(this.annotationsSvg);
     this.boardStageEl.appendChild(this.dynamicOverlaySvg);
     this.boardStageEl.appendChild(this.jointNotesLayerEl);
@@ -818,6 +825,7 @@ export class BoardRenderer {
     const maxD = getPuzzleMaxDigit(puzzle);
     const viewSize = n * 100;
     const isSky = puzzle.variant === 'skyscraper';
+    const isXSum = puzzle.variant === 'xsum';
     const isSandwich = puzzle.variant === 'sandwich';
     const isLittleKiller = puzzle.variant === 'littlekiller';
 
@@ -833,12 +841,12 @@ export class BoardRenderer {
       }
     }
 
-    this.container.classList.toggle('has-skyscraper', isSky || isLittleKiller);
+    this.container.classList.toggle('has-skyscraper', isSky || isLittleKiller || isXSum);
     this.container.classList.toggle('has-littlekiller', isLittleKiller);
     this.container.classList.toggle('has-sandwich', isSandwich);
     this.container.classList.toggle('is-composite-grid', isComposite);
     this.container.classList.toggle('is-mega12-grid', n === 12);
-    this.centerSlotEl.classList.toggle('has-skyscraper', isSky || isLittleKiller);
+    this.centerSlotEl.classList.toggle('has-skyscraper', isSky || isLittleKiller || isXSum);
     this.centerSlotEl.classList.toggle('has-littlekiller', isLittleKiller);
     this.centerSlotEl.classList.toggle('has-sandwich', isSandwich);
     this.boardStageEl.classList.toggle('is-composite-board', isComposite);
@@ -847,6 +855,7 @@ export class BoardRenderer {
       this.underlaySvg,
       this.marksSvg,
       this.overlaySvg,
+      this.fogSvg,
       this.annotationsSvg,
       this.dynamicOverlaySvg,
     ]) {
@@ -867,8 +876,8 @@ export class BoardRenderer {
     this.fogClueEls = [];
     this.prevFogRevealed = null;
 
-    if (isSky && puzzle.constraints.skyscraper) {
-      const sky = puzzle.constraints.skyscraper;
+    if ((isSky && puzzle.constraints.skyscraper) || (isXSum && puzzle.constraints.xSums)) {
+      const sky = isSky ? puzzle.constraints.skyscraper! : puzzle.constraints.xSums!;
       this.skyTopEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
       this.skyBottomEl.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
       this.skyLeftEl.style.gridTemplateRows = `repeat(${n}, minmax(0, 1fr))`;
@@ -876,7 +885,7 @@ export class BoardRenderer {
 
       const makeClueCell = (val: number): HTMLElement => {
         const el = document.createElement('div');
-        el.className = `sky-clue${val > 0 ? ' has-clue' : ''}`;
+        el.className = `sky-clue${isXSum ? ' xsum-clue' : ''}${val > 0 ? ' has-clue' : ''}`;
         el.textContent = val > 0 ? String(val) : '';
         return el;
       };
@@ -1362,6 +1371,116 @@ export class BoardRenderer {
         );
         this.underlaySvg.appendChild(
           svgEl('circle', { cx: (last % n) * 100 + 50, cy: Math.floor(last / n) * 100 + 50, r: 10, class: 'svg-palindrome-cap' })
+        );
+      }
+    }
+
+    if (puzzle.variant === 'dutchwhisper' && puzzle.constraints.dutchWhispers) {
+      for (const path of puzzle.constraints.dutchWhispers) {
+        if (path.length < 2) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-dutchwhisper-line' }));
+      }
+    }
+
+    if (puzzle.variant === 'nabner' && puzzle.constraints.nabners) {
+      for (const path of puzzle.constraints.nabners) {
+        if (path.length < 2) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-nabner-line' }));
+      }
+    }
+
+    if (puzzle.variant === 'regionsum' && puzzle.constraints.regionSumLines) {
+      for (const path of puzzle.constraints.regionSumLines) {
+        if (path.length < 2) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-regionsum-line' }));
+      }
+    }
+
+    if (puzzle.variant === 'between' && puzzle.constraints.betweenLines) {
+      for (const path of puzzle.constraints.betweenLines) {
+        if (path.length < 3) continue;
+        const pts = path.map((cell) => ({
+          x: (cell % n) * 100 + 50,
+          y: Math.floor(cell / n) * 100 + 50,
+        }));
+        // Trim line starts & ends to stop cleanly on the hollow endpoint circle rim (r=34)
+        const trimEnd = (a: { x: number; y: number }, b: { x: number; y: number }, r: number) => {
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          return { x: a.x + (dx / len) * r, y: a.y + (dy / len) * r };
+        };
+        const pStart = trimEnd(pts[0], pts[1], 33);
+        const pEnd = trimEnd(pts[pts.length - 1], pts[pts.length - 2], 33);
+        const polyPts = [pStart, ...pts.slice(1, -1), pEnd].map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points: polyPts, class: 'svg-between-line' }));
+        this.underlaySvg.appendChild(
+          svgEl('circle', { cx: pts[0].x, cy: pts[0].y, r: 33, class: 'svg-between-bulb' })
+        );
+        this.underlaySvg.appendChild(
+          svgEl('circle', { cx: pts[pts.length - 1].x, cy: pts[pts.length - 1].y, r: 33, class: 'svg-between-bulb' })
+        );
+      }
+    }
+
+    if (puzzle.variant === 'lockout' && puzzle.constraints.lockoutLines) {
+      for (const path of puzzle.constraints.lockoutLines) {
+        if (path.length < 3) continue;
+        const pts = path.map((cell) => ({
+          x: (cell % n) * 100 + 50,
+          y: Math.floor(cell / n) * 100 + 50,
+        }));
+        const polyPts = pts.map((p) => `${p.x},${p.y}`).join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points: polyPts, class: 'svg-lockout-line' }));
+        for (const endPt of [pts[0], pts[pts.length - 1]]) {
+          const d = 34;
+          const dPts = `${endPt.x},${endPt.y - d} ${endPt.x + d},${endPt.y} ${endPt.x},${endPt.y + d} ${endPt.x - d},${endPt.y}`;
+          this.underlaySvg.appendChild(svgEl('polygon', { points: dPts, class: 'svg-lockout-diamond' }));
+        }
+      }
+    }
+
+    if (puzzle.variant === 'entropic' && puzzle.constraints.entropicLines) {
+      for (const path of puzzle.constraints.entropicLines) {
+        if (path.length < 3) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-entropic-line' }));
+      }
+    }
+
+    if (puzzle.variant === 'modular' && puzzle.constraints.modularLines) {
+      for (const path of puzzle.constraints.modularLines) {
+        if (path.length < 3) continue;
+        const points = path
+          .map((cell) => `${(cell % n) * 100 + 50},${Math.floor(cell / n) * 100 + 50}`)
+          .join(' ');
+        this.underlaySvg.appendChild(svgEl('polyline', { points, class: 'svg-modular-line' }));
+      }
+    }
+
+    if (puzzle.variant === 'fortress' && puzzle.constraints.fortressMask) {
+      const fm = puzzle.constraints.fortressMask;
+      for (let i = 0; i < fm.length; i++) {
+        if (fm[i] !== 1) continue;
+        const r = Math.floor(i / n);
+        const c = i % n;
+        this.underlaySvg.appendChild(
+          svgEl('rect', { x: c * 100 + 2, y: r * 100 + 2, width: 96, height: 96, rx: 4, class: 'svg-fortress-cell' })
+        );
+        // Subtle inner castle corner ticks
+        this.underlaySvg.appendChild(
+          svgEl('rect', { x: c * 100 + 9, y: r * 100 + 9, width: 82, height: 82, rx: 2, class: 'svg-fortress-inner' })
         );
       }
     }
@@ -2081,9 +2200,15 @@ export class BoardRenderer {
 
     this.pauseCurtain.classList.toggle('visible', paused);
 
-    // Update Skyscraper or Sandwich live clue statuses
-    if (puzzle.variant === 'skyscraper' && puzzle.constraints.skyscraper) {
-      const statuses = evaluateAllSkyscraperClues(values, puzzle.constraints.skyscraper, n);
+    // Update Skyscraper, X-Sums, Sandwich or Little Killer live clue statuses
+    if (
+      (puzzle.variant === 'skyscraper' && puzzle.constraints.skyscraper) ||
+      (puzzle.variant === 'xsum' && puzzle.constraints.xSums)
+    ) {
+      const statuses =
+        puzzle.variant === 'skyscraper'
+          ? evaluateAllSkyscraperClues(values, puzzle.constraints.skyscraper!, n)
+          : evaluateAllXSumClues(values, puzzle.constraints.xSums!, n);
       const showErr = errorCheckMode !== 'off';
       const applyStatus = (els: HTMLElement[], list: ('neutral' | 'satisfied' | 'violated')[]) => {
         els.forEach((el, idx) => {
@@ -2117,6 +2242,7 @@ export class BoardRenderer {
 
     this.renderQuickMarks(session);
     this.renderAnnotations(session);
+    this.renderFogLayer(isFog, fogRev, this.prevFogRevealed, values, n, errorCheckMode);
     this.renderJointNotes(session, activeJointKey, activeDrawTool === 'joint-note' && !this.panModeActive, paused);
 
     // Update Margin Note Boxes (normal 4-sides) OR Composite Perimeter/Concave Edge Scratch Boxes
@@ -2378,6 +2504,150 @@ export class BoardRenderer {
 
     if (isFog && fogRev) {
       this.prevFogRevealed = fogRev;
+    }
+  }
+
+  /**
+   * Renders a unified, seamless atmospheric silver-cloud mist bank for Fog of War ('fog').
+   * Merges adjacent fogged cells with zero internal gridlines and zero per-cell brown pillows!
+   */
+  private renderFogLayer(
+    isFog: boolean,
+    fogRev: Uint8Array | null,
+    prevRev: Uint8Array | null,
+    values: readonly number[],
+    n: number,
+    errorCheckMode: ErrorCheckMode
+  ): void {
+    this.fogSvg.innerHTML = '';
+    if (!isFog || !fogRev) return;
+
+    const viewSize = n * 100;
+    let hasFog = false;
+    for (let i = 0; i < fogRev.length; i++) {
+      if (fogRev[i] === 0) {
+        hasFog = true;
+        break;
+      }
+    }
+
+    const defs = svgEl('defs', {});
+    const clip = svgEl('clipPath', { id: 'omni-fog-union-clip' });
+
+    if (hasFog) {
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (fogRev[r * n + c] !== 0) continue;
+          // 1.5px overlap seamlessly erases internal gridlines between adjacent fogged cells
+          const x = c === 0 ? 0 : c * 100 - 1.5;
+          const y = r === 0 ? 0 : r * 100 - 1.5;
+          const w = 100 + (c === 0 ? 1.5 : c === n - 1 ? 1.5 : 3);
+          const h = 100 + (r === 0 ? 1.5 : r === n - 1 ? 1.5 : 3);
+          clip.appendChild(svgEl('rect', { x, y, width: w, height: h }));
+        }
+      }
+
+      const gradLight = svgEl('radialGradient', { id: 'omni-fog-puff-light', cx: '50%', cy: '50%', r: '50%' });
+      gradLight.appendChild(svgEl('stop', { offset: '0%', class: 'svg-fog-stop-light-0' }));
+      gradLight.appendChild(svgEl('stop', { offset: '65%', class: 'svg-fog-stop-light-1' }));
+      gradLight.appendChild(svgEl('stop', { offset: '100%', class: 'svg-fog-stop-light-2' }));
+
+      const gradDeep = svgEl('radialGradient', { id: 'omni-fog-puff-deep', cx: '50%', cy: '50%', r: '50%' });
+      gradDeep.appendChild(svgEl('stop', { offset: '0%', class: 'svg-fog-stop-deep-0' }));
+      gradDeep.appendChild(svgEl('stop', { offset: '70%', class: 'svg-fog-stop-deep-1' }));
+      gradDeep.appendChild(svgEl('stop', { offset: '100%', class: 'svg-fog-stop-deep-2' }));
+
+      defs.appendChild(clip);
+      defs.appendChild(gradLight);
+      defs.appendChild(gradDeep);
+      this.fogSvg.appendChild(defs);
+
+      // Unified velvety cloud layer clipped strictly to the union of fogged cells
+      const cloudGroup = svgEl('g', { 'clip-path': 'url(#omni-fog-union-clip)' });
+      cloudGroup.appendChild(
+        svgEl('rect', { x: 0, y: 0, width: viewSize, height: viewSize, class: 'svg-fog-sheet' })
+      );
+
+      // Broad multi-cell organic atmospheric cloud wisps spanning smoothly across the unified bank
+      const puffs: Array<{ cx: number; cy: number; rx: number; ry: number; deep?: boolean }> = [
+        { cx: 140, cy: 130, rx: 240, ry: 170 },
+        { cx: 480, cy: 210, rx: 290, ry: 200, deep: true },
+        { cx: 760, cy: 160, rx: 230, ry: 185 },
+        { cx: 240, cy: 460, rx: 280, ry: 210, deep: true },
+        { cx: 590, cy: 520, rx: 310, ry: 220 },
+        { cx: 160, cy: 760, rx: 250, ry: 190 },
+        { cx: 740, cy: 740, rx: 270, ry: 205, deep: true },
+        { cx: 430, cy: 820, rx: 240, ry: 160 },
+      ];
+      for (const p of puffs) {
+        cloudGroup.appendChild(
+          svgEl('ellipse', {
+            cx: p.cx,
+            cy: p.cy,
+            rx: p.rx,
+            ry: p.ry,
+            fill: p.deep ? 'url(#omni-fog-puff-deep)' : 'url(#omni-fog-puff-light)',
+          })
+        );
+      }
+      this.fogSvg.appendChild(cloudGroup);
+
+      // Soft feathered silver-mist rim along boundaries touching revealed cells
+      const rimGroup = svgEl('g', { class: 'svg-fog-rim-group' });
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (fogRev[r * n + c] !== 0) continue;
+          const x = c * 100;
+          const y = r * 100;
+          if (r > 0 && fogRev[(r - 1) * n + c] === 1) {
+            rimGroup.appendChild(svgEl('line', { x1: x, y1: y + 2, x2: x + 100, y2: y + 2, class: 'svg-fog-rim' }));
+          }
+          if (r + 1 < n && fogRev[(r + 1) * n + c] === 1) {
+            rimGroup.appendChild(svgEl('line', { x1: x, y1: y + 98, x2: x + 100, y2: y + 98, class: 'svg-fog-rim' }));
+          }
+          if (c > 0 && fogRev[r * n + (c - 1)] === 1) {
+            rimGroup.appendChild(svgEl('line', { x1: x + 2, y1: y, x2: x + 2, y2: y + 100, class: 'svg-fog-rim' }));
+          }
+          if (c + 1 < n && fogRev[r * n + (c + 1)] === 1) {
+            rimGroup.appendChild(svgEl('line', { x1: x + 98, y1: y, x2: x + 98, y2: y + 100, class: 'svg-fog-rim' }));
+          }
+        }
+      }
+      this.fogSvg.appendChild(rimGroup);
+
+      // If player typed a wrong digit directly inside a fogged cell, render it cleanly above mist so they can see & erase it
+      for (let i = 0; i < fogRev.length; i++) {
+        if (fogRev[i] === 0 && values[i] > 0) {
+          const r = Math.floor(i / n);
+          const c = i % n;
+          const txt = svgEl('text', {
+            x: c * 100 + 50,
+            y: r * 100 + 68,
+            'text-anchor': 'middle',
+            class: `svg-fog-typed-digit${errorCheckMode !== 'off' ? ' is-err' : ''}`,
+          });
+          txt.textContent = formatSymbol(values[i]);
+          this.fogSvg.appendChild(txt);
+        }
+      }
+    }
+
+    // Smooth dissolve overlay tiles for cells that just cleared on this render
+    if (prevRev) {
+      for (let i = 0; i < fogRev.length; i++) {
+        if (prevRev[i] === 0 && fogRev[i] === 1) {
+          const r = Math.floor(i / n);
+          const c = i % n;
+          const tile = svgEl('rect', {
+            x: c * 100,
+            y: r * 100,
+            width: 100,
+            height: 100,
+            class: 'svg-fog-dissolve-tile',
+          });
+          this.fogSvg.appendChild(tile);
+        }
+      }
     }
   }
 }

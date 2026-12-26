@@ -51,6 +51,24 @@ const SANDWICH_MIN_K = [0, 2, 5, 9, 14, 20, 27, 35];
 const SANDWICH_MAX_K = [0, 8, 15, 21, 26, 30, 33, 35];
 const SANDWICH_MID_MASK9 = 0b011111110; // digits 2..8 in 0-based bitmask (bits 1..7, since bit d-1 = digit d)
 
+/** Entropic buckets: {1,2,3}, {4,5,6}, {7,8,9} */
+const ENTROPIC_MASKS = [
+  (1 << 1) | (1 << 2) | (1 << 3),
+  (1 << 4) | (1 << 5) | (1 << 6),
+  (1 << 7) | (1 << 8) | (1 << 9),
+] as const;
+
+function entropicBucket(d: number): number {
+  return d <= 3 ? 0 : d <= 6 ? 1 : 2;
+}
+
+/** Modular mod-3 buckets indexed by d % 3: 0->{3,6,9}, 1->{1,4,7}, 2->{2,5,8} */
+const MOD3_MASKS = [
+  (1 << 3) | (1 << 6) | (1 << 9),
+  (1 << 1) | (1 << 4) | (1 << 7),
+  (1 << 2) | (1 << 5) | (1 << 8),
+] as const;
+
 export function popcount(mask: number): number {
   return POPCOUNT[mask & 8191];
 }
@@ -216,6 +234,22 @@ export interface CompiledContext {
   quadOf: number[][];
   /** Little Killer diagonal clue indices containing each cell */
   littleKillerOf: number[][];
+  /** Dutch Whisper adjacent cells (|a - b| >= 4) */
+  dutchWhisperAdj: number[][];
+  /** Nabner line memberships per cell */
+  nabnerOf: number[][];
+  /** Pre-split contiguous box segments for each Region Sum Line */
+  regionSumSegs: number[][][];
+  /** Region Sum Line memberships per cell */
+  regionSumOf: Array<Array<{ lineIdx: number; segIdx: number }>>;
+  /** Between Line memberships per cell */
+  betweenOf: Array<Array<{ lineIdx: number; role: 'endA' | 'endB' | 'mid' }>>;
+  /** Lockout Line memberships per cell */
+  lockoutOf: Array<Array<{ lineIdx: number; role: 'endA' | 'endB' | 'mid' }>>;
+  /** Entropic 3-window peer cells (distance <= 2 along any Entropic line) */
+  entropicPeers: number[][];
+  /** Modular 3-window peer cells (distance <= 2 along any Modular line) */
+  modularPeers: number[][];
   constraints: PuzzleConstraints;
 }
 
@@ -483,6 +517,119 @@ export function compileContext(
       greaterAdj[gs.b].push({ other: gs.a, mustBeGreater: gs.rel === 'lt' });
     }
   }
+  if (constraints.fortressMask) {
+    const fm = constraints.fortressMask;
+    for (let i = 0; i < cellCount; i++) {
+      if (fm[i] !== 1) continue;
+      for (const nb of orthoAdj[i]) {
+        if (fm[nb] === 0) {
+          greaterAdj[i].push({ other: nb, mustBeGreater: true });
+          greaterAdj[nb].push({ other: i, mustBeGreater: false });
+        }
+      }
+    }
+  }
+
+  const dutchWhisperAdj: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.dutchWhispers) {
+    for (const path of constraints.dutchWhispers) {
+      for (let i = 0; i + 1 < path.length; i++) {
+        const a = path[i];
+        const b = path[i + 1];
+        if (!dutchWhisperAdj[a].includes(b)) dutchWhisperAdj[a].push(b);
+        if (!dutchWhisperAdj[b].includes(a)) dutchWhisperAdj[b].push(a);
+      }
+    }
+  }
+
+  const nabnerOf: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.nabners) {
+    constraints.nabners.forEach((line, idx) => {
+      for (const c of line) nabnerOf[c].push(idx);
+    });
+  }
+
+  const regionSumSegs: number[][][] = [];
+  const regionSumOf: Array<Array<{ lineIdx: number; segIdx: number }>> = Array.from(
+    { length: cellCount },
+    () => []
+  );
+  if (constraints.regionSumLines) {
+    constraints.regionSumLines.forEach((line, lineIdx) => {
+      const segs: number[][] = [];
+      for (let k = 0; k < line.length; k++) {
+        const cell = line[k];
+        const reg = regionOf[cell];
+        if (segs.length === 0 || regionOf[segs[segs.length - 1][0]] !== reg) {
+          segs.push([cell]);
+        } else {
+          segs[segs.length - 1].push(cell);
+        }
+      }
+      regionSumSegs.push(segs);
+      segs.forEach((seg, segIdx) => {
+        for (const c of seg) regionSumOf[c].push({ lineIdx, segIdx });
+      });
+    });
+  }
+
+  const betweenOf: Array<Array<{ lineIdx: number; role: 'endA' | 'endB' | 'mid' }>> = Array.from(
+    { length: cellCount },
+    () => []
+  );
+  if (constraints.betweenLines) {
+    constraints.betweenLines.forEach((line, lineIdx) => {
+      if (line.length < 3) return;
+      betweenOf[line[0]].push({ lineIdx, role: 'endA' });
+      betweenOf[line[line.length - 1]].push({ lineIdx, role: 'endB' });
+      for (let k = 1; k < line.length - 1; k++) {
+        betweenOf[line[k]].push({ lineIdx, role: 'mid' });
+      }
+    });
+  }
+
+  const lockoutOf: Array<Array<{ lineIdx: number; role: 'endA' | 'endB' | 'mid' }>> = Array.from(
+    { length: cellCount },
+    () => []
+  );
+  if (constraints.lockoutLines) {
+    constraints.lockoutLines.forEach((line, lineIdx) => {
+      if (line.length < 3) return;
+      lockoutOf[line[0]].push({ lineIdx, role: 'endA' });
+      lockoutOf[line[line.length - 1]].push({ lineIdx, role: 'endB' });
+      for (let k = 1; k < line.length - 1; k++) {
+        lockoutOf[line[k]].push({ lineIdx, role: 'mid' });
+      }
+    });
+  }
+
+  const entropicPeers: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.entropicLines) {
+    for (const line of constraints.entropicLines) {
+      for (let i = 0; i < line.length; i++) {
+        const a = line[i];
+        for (let d = 1; d <= 2 && i + d < line.length; d++) {
+          const b = line[i + d];
+          if (!entropicPeers[a].includes(b)) entropicPeers[a].push(b);
+          if (!entropicPeers[b].includes(a)) entropicPeers[b].push(a);
+        }
+      }
+    }
+  }
+
+  const modularPeers: number[][] = Array.from({ length: cellCount }, () => []);
+  if (constraints.modularLines) {
+    for (const line of constraints.modularLines) {
+      for (let i = 0; i < line.length; i++) {
+        const a = line[i];
+        for (let d = 1; d <= 2 && i + d < line.length; d++) {
+          const b = line[i + d];
+          if (!modularPeers[a].includes(b)) modularPeers[a].push(b);
+          if (!modularPeers[b].includes(a)) modularPeers[b].push(a);
+        }
+      }
+    }
+  }
 
   const isPurePeer =
     variant !== 'nonconsecutive' &&
@@ -492,11 +639,20 @@ export function compileContext(
     !constraints.thermos &&
     !constraints.arrows &&
     !constraints.greaterSigns &&
+    !constraints.fortressMask &&
     !constraints.skyscraper &&
     !constraints.sandwich &&
+    !constraints.xSums &&
     !constraints.whispers &&
+    !constraints.dutchWhispers &&
+    !constraints.nabners &&
     !constraints.renbans &&
     !constraints.palindromes &&
+    !constraints.regionSumLines &&
+    !constraints.betweenLines &&
+    !constraints.lockoutLines &&
+    !constraints.entropicLines &&
+    !constraints.modularLines &&
     !constraints.xvMarks &&
     !constraints.quadruples &&
     !constraints.littleKillers;
@@ -531,6 +687,14 @@ export function compileContext(
     xvAdj,
     quadOf,
     littleKillerOf,
+    dutchWhisperAdj,
+    nabnerOf,
+    regionSumSegs,
+    regionSumOf,
+    betweenOf,
+    lockoutOf,
+    entropicPeers,
+    modularPeers,
     constraints,
   };
 }
@@ -1232,6 +1396,316 @@ export function getLegalMask(ctx: CompiledContext, board: readonly number[], cel
     }
   }
 
+  // 17. Dutch Whispers (|a - b| >= 4 along orange line)
+  const dwAdj = ctx.dutchWhisperAdj[cell];
+  if (dwAdj.length > 0) {
+    for (let i = 0; i < dwAdj.length; i++) {
+      const ov = board[dwAdj[i]];
+      if (ov !== 0) {
+        let allowed = 0;
+        if (ov - 4 >= 1) allowed |= RANGE_MASK[1][ov - 4];
+        if (ov + 4 <= maxD) allowed |= RANGE_MASK[ov + 4][maxD];
+        mask &= allowed;
+        if (mask === 0) return 0;
+      }
+    }
+  }
+
+  // 18. Nabner lines (any two cells on line differ by >= 2)
+  const nabners = ctx.constraints.nabners;
+  const nabList = ctx.nabnerOf[cell];
+  if (nabners && nabList.length > 0) {
+    for (let i = 0; i < nabList.length; i++) {
+      const line = nabners[nabList[i]];
+      for (let j = 0; j < line.length; j++) {
+        const c2 = line[j];
+        if (c2 === cell) continue;
+        const ov = board[c2];
+        if (ov !== 0) {
+          mask &= ~(1 << ov);
+          if (ov > 1) mask &= ~(1 << (ov - 1));
+          if (ov < maxD) mask &= ~(1 << (ov + 1));
+          if (mask === 0) return 0;
+        }
+      }
+    }
+  }
+
+  // 19. Region Sum Lines (all box segments on line share identical sum)
+  const rsList = ctx.regionSumOf[cell];
+  if (rsList.length > 0) {
+    for (let i = 0; i < rsList.length; i++) {
+      const { lineIdx, segIdx } = rsList[i];
+      const segs = ctx.regionSumSegs[lineIdx];
+      let otherLo = 1;
+      let otherHi = 45;
+      for (let s = 0; s < segs.length; s++) {
+        if (s === segIdx) continue;
+        const seg = segs[s];
+        let sum = 0;
+        let empty = 0;
+        let avail9 = 0x1ff;
+        for (let k = 0; k < seg.length; k++) {
+          const v = board[seg[k]];
+          if (v !== 0) {
+            sum += v;
+            avail9 &= ~(1 << (v - 1));
+          } else {
+            empty++;
+          }
+        }
+        const sMin = sum + KILLER_MIN_SUM[avail9 * 10 + empty];
+        const sMax = sum + KILLER_MAX_SUM[avail9 * 10 + empty];
+        if (sMin > otherLo) otherLo = sMin;
+        if (sMax < otherHi) otherHi = sMax;
+      }
+      if (otherLo > otherHi) return 0;
+
+      const mySeg = segs[segIdx];
+      let mySum = 0;
+      let myOtherEmpty = 0;
+      let myAvail9 = 0x1ff;
+      for (let k = 0; k < mySeg.length; k++) {
+        const c2 = mySeg[k];
+        if (c2 === cell) continue;
+        const v = board[c2];
+        if (v !== 0) {
+          mySum += v;
+          myAvail9 &= ~(1 << (v - 1));
+        } else {
+          myOtherEmpty++;
+        }
+      }
+      let filtered = 0;
+      let m = mask;
+      while (m !== 0) {
+        const bit = m & -m;
+        m ^= bit;
+        const d = 31 - Math.clz32(bit);
+        const bit9 = 1 << (d - 1);
+        if ((myAvail9 & bit9) === 0) continue;
+        const remAvail = myAvail9 & ~bit9;
+        const segMin = mySum + d + KILLER_MIN_SUM[remAvail * 10 + myOtherEmpty];
+        const segMax = mySum + d + KILLER_MAX_SUM[remAvail * 10 + myOtherEmpty];
+        if (segMin <= otherHi && segMax >= otherLo) {
+          filtered |= bit;
+        }
+      }
+      mask = filtered;
+      if (mask === 0) return 0;
+    }
+  }
+
+  // 20. Between Lines (interior strictly between endpoints)
+  const btLines = ctx.constraints.betweenLines;
+  const btList = ctx.betweenOf[cell];
+  if (btLines && btList.length > 0) {
+    for (let i = 0; i < btList.length; i++) {
+      const { lineIdx, role } = btList[i];
+      const line = btLines[lineIdx];
+      const endA = line[0];
+      const endB = line[line.length - 1];
+      if (role === 'mid') {
+        mask &= RANGE_MASK[2][maxD - 1];
+        const va = board[endA];
+        const vb = board[endB];
+        if (va !== 0 && vb !== 0) {
+          const lo = Math.min(va, vb) + 1;
+          const hi = Math.max(va, vb) - 1;
+          if (lo > hi) return 0;
+          mask &= RANGE_MASK[lo][hi];
+        } else {
+          const ve = va !== 0 ? va : vb;
+          if (ve !== 0) {
+            mask &= ~(1 << ve);
+            if (ve === 2) mask &= RANGE_MASK[3][maxD - 1];
+            else if (ve === maxD - 1) mask &= RANGE_MASK[2][maxD - 2];
+          }
+        }
+      } else {
+        const otherEnd = role === 'endA' ? endB : endA;
+        const vo = board[otherEnd];
+        let minMid = 99;
+        let maxMid = 0;
+        for (let k = 1; k < line.length - 1; k++) {
+          const mv = board[line[k]];
+          if (mv !== 0) {
+            if (mv < minMid) minMid = mv;
+            if (mv > maxMid) maxMid = mv;
+          }
+        }
+        if (vo !== 0) {
+          if (maxMid > 0) {
+            if (vo < minMid) {
+              if (maxMid + 1 > maxD) return 0;
+              mask &= RANGE_MASK[maxMid + 1][maxD];
+            } else if (vo > maxMid) {
+              if (minMid - 1 < 1) return 0;
+              mask &= RANGE_MASK[1][minMid - 1];
+            } else {
+              return 0;
+            }
+          } else {
+            let allowed = 0;
+            if (vo - 2 >= 1) allowed |= RANGE_MASK[1][vo - 2];
+            if (vo + 2 <= maxD) allowed |= RANGE_MASK[vo + 2][maxD];
+            mask &= allowed;
+          }
+        } else if (maxMid > 0) {
+          let allowed = 0;
+          if (minMid - 1 >= 1) allowed |= RANGE_MASK[1][minMid - 1];
+          if (maxMid + 1 <= maxD) allowed |= RANGE_MASK[maxMid + 1][maxD];
+          mask &= allowed;
+        }
+      }
+      if (mask === 0) return 0;
+    }
+  }
+
+  // 21. Lockout Lines (endpoints differ by >= 4; interiors strictly outside [min, max])
+  const loLines = ctx.constraints.lockoutLines;
+  const loList = ctx.lockoutOf[cell];
+  if (loLines && loList.length > 0) {
+    for (let i = 0; i < loList.length; i++) {
+      const { lineIdx, role } = loList[i];
+      const line = loLines[lineIdx];
+      const endA = line[0];
+      const endB = line[line.length - 1];
+      if (role === 'mid') {
+        const va = board[endA];
+        const vb = board[endB];
+        if (va !== 0 && vb !== 0) {
+          const lo = Math.min(va, vb);
+          const hi = Math.max(va, vb);
+          let allowed = 0;
+          if (lo > 1) allowed |= RANGE_MASK[1][lo - 1];
+          if (hi < maxD) allowed |= RANGE_MASK[hi + 1][maxD];
+          mask &= allowed;
+        } else {
+          const ve = va !== 0 ? va : vb;
+          if (ve !== 0) mask &= ~(1 << ve);
+        }
+      } else {
+        const otherEnd = role === 'endA' ? endB : endA;
+        const vo = board[otherEnd];
+        const mids: number[] = [];
+        for (let k = 1; k < line.length - 1; k++) {
+          const mv = board[line[k]];
+          if (mv !== 0) mids.push(mv);
+        }
+        let filtered = 0;
+        let m = mask;
+        while (m !== 0) {
+          const bit = m & -m;
+          m ^= bit;
+          const d = 31 - Math.clz32(bit);
+          let ok = false;
+          if (vo !== 0) {
+            const lo = Math.min(d, vo);
+            const hi = Math.max(d, vo);
+            if (hi - lo >= 4 && (lo > 1 || hi < maxD)) {
+              ok = true;
+              for (let k = 0; k < mids.length; k++) {
+                if (mids[k] >= lo && mids[k] <= hi) {
+                  ok = false;
+                  break;
+                }
+              }
+            }
+          } else {
+            for (let vb = 1; vb <= maxD; vb++) {
+              const lo = Math.min(d, vb);
+              const hi = Math.max(d, vb);
+              if (hi - lo < 4 || (lo === 1 && hi === maxD)) continue;
+              let good = true;
+              for (let k = 0; k < mids.length; k++) {
+                if (mids[k] >= lo && mids[k] <= hi) {
+                  good = false;
+                  break;
+                }
+              }
+              if (good) {
+                ok = true;
+                break;
+              }
+            }
+          }
+          if (ok) filtered |= bit;
+        }
+        mask = filtered;
+      }
+      if (mask === 0) return 0;
+    }
+  }
+
+  // 22. Entropic Lines (every 3 consecutive cells have distinct {1-3}, {4-6}, {7-9} buckets)
+  const ePeers = ctx.entropicPeers[cell];
+  if (ePeers.length > 0) {
+    for (let i = 0; i < ePeers.length; i++) {
+      const ov = board[ePeers[i]];
+      if (ov !== 0) {
+        mask &= ~ENTROPIC_MASKS[entropicBucket(ov)];
+        if (mask === 0) return 0;
+      }
+    }
+  }
+
+  // 23. Modular Lines (every 3 consecutive cells have distinct mod-3 remainders)
+  const mPeers = ctx.modularPeers[cell];
+  if (mPeers.length > 0) {
+    for (let i = 0; i < mPeers.length; i++) {
+      const ov = board[mPeers[i]];
+      if (ov !== 0) {
+        mask &= ~MOD3_MASKS[ov % 3];
+        if (mask === 0) return 0;
+      }
+    }
+  }
+
+  // 24. X-Sums outer 4-edge clues
+  const xSums = ctx.constraints.xSums;
+  if (xSums) {
+    const r = Math.floor(cell / size);
+    const c = cell % size;
+    const cLeft = xSums.left[r] ?? 0;
+    const cRight = xSums.right[r] ?? 0;
+    const cTop = xSums.top[c] ?? 0;
+    const cBottom = xSums.bottom[c] ?? 0;
+    if (cLeft > 0 || cRight > 0 || cTop > 0 || cBottom > 0) {
+      const rowFwd = cLeft > 0 ? Array.from({ length: size }, (_, k) => board[r * size + k]) : null;
+      const rowRev = cRight > 0 ? Array.from({ length: size }, (_, k) => board[r * size + (size - 1 - k)]) : null;
+      const colFwd = cTop > 0 ? Array.from({ length: size }, (_, k) => board[k * size + c]) : null;
+      const colRev = cBottom > 0 ? Array.from({ length: size }, (_, k) => board[(size - 1 - k) * size + c]) : null;
+
+      let filtered = 0;
+      let m = mask;
+      while (m !== 0) {
+        const bit = m & -m;
+        m ^= bit;
+        const d = 31 - Math.clz32(bit);
+        let ok = true;
+        if (rowFwd) {
+          rowFwd[c] = d;
+          if (evaluateXSumLine(rowFwd, cLeft) === 'violated') ok = false;
+        }
+        if (ok && rowRev) {
+          rowRev[size - 1 - c] = d;
+          if (evaluateXSumLine(rowRev, cRight) === 'violated') ok = false;
+        }
+        if (ok && colFwd) {
+          colFwd[r] = d;
+          if (evaluateXSumLine(colFwd, cTop) === 'violated') ok = false;
+        }
+        if (ok && colRev) {
+          colRev[size - 1 - r] = d;
+          if (evaluateXSumLine(colRev, cBottom) === 'violated') ok = false;
+        }
+        if (ok) filtered |= bit;
+      }
+      mask = filtered;
+    }
+  }
+
   return mask;
 }
 
@@ -1784,6 +2258,228 @@ export function findRuleConflicts(ctx: CompiledContext, board: readonly number[]
     }
   }
 
+  // 17. Fortress violations (fortress cell must be strictly > orthogonal plain neighbor)
+  if (ctx.constraints.fortressMask) {
+    const fm = ctx.constraints.fortressMask;
+    for (let i = 0; i < ctx.cellCount; i++) {
+      if (fm[i] !== 1) continue;
+      const vf = board[i];
+      if (vf === 0) continue;
+      for (const nb of ctx.orthoAdj[i]) {
+        if (fm[nb] === 0 && board[nb] !== 0 && vf <= board[nb]) {
+          conflicts.add(i);
+          conflicts.add(nb);
+        }
+      }
+    }
+  }
+
+  // 18. Dutch Whispers violations (|a - b| >= 4)
+  if (ctx.constraints.dutchWhispers) {
+    for (const path of ctx.constraints.dutchWhispers) {
+      for (let i = 0; i + 1 < path.length; i++) {
+        const va = board[path[i]];
+        const vb = board[path[i + 1]];
+        if (va !== 0 && vb !== 0 && Math.abs(va - vb) < 4) {
+          conflicts.add(path[i]);
+          conflicts.add(path[i + 1]);
+        }
+      }
+    }
+  }
+
+  // 19. Nabner violations (any two cells on line differ by >= 2)
+  if (ctx.constraints.nabners) {
+    for (const line of ctx.constraints.nabners) {
+      for (let i = 0; i < line.length; i++) {
+        const va = board[line[i]];
+        if (va === 0) continue;
+        for (let j = i + 1; j < line.length; j++) {
+          const vb = board[line[j]];
+          if (vb !== 0 && Math.abs(va - vb) < 2) {
+            conflicts.add(line[i]);
+            conflicts.add(line[j]);
+          }
+        }
+      }
+    }
+  }
+
+  // 20. Region Sum Lines violations
+  if (ctx.regionSumSegs.length > 0) {
+    for (const segs of ctx.regionSumSegs) {
+      let loT = 1;
+      let hiT = 45;
+      for (const seg of segs) {
+        let sum = 0;
+        let empty = 0;
+        let avail9 = 0x1ff;
+        for (const c of seg) {
+          const v = board[c];
+          if (v !== 0) {
+            sum += v;
+            avail9 &= ~(1 << (v - 1));
+          } else {
+            empty++;
+          }
+        }
+        const sMin = sum + KILLER_MIN_SUM[avail9 * 10 + empty];
+        const sMax = sum + KILLER_MAX_SUM[avail9 * 10 + empty];
+        if (sMin > loT) loT = sMin;
+        if (sMax < hiT) hiT = sMax;
+      }
+      if (loT > hiT) {
+        for (const seg of segs) {
+          for (const c of seg) {
+            if (board[c] !== 0) conflicts.add(c);
+          }
+        }
+      }
+    }
+  }
+
+  // 21. Between Lines violations
+  if (ctx.constraints.betweenLines) {
+    for (const line of ctx.constraints.betweenLines) {
+      if (line.length < 3) continue;
+      const endA = line[0];
+      const endB = line[line.length - 1];
+      const va = board[endA];
+      const vb = board[endB];
+      for (let k = 1; k < line.length - 1; k++) {
+        const vm = board[line[k]];
+        if (vm === 1 || vm === maxD) conflicts.add(line[k]);
+      }
+      if (va !== 0 && vb !== 0) {
+        const lo = Math.min(va, vb);
+        const hi = Math.max(va, vb);
+        if (hi - lo < 2) {
+          conflicts.add(endA);
+          conflicts.add(endB);
+        }
+        for (let k = 1; k < line.length - 1; k++) {
+          const vm = board[line[k]];
+          if (vm !== 0 && (vm <= lo || vm >= hi)) {
+            conflicts.add(endA);
+            conflicts.add(endB);
+            conflicts.add(line[k]);
+          }
+        }
+      } else {
+        const veIdx = va !== 0 ? endA : vb !== 0 ? endB : -1;
+        if (veIdx >= 0) {
+          const ve = board[veIdx];
+          let minM = 99;
+          let maxM = 0;
+          for (let k = 1; k < line.length - 1; k++) {
+            const vm = board[line[k]];
+            if (vm !== 0) {
+              if (vm < minM) minM = vm;
+              if (vm > maxM) maxM = vm;
+            }
+          }
+          if (maxM > 0 && ve >= minM && ve <= maxM) {
+            conflicts.add(veIdx);
+            for (let k = 1; k < line.length - 1; k++) {
+              if (board[line[k]] !== 0) conflicts.add(line[k]);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 22. Lockout Lines violations
+  if (ctx.constraints.lockoutLines) {
+    for (const line of ctx.constraints.lockoutLines) {
+      if (line.length < 3) continue;
+      const endA = line[0];
+      const endB = line[line.length - 1];
+      const va = board[endA];
+      const vb = board[endB];
+      if (va !== 0 && vb !== 0) {
+        const lo = Math.min(va, vb);
+        const hi = Math.max(va, vb);
+        if (hi - lo < 4 || (lo === 1 && hi === maxD)) {
+          conflicts.add(endA);
+          conflicts.add(endB);
+        }
+        for (let k = 1; k < line.length - 1; k++) {
+          const vm = board[line[k]];
+          if (vm !== 0 && vm >= lo && vm <= hi) {
+            conflicts.add(endA);
+            conflicts.add(endB);
+            conflicts.add(line[k]);
+          }
+        }
+      } else {
+        const veIdx = va !== 0 ? endA : vb !== 0 ? endB : -1;
+        if (veIdx >= 0) {
+          const ve = board[veIdx];
+          for (let k = 1; k < line.length - 1; k++) {
+            if (board[line[k]] === ve) {
+              conflicts.add(veIdx);
+              conflicts.add(line[k]);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 23. Entropic Lines violations
+  if (ctx.constraints.entropicLines) {
+    for (const line of ctx.constraints.entropicLines) {
+      for (let i = 0; i < line.length; i++) {
+        const va = board[line[i]];
+        if (va === 0) continue;
+        for (let d = 1; d <= 2 && i + d < line.length; d++) {
+          const vb = board[line[i + d]];
+          if (vb !== 0 && entropicBucket(va) === entropicBucket(vb)) {
+            conflicts.add(line[i]);
+            conflicts.add(line[i + d]);
+          }
+        }
+      }
+    }
+  }
+
+  // 24. Modular Lines violations
+  if (ctx.constraints.modularLines) {
+    for (const line of ctx.constraints.modularLines) {
+      for (let i = 0; i < line.length; i++) {
+        const va = board[line[i]];
+        if (va === 0) continue;
+        for (let d = 1; d <= 2 && i + d < line.length; d++) {
+          const vb = board[line[i + d]];
+          if (vb !== 0 && va % 3 === vb % 3) {
+            conflicts.add(line[i]);
+            conflicts.add(line[i + d]);
+          }
+        }
+      }
+    }
+  }
+
+  // 25. X-Sums violations
+  if (ctx.constraints.xSums) {
+    const statuses = evaluateAllXSumClues(board, ctx.constraints.xSums, size);
+    for (let r = 0; r < size; r++) {
+      if (statuses.left[r] === 'violated' || statuses.right[r] === 'violated') {
+        for (let c = 0; c < size; c++) {
+          if (board[r * size + c] !== 0) conflicts.add(r * size + c);
+        }
+      }
+    }
+    for (let c = 0; c < size; c++) {
+      if (statuses.top[c] === 'violated' || statuses.bottom[c] === 'violated') {
+        for (let r = 0; r < size; r++) {
+          if (board[r * size + c] !== 0) conflicts.add(r * size + c);
+        }
+      }
+    }
+  }
+
   return conflicts;
 }
 
@@ -1915,12 +2611,125 @@ export function getRelatedHighlights(ctx: CompiledContext, cell: number): Relate
     for (const lkIdx of ctx.littleKillerOf[cell]) {
       for (const lc of ctx.constraints.littleKillers[lkIdx].cells) variantPeers.add(lc);
     }
-  } else if (ctx.variant === 'greater') {
+  } else if (ctx.variant === 'greater' || ctx.variant === 'fortress') {
     for (const edge of ctx.greaterAdj[cell]) variantPeers.add(edge.other);
+  } else if (ctx.variant === 'dutchwhisper' && ctx.constraints.dutchWhispers) {
+    for (const path of ctx.constraints.dutchWhispers) {
+      if (path.includes(cell)) for (const pc of path) variantPeers.add(pc);
+    }
+  } else if (ctx.variant === 'nabner' && ctx.constraints.nabners) {
+    for (const nIdx of ctx.nabnerOf[cell]) {
+      for (const nc of ctx.constraints.nabners[nIdx]) variantPeers.add(nc);
+    }
+  } else if (ctx.variant === 'regionsum' && ctx.constraints.regionSumLines) {
+    for (const { lineIdx } of ctx.regionSumOf[cell]) {
+      for (const rc of ctx.constraints.regionSumLines[lineIdx]) variantPeers.add(rc);
+    }
+  } else if (ctx.variant === 'between' && ctx.constraints.betweenLines) {
+    for (const { lineIdx } of ctx.betweenOf[cell]) {
+      for (const bc of ctx.constraints.betweenLines[lineIdx]) variantPeers.add(bc);
+    }
+  } else if (ctx.variant === 'lockout' && ctx.constraints.lockoutLines) {
+    for (const { lineIdx } of ctx.lockoutOf[cell]) {
+      for (const lc of ctx.constraints.lockoutLines[lineIdx]) variantPeers.add(lc);
+    }
+  } else if (ctx.variant === 'entropic') {
+    for (const ec of ctx.entropicPeers[cell]) variantPeers.add(ec);
+  } else if (ctx.variant === 'modular') {
+    for (const mc of ctx.modularPeers[cell]) variantPeers.add(mc);
   }
 
   variantPeers.delete(cell);
   return { standardPeers, variantPeers };
+}
+
+// ==================== X-SUMS EVALUATION ====================
+
+export function computeXSum(seq: readonly number[]): number {
+  const x = seq[0];
+  if (x < 1 || x > seq.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < x; i++) sum += seq[i];
+  return sum;
+}
+
+export function evaluateXSumLine(seq: readonly number[], clue: number): LineClueStatus {
+  if (clue <= 0) return 'neutral';
+  const n = seq.length;
+  const first = seq[0];
+
+  const checkForX = (x: number): 'satisfied' | 'possible' | 'impossible' => {
+    if (x < 1 || x > n) return 'impossible';
+    let sum = x;
+    let empty = 0;
+    let avail9 = 0x1ff & ~(1 << (x - 1));
+    for (let i = 1; i < x; i++) {
+      const v = seq[i];
+      if (v !== 0) {
+        if (v === x) return 'impossible';
+        const bit = 1 << (v - 1);
+        if ((avail9 & bit) === 0) return 'impossible';
+        avail9 &= ~bit;
+        sum += v;
+      } else {
+        empty++;
+      }
+    }
+    if (empty === 0) return sum === clue ? 'satisfied' : 'impossible';
+    const minAdd = KILLER_MIN_SUM[avail9 * 10 + empty];
+    const maxAdd = KILLER_MAX_SUM[avail9 * 10 + empty];
+    if (clue < sum + minAdd || clue > sum + maxAdd) return 'impossible';
+    return 'possible';
+  };
+
+  if (first !== 0) {
+    const res = checkForX(first);
+    if (res === 'satisfied') return 'satisfied';
+    if (res === 'impossible') return 'violated';
+    return 'neutral';
+  }
+
+  // First cell empty: check if ANY digit x not already present in seq[1..n-1] can work
+  let usedTail = 0;
+  for (let i = 1; i < n; i++) {
+    if (seq[i] !== 0) usedTail |= 1 << seq[i];
+  }
+  for (let x = 1; x <= n; x++) {
+    if (usedTail & (1 << x)) continue;
+    if (checkForX(x) !== 'impossible') return 'neutral';
+  }
+  return 'violated';
+}
+
+export function evaluateAllXSumClues(
+  board: readonly number[],
+  xSums: { top: number[]; bottom: number[]; left: number[]; right: number[] },
+  size: number
+): {
+  top: LineClueStatus[];
+  bottom: LineClueStatus[];
+  left: LineClueStatus[];
+  right: LineClueStatus[];
+} {
+  const top: LineClueStatus[] = new Array(size);
+  const bottom: LineClueStatus[] = new Array(size);
+  const left: LineClueStatus[] = new Array(size);
+  const right: LineClueStatus[] = new Array(size);
+  const buf = new Array<number>(size);
+
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) buf[c] = board[r * size + c];
+    left[r] = evaluateXSumLine(buf, xSums.left[r] ?? 0);
+    for (let c = 0; c < size; c++) buf[c] = board[r * size + (size - 1 - c)];
+    right[r] = evaluateXSumLine(buf, xSums.right[r] ?? 0);
+  }
+  for (let c = 0; c < size; c++) {
+    for (let r = 0; r < size; r++) buf[r] = board[r * size + c];
+    top[c] = evaluateXSumLine(buf, xSums.top[c] ?? 0);
+    for (let r = 0; r < size; r++) buf[r] = board[(size - 1 - r) * size + c];
+    bottom[c] = evaluateXSumLine(buf, xSums.bottom[c] ?? 0);
+  }
+  return { top, bottom, left, right };
 }
 
 /**

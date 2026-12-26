@@ -19,6 +19,7 @@ import type {
   ThemeId,
   ToolPanelId,
   ToolPresetMode,
+  VariantCategory,
   VariantId,
 } from '../core/types.ts';
 import {
@@ -274,6 +275,7 @@ export class OmniSudokuApp {
   private timerHandle: number | null = null;
 
   private variantMenuOpen = false;
+  private openVariantCats = new Set<VariantCategory>();
   private assistMenuOpen = false;
   private mobileHighlightMode = false;
   private lastTapCell = -1;
@@ -974,7 +976,13 @@ export class OmniSudokuApp {
     this.dropdownPanelEl.classList.toggle('open', next);
     this.dropdownTriggerEl.classList.toggle('open', next);
     this.dropdownTriggerEl.setAttribute('aria-expanded', String(next));
-    if (next) this.renderVariantDropdownPanel();
+    if (next) {
+      // Default: ONLY expand the category containing the currently active variant!
+      this.openVariantCats = new Set<VariantCategory>([
+        VARIANT_MAP[this.session.puzzle.variant].category,
+      ]);
+      this.renderVariantDropdownPanel();
+    }
   }
 
   private toggleAssistMenu(force?: boolean): void {
@@ -3066,6 +3074,10 @@ export class OmniSudokuApp {
     );
     const curDiff = this.session.puzzle.difficulty;
 
+    const activeCat = VARIANT_MAP[this.session.puzzle.variant].category;
+    if (this.openVariantCats.size === 0) this.openVariantCats.add(activeCat);
+    const allCatsOpen = VARIANT_CATEGORIES.every((c) => this.openVariantCats.has(c.id));
+
     this.dropdownPanelEl.innerHTML = `
       <button type="button" class="daily-card dropdown-daily${this.isDailyMode ? ' active' : ''}" id="dd-daily">
         <div class="daily-card-top">
@@ -3081,8 +3093,8 @@ export class OmniSudokuApp {
       </button>
 
       <div class="dd-section-label">
-        <span>选择数独变体（共 ${VARIANTS.length} 种，按棋盘与规则分类）</span>
-        <span class="rail-hint">圆点 = 有未完残局，切回秒续</span>
+        <span>选择数独变体（共 ${VARIANTS.length} 种）</span>
+        <button type="button" class="dd-toggle-all-btn" id="dd-toggle-all-cats">${allCatsOpen ? '折叠其余' : '展开全部'}</button>
       </div>
       <div class="dd-categories" id="dd-categories"></div>
 
@@ -3098,31 +3110,70 @@ export class OmniSudokuApp {
       this.startOrResumeDaily();
     });
 
+    this.dropdownPanelEl.querySelector('#dd-toggle-all-cats')?.addEventListener('click', () => {
+      if (allCatsOpen) {
+        this.openVariantCats = new Set<VariantCategory>([activeCat]);
+      } else {
+        this.openVariantCats = new Set<VariantCategory>(VARIANT_CATEGORIES.map((c) => c.id));
+      }
+      soundEngine.tap();
+      this.renderVariantDropdownPanel();
+    });
+
     const catHost = this.dropdownPanelEl.querySelector('#dd-categories')!;
     for (const cat of VARIANT_CATEGORIES) {
       const groupVars = VARIANTS.filter((v) => v.category === cat.id);
-      const sec = document.createElement('div');
-      sec.className = 'dd-cat-group';
-      sec.innerHTML = `<div class="dd-cat-title">${cat.title}</div><div class="dd-variant-grid"></div>`;
-      const grid = sec.querySelector('.dd-variant-grid')!;
-      for (const v of groupVars) {
-        const active = !this.isDailyMode && this.session.puzzle.variant === v.id;
+      const isOpen = this.openVariantCats.has(cat.id);
+      const containsActive = !this.isDailyMode && activeCat === cat.id;
+      const hasAnySaved = groupVars.some((v) => {
         const saved = this.store.sessions[v.id];
-        const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
+        return Boolean(saved && !saved.completed && hasSessionProgress(saved));
+      });
 
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `variant-chip${active ? ' active' : ''}`;
-        btn.innerHTML = `
-          <span class="vc-icon">${v.accentIcon}</span>
-          <div class="vc-info">
-            <span class="vc-name">${v.name}</span>
-            <span class="vc-tag">${v.tag}</span>
-          </div>
-          ${hasSaved ? '<span class="vc-dot" aria-label="有未完残局"></span>' : ''}
-        `;
-        btn.addEventListener('click', () => this.switchVariant(v.id));
-        grid.appendChild(btn);
+      const sec = document.createElement('div');
+      sec.className = `dd-cat-group${isOpen ? ' is-open' : ' is-collapsed'}`;
+      sec.innerHTML = `
+        <button type="button" class="dd-cat-header${containsActive ? ' has-active' : ''}" aria-expanded="${isOpen}">
+          <span class="dd-cat-left">
+            <span class="dd-cat-title">${cat.title}</span>
+            <span class="dd-cat-count">${groupVars.length}</span>
+            ${containsActive ? '<span class="dd-cat-cur">当前</span>' : ''}
+            ${hasAnySaved ? '<span class="dd-cat-dot" aria-label="含未完残局"></span>' : ''}
+          </span>
+          <span class="dd-cat-caret">${isOpen ? '▾' : '▸'}</span>
+        </button>
+      `;
+
+      sec.querySelector('.dd-cat-header')?.addEventListener('click', () => {
+        if (this.openVariantCats.has(cat.id)) this.openVariantCats.delete(cat.id);
+        else this.openVariantCats.add(cat.id);
+        soundEngine.tap();
+        this.renderVariantDropdownPanel();
+      });
+
+      if (isOpen) {
+        const grid = document.createElement('div');
+        grid.className = 'dd-variant-grid';
+        for (const v of groupVars) {
+          const active = !this.isDailyMode && this.session.puzzle.variant === v.id;
+          const saved = this.store.sessions[v.id];
+          const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `variant-chip${active ? ' active' : ''}`;
+          btn.innerHTML = `
+            <span class="vc-icon">${v.accentIcon}</span>
+            <div class="vc-info">
+              <span class="vc-name">${v.name}</span>
+              <span class="vc-tag">${v.tag}</span>
+            </div>
+            ${hasSaved ? '<span class="vc-dot" aria-label="有未完残局"></span>' : ''}
+          `;
+          btn.addEventListener('click', () => this.switchVariant(v.id));
+          grid.appendChild(btn);
+        }
+        sec.appendChild(grid);
       }
       catHost.appendChild(sec);
     }
@@ -4493,8 +4544,11 @@ export class OmniSudokuApp {
 
     let selectedVariant = this.session.puzzle.variant;
     let selectedDiff = this.session.puzzle.difficulty;
+    const activeCat = VARIANT_MAP[selectedVariant].category;
+    const drawerOpenCats = new Set<VariantCategory>([activeCat]);
 
     const renderDrawer = (): void => {
+      const allOpen = VARIANT_CATEGORIES.every((c) => drawerOpenCats.has(c.id));
       body.innerHTML = `
         <button type="button" class="daily-card drawer-daily${this.isDailyMode ? ' active' : ''}" id="dr-daily">
           <div class="daily-card-top">
@@ -4507,7 +4561,10 @@ export class OmniSudokuApp {
           </div>
         </button>
 
-        <div class="drawer-label">选择变体（共 ${VARIANTS.length} 种，圆点 = 有未完残局）</div>
+        <div class="dd-section-label">
+          <span class="drawer-label">选择变体（共 ${VARIANTS.length} 种）</span>
+          <button type="button" class="dd-toggle-all-btn" id="dr-toggle-all-cats">${allOpen ? '折叠其余' : '展开全部'}</button>
+        </div>
         <div class="drawer-categories" id="dr-variants"></div>
 
         <div class="drawer-label">选择难度并开新局（当前：${safeDiffName(selectedDiff)}级）</div>
@@ -4524,29 +4581,65 @@ export class OmniSudokuApp {
         this.startOrResumeDaily();
       });
 
+      body.querySelector('#dr-toggle-all-cats')?.addEventListener('click', () => {
+        drawerOpenCats.clear();
+        if (allOpen) drawerOpenCats.add(activeCat);
+        else for (const c of VARIANT_CATEGORIES) drawerOpenCats.add(c.id);
+        soundEngine.tap();
+        renderDrawer();
+      });
+
       const vCatHost = body.querySelector('#dr-variants')!;
       for (const cat of VARIANT_CATEGORIES) {
         const groupVars = VARIANTS.filter((v) => v.category === cat.id);
-        const sec = document.createElement('div');
-        sec.className = 'dd-cat-group';
-        sec.innerHTML = `<div class="dd-cat-title">${cat.title}</div><div class="drawer-variant-grid"></div>`;
-        const vGrid = sec.querySelector('.drawer-variant-grid')!;
-        for (const v of groupVars) {
+        const isOpen = drawerOpenCats.has(cat.id);
+        const containsActive = !this.isDailyMode && activeCat === cat.id;
+        const hasAnySaved = groupVars.some((v) => {
           const saved = this.store.sessions[v.id];
-          const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `variant-chip${selectedVariant === v.id && !this.isDailyMode ? ' active' : ''}`;
-          btn.innerHTML = `
-            <span class="vc-icon">${v.accentIcon}</span>
-            <span class="vc-name">${v.shortName}</span>
-            ${hasSaved ? '<span class="vc-dot"></span>' : ''}
-          `;
-          btn.addEventListener('click', () => {
-            close();
-            this.switchVariant(v.id);
-          });
-          vGrid.appendChild(btn);
+          return Boolean(saved && !saved.completed && hasSessionProgress(saved));
+        });
+
+        const sec = document.createElement('div');
+        sec.className = `dd-cat-group${isOpen ? ' is-open' : ' is-collapsed'}`;
+        sec.innerHTML = `
+          <button type="button" class="dd-cat-header${containsActive ? ' has-active' : ''}" aria-expanded="${isOpen}">
+            <span class="dd-cat-left">
+              <span class="dd-cat-title">${cat.title}</span>
+              <span class="dd-cat-count">${groupVars.length}</span>
+              ${containsActive ? '<span class="dd-cat-cur">当前</span>' : ''}
+              ${hasAnySaved ? '<span class="dd-cat-dot" aria-label="含未完残局"></span>' : ''}
+            </span>
+            <span class="dd-cat-caret">${isOpen ? '▾' : '▸'}</span>
+          </button>
+        `;
+        sec.querySelector('.dd-cat-header')?.addEventListener('click', () => {
+          if (drawerOpenCats.has(cat.id)) drawerOpenCats.delete(cat.id);
+          else drawerOpenCats.add(cat.id);
+          soundEngine.tap();
+          renderDrawer();
+        });
+
+        if (isOpen) {
+          const vGrid = document.createElement('div');
+          vGrid.className = 'drawer-variant-grid';
+          for (const v of groupVars) {
+            const saved = this.store.sessions[v.id];
+            const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `variant-chip${selectedVariant === v.id && !this.isDailyMode ? ' active' : ''}`;
+            btn.innerHTML = `
+              <span class="vc-icon">${v.accentIcon}</span>
+              <span class="vc-name">${v.shortName}</span>
+              ${hasSaved ? '<span class="vc-dot"></span>' : ''}
+            `;
+            btn.addEventListener('click', () => {
+              close();
+              this.switchVariant(v.id);
+            });
+            vGrid.appendChild(btn);
+          }
+          sec.appendChild(vGrid);
         }
         vCatHost.appendChild(sec);
       }

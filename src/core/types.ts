@@ -15,9 +15,16 @@ export type VariantId =
   | 'antiknight'
   | 'antiking'
   | 'nonconsecutive'
+  | 'fortress'
   | 'whisper'
+  | 'dutchwhisper'
+  | 'nabner'
   | 'renban'
   | 'palindrome'
+  | 'between'
+  | 'lockout'
+  | 'entropic'
+  | 'modular'
   | 'thermo'
   | 'arrow'
   | 'kropki'
@@ -26,10 +33,12 @@ export type VariantId =
   | 'greater'
   | 'killer'
   | 'littlekiller'
+  | 'regionsum'
   | 'xv'
   | 'quadruple'
   | 'skyscraper'
-  | 'sandwich';
+  | 'sandwich'
+  | 'xsum';
 
 export type VariantCategory = 'classic' | 'composite' | 'region' | 'lines' | 'math';
 
@@ -216,6 +225,24 @@ export interface PuzzleConstraints {
   quadruples?: QuadrupleClue[];
   /** Little Killer outer diagonal sum clues */
   littleKillers?: LittleKillerClue[];
+  /** Dutch Whispers: ordered paths where adjacent cells differ by >= 4 */
+  dutchWhispers?: number[][];
+  /** Nabner lines: ordered paths where ANY two cells on the line differ by >= 2 */
+  nabners?: number[][];
+  /** Region Sum Lines: ordered paths whose sum within each visited 3x3 box is equal */
+  regionSumLines?: number[][];
+  /** Between Lines: interior cells strictly between endpoints (line[0] and line[len-1]) */
+  betweenLines?: number[][];
+  /** Lockout Lines: endpoints differ by >= 4 and interior cells lie strictly outside endpoints */
+  lockoutLines?: number[][];
+  /** Entropic Lines: every 3 consecutive cells contain one low {1,2,3}, mid {4,5,6}, high {7,8,9} */
+  entropicLines?: number[][];
+  /** Modular Lines: every 3 consecutive cells have distinct remainders mod 3 */
+  modularLines?: number[][];
+  /** X-Sums outer 4-edge clues (sum of first X cells where X is the edge cell) */
+  xSums?: SkyscraperClues;
+  /** Fortress cells mask (1 = shaded fortress cell > orthogonal plain neighbors, 0 = plain) */
+  fortressMask?: number[];
 }
 
 export interface PuzzleData {

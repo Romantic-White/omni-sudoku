@@ -5,10 +5,15 @@ import { generatePuzzle } from '../src/core/generator.ts';
 import {
   compileContext,
   computeFogRevealed,
+  computeSandwichSum,
+  computeXSum,
   countSolutions,
+  countVisibleSkyscrapers,
+  findRuleConflicts,
   getLegalMask,
   validateCompletedBoard,
 } from '../src/core/solver.ts';
+import type { PuzzleData } from '../src/core/types.ts';
 import { findTeachingHint } from '../src/core/hintEngine.ts';
 import { getKillerCombinations } from '../src/core/killerCombos.ts';
 import {
@@ -40,7 +45,328 @@ function assert(cond: boolean, msg: string): void {
 }
 
 console.log(`=== 1. ${VARIANTS.length} Variants x 4 Difficulties (${VARIANTS.length * 4} Combinations) Verification ===`);
-assert(VARIANTS.length === 31, `Expected 31 total variants, got ${VARIANTS.length}`);
+assert(VARIANTS.length === 40, `Expected 40 total variants, got ${VARIANTS.length}`);
+
+/**
+ * Independent ground-truth mathematical verifier (zero reliance on solver.ts conflict rules!)
+ */
+function independentVerifySolution(p: PuzzleData): string | null {
+  const n = p.size;
+  const maxD = p.maxDigit ?? n;
+  const sol = p.solution;
+  const c = p.constraints;
+
+  // 1. Check basic range & void cells
+  for (let i = 0; i < n * n; i++) {
+    if (p.activeCells && !p.activeCells[i]) {
+      if (sol[i] !== 0) return `void cell ${i} non-zero`;
+      continue;
+    }
+    if (sol[i] < 1 || sol[i] > maxD) return `cell ${i} out of range: ${sol[i]}`;
+  }
+
+  const checkDistinct = (cells: number[], label: string): string | null => {
+    const seen = new Set<number>();
+    for (const idx of cells) {
+      const v = sol[idx];
+      if (seen.has(v)) return `${label} duplicate ${v}`;
+      seen.add(v);
+    }
+    return seen.size === maxD ? null : `${label} size ${seen.size} != ${maxD}`;
+  };
+
+  // 2. Rows, cols, boxes / jigsaw / subgrids
+  if (p.subgrids && p.subgrids.length > 0) {
+    for (let s = 0; s < p.subgrids.length; s++) {
+      const { r0, c0 } = p.subgrids[s];
+      for (let dr = 0; dr < 9; dr++) {
+        const err = checkDistinct(Array.from({ length: 9 }, (_, dc) => (r0 + dr) * n + (c0 + dc)), `sg${s}.r${dr}`);
+        if (err) return err;
+      }
+      for (let dc = 0; dc < 9; dc++) {
+        const err = checkDistinct(Array.from({ length: 9 }, (_, dr) => (r0 + dr) * n + (c0 + dc)), `sg${s}.c${dc}`);
+        if (err) return err;
+      }
+      for (let br = 0; br < 9; br += 3) {
+        for (let bc = 0; bc < 9; bc += 3) {
+          const box: number[] = [];
+          for (let dr = 0; dr < 3; dr++) for (let dc = 0; dc < 3; dc++) box.push((r0 + br + dr) * n + (c0 + bc + dc));
+          const err = checkDistinct(box, `sg${s}.box`);
+          if (err) return err;
+        }
+      }
+    }
+  } else {
+    for (let r = 0; r < n; r++) {
+      const err = checkDistinct(Array.from({ length: n }, (_, col) => r * n + col), `row${r}`);
+      if (err) return err;
+    }
+    for (let col = 0; col < n; col++) {
+      const err = checkDistinct(Array.from({ length: n }, (_, r) => r * n + col), `col${col}`);
+      if (err) return err;
+    }
+    if (p.variant === 'jigsaw' && c.jigsawRegions) {
+      const regs: number[][] = Array.from({ length: 9 }, () => []);
+      for (let i = 0; i < 81; i++) regs[c.jigsawRegions[i]].push(i);
+      for (let r = 0; r < 9; r++) {
+        const err = checkDistinct(regs[r], `jigsaw${r}`);
+        if (err) return err;
+      }
+    } else {
+      for (let br = 0; br < n; br += p.boxRows) {
+        for (let bc = 0; bc < n; bc += p.boxCols) {
+          const box: number[] = [];
+          for (let dr = 0; dr < p.boxRows; dr++) for (let dc = 0; dc < p.boxCols; dc++) box.push((br + dr) * n + (bc + dc));
+          const err = checkDistinct(box, `box(${br},${bc})`);
+          if (err) return err;
+        }
+      }
+    }
+  }
+
+  // 3. Variant-specific independent math checks
+  if (p.variant === 'diagonal') {
+    const e1 = checkDistinct(Array.from({ length: 9 }, (_, k) => k * 9 + k), 'diag1');
+    const e2 = checkDistinct(Array.from({ length: 9 }, (_, k) => k * 9 + (8 - k)), 'diag2');
+    if (e1 || e2) return e1 || e2;
+  }
+  if (p.variant === 'windoku') {
+    for (const [r0, c0] of [[1, 1], [1, 5], [5, 1], [5, 5]]) {
+      const w: number[] = [];
+      for (let dr = 0; dr < 3; dr++) for (let dc = 0; dc < 3; dc++) w.push((r0 + dr) * 9 + (c0 + dc));
+      const err = checkDistinct(w, `win(${r0},${c0})`);
+      if (err) return err;
+    }
+  }
+  if (p.variant === 'disjoint') {
+    for (let gr = 0; gr < 3; gr++) {
+      for (let gc = 0; gc < 3; gc++) {
+        const grp: number[] = [];
+        for (let br = 0; br < 3; br++) for (let bc = 0; bc < 3; bc++) grp.push((br * 3 + gr) * 9 + (bc * 3 + gc));
+        const err = checkDistinct(grp, `disjoint(${gr},${gc})`);
+        if (err) return err;
+      }
+    }
+  }
+  if (p.variant === 'antiknight') {
+    const jumps = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
+    for (let r = 0; r < 9; r++) for (let col = 0; col < 9; col++) {
+      for (const [dr, dc] of jumps) {
+        const nr = r + dr, nc = col + dc;
+        if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9 && sol[r * 9 + col] === sol[nr * 9 + nc]) return 'antiknight violation';
+      }
+    }
+  }
+  if (p.variant === 'antiking') {
+    for (let r = 0; r < 9; r++) for (let col = 0; col < 9; col++) {
+      for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+        const nr = r + dr, nc = col + dc;
+        if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9 && sol[r * 9 + col] === sol[nr * 9 + nc]) return 'antiking violation';
+      }
+    }
+  }
+  if (p.variant === 'nonconsecutive') {
+    for (let r = 0; r < 9; r++) for (let col = 0; col < 9; col++) {
+      if (col + 1 < 9 && Math.abs(sol[r * 9 + col] - sol[r * 9 + col + 1]) === 1) return 'nonconsecutive h';
+      if (r + 1 < 9 && Math.abs(sol[r * 9 + col] - sol[(r + 1) * 9 + col]) === 1) return 'nonconsecutive v';
+    }
+  }
+  if (c.fortressMask) {
+    for (let r = 0; r < 9; r++) for (let col = 0; col < 9; col++) {
+      const i = r * 9 + col;
+      if (c.fortressMask[i] !== 1) continue;
+      for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const nr = r + dr, nc = col + dc;
+        if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9) {
+          const j = nr * 9 + nc;
+          if (c.fortressMask[j] === 0 && sol[i] <= sol[j]) return `fortress ${i} <= ${j}`;
+        }
+      }
+    }
+  }
+  if (c.whispers) {
+    for (const line of c.whispers) {
+      for (let i = 0; i < line.length; i++) {
+        if (sol[line[i]] === 5) return 'whisper contains 5';
+        if (i + 1 < line.length && Math.abs(sol[line[i]] - sol[line[i + 1]]) < 5) return 'whisper diff < 5';
+      }
+    }
+  }
+  if (c.dutchWhispers) {
+    for (const line of c.dutchWhispers) {
+      for (let i = 0; i + 1 < line.length; i++) {
+        if (Math.abs(sol[line[i]] - sol[line[i + 1]]) < 4) return 'dutchwhisper diff < 4';
+      }
+    }
+  }
+  if (c.nabners) {
+    for (const line of c.nabners) {
+      for (let i = 0; i < line.length; i++) {
+        for (let j = i + 1; j < line.length; j++) {
+          if (Math.abs(sol[line[i]] - sol[line[j]]) < 2) return 'nabner pair diff < 2';
+        }
+      }
+    }
+  }
+  if (c.renbans) {
+    for (const line of c.renbans) {
+      const vals = line.map((idx) => sol[idx]).sort((a, b) => a - b);
+      for (let i = 1; i < vals.length; i++) if (vals[i] !== vals[i - 1] + 1) return 'renban non-contiguous';
+    }
+  }
+  if (c.palindromes) {
+    for (const line of c.palindromes) {
+      for (let i = 0; i < Math.floor(line.length / 2); i++) {
+        if (sol[line[i]] !== sol[line[line.length - 1 - i]]) return 'palindrome mismatch';
+      }
+    }
+  }
+  if (c.regionSumLines) {
+    const boxOf = (idx: number) => Math.floor(Math.floor(idx / 9) / 3) * 3 + Math.floor((idx % 9) / 3);
+    for (const line of c.regionSumLines) {
+      const segSums: number[] = [];
+      let curBox = -1;
+      let curSum = 0;
+      for (const idx of line) {
+        const b = boxOf(idx);
+        if (b !== curBox) {
+          if (curBox >= 0) segSums.push(curSum);
+          curBox = b;
+          curSum = sol[idx];
+        } else {
+          curSum += sol[idx];
+        }
+      }
+      if (curBox >= 0) segSums.push(curSum);
+      if (segSums.length < 2) return 'regionsum < 2 segments';
+      for (let i = 1; i < segSums.length; i++) if (segSums[i] !== segSums[0]) return 'regionsum mismatch';
+    }
+  }
+  if (c.betweenLines) {
+    for (const line of c.betweenLines) {
+      const lo = Math.min(sol[line[0]], sol[line[line.length - 1]]);
+      const hi = Math.max(sol[line[0]], sol[line[line.length - 1]]);
+      for (let k = 1; k < line.length - 1; k++) {
+        if (sol[line[k]] <= lo || sol[line[k]] >= hi) return 'between interior violation';
+      }
+    }
+  }
+  if (c.lockoutLines) {
+    for (const line of c.lockoutLines) {
+      const lo = Math.min(sol[line[0]], sol[line[line.length - 1]]);
+      const hi = Math.max(sol[line[0]], sol[line[line.length - 1]]);
+      if (hi - lo < 4) return 'lockout endpoint diff < 4';
+      for (let k = 1; k < line.length - 1; k++) {
+        if (sol[line[k]] >= lo && sol[line[k]] <= hi) return 'lockout interior inside forbidden interval';
+      }
+    }
+  }
+  if (c.entropicLines) {
+    const bkt = (d: number) => (d <= 3 ? 0 : d <= 6 ? 1 : 2);
+    for (const line of c.entropicLines) {
+      for (let i = 0; i + 2 < line.length; i++) {
+        const s = new Set([bkt(sol[line[i]]), bkt(sol[line[i + 1]]), bkt(sol[line[i + 2]])]);
+        if (s.size !== 3) return 'entropic triple violation';
+      }
+    }
+  }
+  if (c.modularLines) {
+    for (const line of c.modularLines) {
+      for (let i = 0; i + 2 < line.length; i++) {
+        const s = new Set([sol[line[i]] % 3, sol[line[i + 1]] % 3, sol[line[i + 2]] % 3]);
+        if (s.size !== 3) return 'modular triple violation';
+      }
+    }
+  }
+  if (c.thermos) {
+    for (const t of c.thermos) {
+      for (let i = 0; i + 1 < t.length; i++) if (sol[t[i]] >= sol[t[i + 1]]) return 'thermo not increasing';
+    }
+  }
+  if (c.arrows) {
+    for (const a of c.arrows) {
+      const sum = a.stem.reduce((acc, idx) => acc + sol[idx], 0);
+      if (sum !== sol[a.bulb]) return 'arrow sum mismatch';
+    }
+  }
+  if (c.kropkiDots) {
+    for (const dot of c.kropkiDots) {
+      const a = sol[dot.a], b = sol[dot.b];
+      if (dot.kind === 'white' && Math.abs(a - b) !== 1) return 'kropki white violation';
+      if (dot.kind === 'black' && a !== 2 * b && b !== 2 * a) return 'kropki black violation';
+    }
+  }
+  if (c.oddEven) {
+    for (let i = 0; i < 81; i++) {
+      if (c.oddEven[i] === 1 && sol[i] % 2 === 0) return 'odd violation';
+      if (c.oddEven[i] === 2 && sol[i] % 2 === 1) return 'even violation';
+    }
+  }
+  if (c.greaterSigns) {
+    for (const g of c.greaterSigns) {
+      if (g.rel === 'gt' && sol[g.a] <= sol[g.b]) return 'greater gt violation';
+      if (g.rel === 'lt' && sol[g.a] >= sol[g.b]) return 'greater lt violation';
+    }
+  }
+  if (c.killerCages) {
+    for (const cg of c.killerCages) {
+      const seen = new Set<number>();
+      let s = 0;
+      for (const idx of cg.cells) {
+        if (seen.has(sol[idx])) return 'killer cage repeat';
+        seen.add(sol[idx]);
+        s += sol[idx];
+      }
+      if (s !== cg.sum) return 'killer cage sum mismatch';
+    }
+  }
+  if (c.littleKillers) {
+    for (const lk of c.littleKillers) {
+      const s = lk.cells.reduce((acc, idx) => acc + sol[idx], 0);
+      if (s !== lk.sum) return 'littlekiller sum mismatch';
+    }
+  }
+  if (c.xvMarks) {
+    for (const xv of c.xvMarks) {
+      const t = xv.kind === 'V' ? 5 : 10;
+      if (sol[xv.a] + sol[xv.b] !== t) return 'xv sum mismatch';
+    }
+  }
+  if (c.quadruples) {
+    for (const q of c.quadruples) {
+      const qVals = [sol[q.r * 9 + q.c], sol[q.r * 9 + q.c + 1], sol[(q.r + 1) * 9 + q.c], sol[(q.r + 1) * 9 + q.c + 1]];
+      const rem = qVals.slice();
+      for (const d of q.digits) {
+        const pos = rem.indexOf(d);
+        if (pos < 0) return 'quadruple missing digit';
+        rem.splice(pos, 1);
+      }
+    }
+  }
+  if (c.skyscraper) {
+    for (let i = 0; i < 9; i++) {
+      if (c.skyscraper.left[i] > 0 && countVisibleSkyscrapers(Array.from({ length: 9 }, (_, k) => sol[i * 9 + k])) !== c.skyscraper.left[i]) return 'sky left';
+      if (c.skyscraper.right[i] > 0 && countVisibleSkyscrapers(Array.from({ length: 9 }, (_, k) => sol[i * 9 + (8 - k)])) !== c.skyscraper.right[i]) return 'sky right';
+      if (c.skyscraper.top[i] > 0 && countVisibleSkyscrapers(Array.from({ length: 9 }, (_, k) => sol[k * 9 + i])) !== c.skyscraper.top[i]) return 'sky top';
+      if (c.skyscraper.bottom[i] > 0 && countVisibleSkyscrapers(Array.from({ length: 9 }, (_, k) => sol[(8 - k) * 9 + i])) !== c.skyscraper.bottom[i]) return 'sky bottom';
+    }
+  }
+  if (c.sandwich) {
+    for (let i = 0; i < 9; i++) {
+      if (c.sandwich.left[i] >= 0 && computeSandwichSum(Array.from({ length: 9 }, (_, k) => sol[i * 9 + k])) !== c.sandwich.left[i]) return 'sandwich left';
+      if (c.sandwich.top[i] >= 0 && computeSandwichSum(Array.from({ length: 9 }, (_, k) => sol[k * 9 + i])) !== c.sandwich.top[i]) return 'sandwich top';
+    }
+  }
+  if (c.xSums) {
+    for (let i = 0; i < 9; i++) {
+      if (c.xSums.left[i] > 0 && computeXSum(Array.from({ length: 9 }, (_, k) => sol[i * 9 + k])) !== c.xSums.left[i]) return 'xsum left';
+      if (c.xSums.right[i] > 0 && computeXSum(Array.from({ length: 9 }, (_, k) => sol[i * 9 + (8 - k)])) !== c.xSums.right[i]) return 'xsum right';
+      if (c.xSums.top[i] > 0 && computeXSum(Array.from({ length: 9 }, (_, k) => sol[k * 9 + i])) !== c.xSums.top[i]) return 'xsum top';
+      if (c.xSums.bottom[i] > 0 && computeXSum(Array.from({ length: 9 }, (_, k) => sol[(8 - k) * 9 + i])) !== c.xSums.bottom[i]) return 'xsum bottom';
+    }
+  }
+  return null;
+}
 
 let maxGenMs = 0;
 let totalGenMs = 0;
@@ -60,9 +386,11 @@ for (const v of VARIANTS) {
     // 1. Speed check (< 150ms)
     assert(dt < 150, `${tag}: generation took ${dt.toFixed(1)}ms (>= 150ms)`);
 
-    // 2. Solution validity
+    // 2. Solution validity (both solver validator AND independent ground-truth math verifier!)
     const validSol = validateCompletedBoard(puzzle.solution, puzzle.variant, puzzle.size, puzzle.constraints);
     assert(validSol.valid, `${tag}: solution invalid (${validSol.reason ?? ''})`);
+    const indepErr = independentVerifySolution(puzzle);
+    assert(indepErr === null, `${tag}: independent math check failed: ${indepErr}`);
 
     // 3. Givens subset of solution (skipping void cells)
     let givenCount = 0;
@@ -103,6 +431,27 @@ for (const v of VARIANTS) {
       assert(puzzle.size === 21 && activeCount === 369 && (puzzle.subgrids?.length ?? 0) === 5, `${tag}: samurai expected 369 active cells, got ${activeCount}`);
     } else if (v.id === 'whisper') {
       assert((puzzle.constraints.whispers?.length ?? 0) >= 3, `${tag}: too few whisper lines`);
+    } else if (v.id === 'dutchwhisper') {
+      assert((puzzle.constraints.dutchWhispers?.length ?? 0) >= 3, `${tag}: too few dutch whisper lines`);
+    } else if (v.id === 'nabner') {
+      assert((puzzle.constraints.nabners?.length ?? 0) >= 3, `${tag}: too few nabner lines`);
+    } else if (v.id === 'regionsum') {
+      assert((puzzle.constraints.regionSumLines?.length ?? 0) >= 3, `${tag}: too few region sum lines`);
+    } else if (v.id === 'between') {
+      assert((puzzle.constraints.betweenLines?.length ?? 0) >= 3, `${tag}: too few between lines`);
+    } else if (v.id === 'lockout') {
+      assert((puzzle.constraints.lockoutLines?.length ?? 0) >= 3, `${tag}: too few lockout lines`);
+    } else if (v.id === 'entropic') {
+      assert((puzzle.constraints.entropicLines?.length ?? 0) >= 3, `${tag}: too few entropic lines`);
+    } else if (v.id === 'modular') {
+      assert((puzzle.constraints.modularLines?.length ?? 0) >= 3, `${tag}: too few modular lines`);
+    } else if (v.id === 'xsum') {
+      const xs = puzzle.constraints.xSums;
+      const clueTotal = xs ? [...xs.top, ...xs.bottom, ...xs.left, ...xs.right].filter((x) => x > 0).length : 0;
+      assert(clueTotal >= 24, `${tag}: too few xsum clues (${clueTotal})`);
+    } else if (v.id === 'fortress') {
+      const cnt = (puzzle.constraints.fortressMask ?? []).filter((x) => x === 1).length;
+      assert(cnt >= 14, `${tag}: too few fortress cells (${cnt})`);
     } else if (v.id === 'renban') {
       assert((puzzle.constraints.renbans?.length ?? 0) >= 4, `${tag}: too few renban lines`);
     } else if (v.id === 'palindrome') {
@@ -209,6 +558,194 @@ for (const v of VARIANTS) {
 console.log(
   `\n${comboCount}-combo timing summary: avg=${(totalGenMs / comboCount).toFixed(1)}ms, max=${maxGenMs.toFixed(1)}ms (limit < 150ms)\n`
 );
+
+console.log('=== 1B. Negative Conflict-Detection Audit Across All 40 Variants ===');
+let negTested = 0;
+for (const v of VARIANTS) {
+  const puzzle = generatePuzzle(v.id, 'beginner', { seed: `neg-${v.id}-2026` });
+  const ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
+  const bad = puzzle.solution.slice();
+  const maxD = ctx.maxDigit;
+
+  // Deliberately break this variant's rule on a completed board (or isolated partial board for variant-only rule!)
+  const partialBad = new Array<number>(ctx.cellCount).fill(0);
+  let testedSpecific = false;
+
+  if (v.id === 'dutchwhisper' && puzzle.constraints.dutchWhispers?.[0]) {
+    const line = puzzle.constraints.dutchWhispers[0];
+    partialBad[line[0]] = 4;
+    partialBad[line[1]] = 6; // diff 2 < 4
+    testedSpecific = true;
+  } else if (v.id === 'whisper' && puzzle.constraints.whispers?.[0]) {
+    const line = puzzle.constraints.whispers[0];
+    partialBad[line[0]] = 5;
+    testedSpecific = true;
+  } else if (v.id === 'nabner' && puzzle.constraints.nabners?.[0]) {
+    const line = puzzle.constraints.nabners[0];
+    partialBad[line[0]] = 4;
+    partialBad[line[line.length - 1]] = 5; // diff 1 < 2
+    testedSpecific = true;
+  } else if (v.id === 'renban' && puzzle.constraints.renbans?.[0]) {
+    const line = puzzle.constraints.renbans[0];
+    partialBad[line[0]] = 1;
+    partialBad[line[1]] = 9; // span 9 > L
+    testedSpecific = true;
+  } else if (v.id === 'palindrome' && puzzle.constraints.palindromes?.[0]) {
+    const line = puzzle.constraints.palindromes[0];
+    partialBad[line[0]] = 2;
+    partialBad[line[line.length - 1]] = 7;
+    testedSpecific = true;
+  } else if (v.id === 'regionsum' && puzzle.constraints.regionSumLines?.[0]) {
+    const line = puzzle.constraints.regionSumLines[0];
+    for (const c of line) partialBad[c] = puzzle.solution[c];
+    // Mutate one cell to break segment sum equality
+    partialBad[line[0]] = (partialBad[line[0]] % 9) + 1;
+    testedSpecific = true;
+  } else if (v.id === 'between' && puzzle.constraints.betweenLines?.[0]) {
+    const line = puzzle.constraints.betweenLines[0];
+    partialBad[line[0]] = 3;
+    partialBad[line[line.length - 1]] = 7;
+    partialBad[line[1]] = 8; // outside (3,7)
+    testedSpecific = true;
+  } else if (v.id === 'lockout' && puzzle.constraints.lockoutLines?.[0]) {
+    const line = puzzle.constraints.lockoutLines[0];
+    partialBad[line[0]] = 2;
+    partialBad[line[line.length - 1]] = 7;
+    partialBad[line[1]] = 5; // inside forbidden [2,7]
+    testedSpecific = true;
+  } else if (v.id === 'entropic' && puzzle.constraints.entropicLines?.[0]) {
+    const line = puzzle.constraints.entropicLines[0];
+    partialBad[line[0]] = 1;
+    partialBad[line[1]] = 2; // both low {1,2,3}
+    testedSpecific = true;
+  } else if (v.id === 'modular' && puzzle.constraints.modularLines?.[0]) {
+    const line = puzzle.constraints.modularLines[0];
+    partialBad[line[0]] = 1;
+    partialBad[line[1]] = 4; // both mod 1
+    testedSpecific = true;
+  } else if (v.id === 'fortress' && puzzle.constraints.fortressMask) {
+    const fm = puzzle.constraints.fortressMask;
+    for (let i = 0; i < 81 && !testedSpecific; i++) {
+      if (fm[i] !== 1) continue;
+      for (const nb of ctx.orthoAdj[i]) {
+        if (fm[nb] === 0) {
+          partialBad[i] = 2;
+          partialBad[nb] = 7; // fortress 2 <= plain 7
+          testedSpecific = true;
+          break;
+        }
+      }
+    }
+  } else if (v.id === 'xsum' && puzzle.constraints.xSums) {
+    const r = puzzle.constraints.xSums.left.findIndex((x) => x > 1);
+    if (r >= 0) {
+      partialBad[r * 9] = 1; // X=1 forces sum=1 != clue (>1)
+      testedSpecific = true;
+    }
+  } else if (v.id === 'nonconsecutive') {
+    partialBad[0] = 4;
+    partialBad[1] = 5;
+    testedSpecific = true;
+  } else if (v.id === 'antiknight') {
+    partialBad[0] = 7;
+    partialBad[11] = 7; // (0,0) and (1,2) knight jump
+    testedSpecific = true;
+  } else if (v.id === 'antiking') {
+    partialBad[0] = 7;
+    partialBad[10] = 7; // (0,0) and (1,1) king diag
+    testedSpecific = true;
+  } else if (v.id === 'diagonal') {
+    partialBad[0] = 7;
+    partialBad[40] = 7; // main diag (0,0) and (4,4)
+    testedSpecific = true;
+  } else if (v.id === 'windoku') {
+    partialBad[10] = 7;
+    partialBad[20] = 7; // both in top-left window (1,1) and (2,2)
+    testedSpecific = true;
+  } else if (v.id === 'disjoint') {
+    partialBad[0] = 7;
+    partialBad[30] = 7; // (0,0) and (3,3) same offset (0,0)
+    testedSpecific = true;
+  } else if ((v.id === 'kropki' || v.id === 'fog') && puzzle.constraints.kropkiDots?.[0]) {
+    const dot = puzzle.constraints.kropkiDots[0];
+    partialBad[dot.a] = 1;
+    partialBad[dot.b] = 9;
+    testedSpecific = true;
+  } else if (v.id === 'xv' && puzzle.constraints.xvMarks?.[0]) {
+    const xv = puzzle.constraints.xvMarks[0];
+    partialBad[xv.a] = 1;
+    partialBad[xv.b] = 1;
+    testedSpecific = true;
+  } else if (v.id === 'thermo' && puzzle.constraints.thermos?.[0]) {
+    const t = puzzle.constraints.thermos[0];
+    partialBad[t[0]] = 8;
+    partialBad[t[1]] = 3;
+    testedSpecific = true;
+  } else if (v.id === 'arrow' && puzzle.constraints.arrows?.[0]) {
+    const a = puzzle.constraints.arrows[0];
+    partialBad[a.bulb] = 2;
+    for (const sc of a.stem) partialBad[sc] = 5;
+    testedSpecific = true;
+  } else if (v.id === 'greater' && puzzle.constraints.greaterSigns?.[0]) {
+    const g = puzzle.constraints.greaterSigns[0];
+    partialBad[g.a] = g.rel === 'gt' ? 2 : 8;
+    partialBad[g.b] = g.rel === 'gt' ? 8 : 2;
+    testedSpecific = true;
+  } else if (v.id === 'oddeven' && puzzle.constraints.oddEven) {
+    const idx = puzzle.constraints.oddEven.findIndex((x) => x !== 0);
+    if (idx >= 0) {
+      partialBad[idx] = puzzle.constraints.oddEven[idx] === 1 ? 2 : 1;
+      testedSpecific = true;
+    }
+  } else if (v.id === 'killer' && puzzle.constraints.killerCages?.[0]) {
+    const cg = puzzle.constraints.killerCages[0];
+    for (const c of cg.cells) partialBad[c] = puzzle.solution[c];
+    partialBad[cg.cells[0]] = (partialBad[cg.cells[0]] % 9) + 1;
+    testedSpecific = true;
+  } else if (v.id === 'littlekiller' && puzzle.constraints.littleKillers?.[0]) {
+    const lk = puzzle.constraints.littleKillers[0];
+    for (const c of lk.cells) partialBad[c] = puzzle.solution[c];
+    partialBad[lk.cells[0]] = (partialBad[lk.cells[0]] % 9) + 1;
+    testedSpecific = true;
+  } else if (v.id === 'quadruple' && puzzle.constraints.quadruples?.[0]) {
+    const q = puzzle.constraints.quadruples[0];
+    const notIn = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((d) => !q.digits.includes(d)) ?? 9;
+    partialBad[q.r * 9 + q.c] = notIn;
+    partialBad[q.r * 9 + q.c + 1] = notIn;
+    partialBad[(q.r + 1) * 9 + q.c] = notIn;
+    partialBad[(q.r + 1) * 9 + q.c + 1] = notIn;
+    testedSpecific = true;
+  } else if (v.id === 'skyscraper' && puzzle.constraints.skyscraper) {
+    const r = puzzle.constraints.skyscraper.left.findIndex((x) => x > 1);
+    if (r >= 0) {
+      partialBad[r * 9] = 9; // height 9 at edge forces visible=1 != clue
+      testedSpecific = true;
+    }
+  } else if (v.id === 'sandwich' && puzzle.constraints.sandwich) {
+    const r = puzzle.constraints.sandwich.left.findIndex((x) => x > 0);
+    if (r >= 0) {
+      partialBad[r * 9] = 1;
+      partialBad[r * 9 + 1] = 9; // adjacent -> sum 0 != clue (>0)
+      testedSpecific = true;
+    }
+  }
+
+  if (testedSpecific) {
+    assert(
+      findRuleConflicts(ctx, partialBad).size > 0,
+      `${v.id}: findRuleConflicts failed to catch deliberate variant-specific violation!`
+    );
+  }
+  // Always also verify full-board mutation is rejected by validateCompletedBoard
+  const firstAct = ctx.activeIndices[0];
+  bad[firstAct] = (bad[firstAct] % maxD) + 1;
+  assert(
+    !validateCompletedBoard(bad, puzzle.variant, puzzle.size, puzzle.constraints).valid,
+    `${v.id}: validateCompletedBoard failed to reject mutated board!`
+  );
+  negTested++;
+}
+console.log(`  [PASS] All ${negTested}/40 variants caught deliberate constraint violations cleanly!\n`);
 
 console.log('=== 2. Killer Sum Partition & Margin Math Auto-Eval Check ===');
 const c3_7 = getKillerCombinations(3, 7);

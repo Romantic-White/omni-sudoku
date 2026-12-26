@@ -19,6 +19,7 @@ import { buildActiveMask, getSubgridsForVariant, VARIANT_MAP } from './variants.
 import {
   compileContext,
   computeSandwichSum,
+  computeXSum,
   countVisibleSkyscrapers,
   solveWithContext,
   type CompiledContext,
@@ -50,9 +51,16 @@ const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
   antiknight:     { beginner: 34,  intermediate: 26,  expert: 20,  master: 16  },
   antiking:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 18  },
   nonconsecutive: { beginner: 34,  intermediate: 26,  expert: 20,  master: 15  },
+  fortress:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   whisper:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  dutchwhisper:   { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  nabner:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   renban:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   palindrome:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
+  between:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  lockout:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  entropic:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
+  modular:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   thermo:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   arrow:          { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   kropki:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
@@ -61,10 +69,12 @@ const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
   greater:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
   killer:         { beginner: 28,  intermediate: 18,  expert: 8,   master: 0   },
   littlekiller:   { beginner: 36,  intermediate: 27,  expert: 20,  master: 14  },
+  regionsum:      { beginner: 35,  intermediate: 26,  expert: 19,  master: 14  },
   xv:             { beginner: 35,  intermediate: 26,  expert: 19,  master: 14  },
   quadruple:      { beginner: 34,  intermediate: 26,  expert: 19,  master: 13  },
   skyscraper:     { beginner: 34,  intermediate: 24,  expert: 15,  master: 6   },
   sandwich:       { beginner: 34,  intermediate: 25,  expert: 17,  master: 10  },
+  xsum:           { beginner: 34,  intermediate: 24,  expert: 15,  master: 8   },
 };
 
 /** Apply one of 8 D4 dihedral symmetries to a size x size grid */
@@ -939,6 +949,525 @@ function extractSandwichClues(
   return { top, left };
 }
 
+/** Extract non-overlapping Dutch Whisper lines (adjacent |a - b| >= 4) */
+function extractDutchWhispers(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const starts = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(starts);
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+  for (const s of starts) {
+    if (lines.length >= 7) break;
+    if (used[s]) continue;
+    const path = [s];
+    const inPath = new Set<number>([s]);
+    const targetLen = rng.int(4, 7);
+    while (path.length < targetLen) {
+      const cur = path[path.length - 1];
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const cands: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (!used[ni] && !inPath.has(ni) && Math.abs(solution[cur] - solution[ni]) >= 4) {
+          cands.push(ni);
+        }
+      }
+      if (cands.length === 0) break;
+      const pick = rng.pick(cands);
+      path.push(pick);
+      inPath.add(pick);
+    }
+    if (path.length >= 3) {
+      for (const cell of path) used[cell] = 1;
+      lines.push(path);
+    }
+  }
+  return lines;
+}
+
+/** Extract non-overlapping Nabner lines (pairwise |a - b| >= 2 across entire line) */
+function extractNabners(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const starts = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(starts);
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+  for (const s of starts) {
+    if (lines.length >= 7) break;
+    if (used[s]) continue;
+    const path = [s];
+    const inPath = new Set<number>([s]);
+    const targetLen = rng.int(3, 6);
+    while (path.length < targetLen) {
+      const cur = path[path.length - 1];
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const cands: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (used[ni] || inPath.has(ni)) continue;
+        const nv = solution[ni];
+        if (path.every((p) => Math.abs(solution[p] - nv) >= 2)) {
+          cands.push(ni);
+        }
+      }
+      if (cands.length === 0) break;
+      const pick = rng.pick(cands);
+      path.push(pick);
+      inPath.add(pick);
+    }
+    if (path.length >= 3) {
+      for (const cell of path) used[cell] = 1;
+      lines.push(path);
+    }
+  }
+  return lines;
+}
+
+/** Extract non-overlapping Region Sum Lines crossing 2-3 boxes with equal per-box sums */
+function extractRegionSumLines(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const boxOf = (idx: number): number => Math.floor(Math.floor(idx / 9) / 3) * 3 + Math.floor((idx % 9) / 3);
+
+  const findSegmentInBox = (
+    entry: number,
+    targetSum: number,
+    localUsed: Set<number>
+  ): number[] | null => {
+    const b = boxOf(entry);
+    const v0 = solution[entry];
+    if (v0 === targetSum) return [entry];
+    if (v0 > targetSum) return null;
+    const path = [entry];
+    const visited = new Set<number>([entry]);
+    const dfs = (cur: number, sum: number): number[] | null => {
+      if (path.length >= 3) return null;
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const nbrs: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (boxOf(ni) === b && !used[ni] && !localUsed.has(ni) && !visited.has(ni)) {
+          nbrs.push(ni);
+        }
+      }
+      rng.shuffle(nbrs);
+      for (const ni of nbrs) {
+        const ns = sum + solution[ni];
+        if (ns > targetSum) continue;
+        path.push(ni);
+        visited.add(ni);
+        if (ns === targetSum) return path.slice();
+        const hit = dfs(ni, ns);
+        if (hit) return hit;
+        path.pop();
+        visited.delete(ni);
+      }
+      return null;
+    };
+    return dfs(entry, v0);
+  };
+
+  // Try starting from box-border cells
+  const borderCells: number[] = [];
+  for (let i = 0; i < 81; i++) {
+    const r = Math.floor(i / 9);
+    const c = i % 9;
+    if (r % 3 === 0 || r % 3 === 2 || c % 3 === 0 || c % 3 === 2) borderCells.push(i);
+  }
+  rng.shuffle(borderCells);
+
+  for (const start of borderCells) {
+    if (lines.length >= 6) break;
+    if (used[start]) continue;
+    const b1 = boxOf(start);
+
+    // Build candidate segment 1 inside b1 of length 1..3 ending at a border cell touching another box
+    const seg1s: number[][] = [[start]];
+    const sr = Math.floor(start / 9);
+    const sc = start % 9;
+    for (const [dr, dc] of dirs) {
+      const nr = sr + dr;
+      const nc = sc + dc;
+      if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+      const n1 = nr * 9 + nc;
+      if (boxOf(n1) === b1 && !used[n1]) {
+        seg1s.push([start, n1]);
+      }
+    }
+    rng.shuffle(seg1s);
+
+    let built: number[] | null = null;
+    for (const seg1 of seg1s) {
+      const targetSum = seg1.reduce((acc, idx) => acc + solution[idx], 0);
+      if (targetSum < 5 || targetSum > 16) continue;
+      const tail = seg1[seg1.length - 1];
+      const tr = Math.floor(tail / 9);
+      const tc = tail % 9;
+      const localUsed = new Set<number>(seg1);
+      const entries2: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = tr + dr;
+        const nc = tc + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (boxOf(ni) !== b1 && !used[ni]) entries2.push(ni);
+      }
+      rng.shuffle(entries2);
+      for (const e2 of entries2) {
+        const seg2 = findSegmentInBox(e2, targetSum, localUsed);
+        if (!seg2) continue;
+        const b2 = boxOf(e2);
+        const full = [...seg1, ...seg2];
+        // Optionally extend into a 3rd distinct box!
+        const tail2 = seg2[seg2.length - 1];
+        const t2r = Math.floor(tail2 / 9);
+        const t2c = tail2 % 9;
+        const localUsed2 = new Set<number>(full);
+        for (const [dr, dc] of dirs) {
+          const nr = t2r + dr;
+          const nc = t2c + dc;
+          if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+          const e3 = nr * 9 + nc;
+          const b3 = boxOf(e3);
+          if (b3 !== b1 && b3 !== b2 && !used[e3]) {
+            const seg3 = findSegmentInBox(e3, targetSum, localUsed2);
+            if (seg3) {
+              full.push(...seg3);
+              break;
+            }
+          }
+        }
+        if (full.length >= 3) {
+          built = full;
+          break;
+        }
+      }
+      if (built) break;
+    }
+
+    if (built) {
+      for (const c of built) used[c] = 1;
+      lines.push(built);
+    }
+  }
+  return lines;
+}
+
+/** Extract non-overlapping Between Lines (interior strictly between endpoints) */
+function extractBetweenLines(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const starts = Array.from({ length: 81 }, (_, i) => i).filter(
+    (i) => solution[i] <= 3 || solution[i] >= 7
+  );
+  rng.shuffle(starts);
+
+  for (const s of starts) {
+    if (lines.length >= 6) break;
+    if (used[s]) continue;
+    const vs = solution[s];
+    const goingUp = vs <= 3;
+
+    const path = [s];
+    const inPath = new Set<number>([s]);
+    const targetMids = rng.int(1, 4); // 1..3 interior cells -> total length 3..5
+
+    let minM = 99;
+    let maxM = 0;
+    let finished = false;
+    while (path.length - 1 < targetMids) {
+      const cur = path[path.length - 1];
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const mids: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (used[ni] || inPath.has(ni)) continue;
+        const nv = solution[ni];
+        if (goingUp ? nv > vs && nv <= 8 : nv < vs && nv >= 2) {
+          mids.push(ni);
+        }
+      }
+      if (mids.length === 0) break;
+      const pick = rng.pick(mids);
+      path.push(pick);
+      inPath.add(pick);
+      if (solution[pick] < minM) minM = solution[pick];
+      if (solution[pick] > maxM) maxM = solution[pick];
+
+      // Check if an immediate valid endpoint exists from current tail
+      if (path.length >= 2) {
+        const er = Math.floor(pick / 9);
+        const ec = pick % 9;
+        const ends: number[] = [];
+        for (const [dr, dc] of dirs) {
+          const nr = er + dr;
+          const nc = ec + dc;
+          if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+          const ni = nr * 9 + nc;
+          if (used[ni] || inPath.has(ni)) continue;
+          const nv = solution[ni];
+          if (goingUp ? nv > maxM : nv < minM) ends.push(ni);
+        }
+        if (ends.length > 0 && path.length - 1 >= targetMids) {
+          path.push(rng.pick(ends));
+          finished = true;
+          break;
+        }
+      }
+    }
+
+    if (!finished && path.length >= 2) {
+      const tail = path[path.length - 1];
+      const tr = Math.floor(tail / 9);
+      const tc = tail % 9;
+      const ends: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = tr + dr;
+        const nc = tc + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (used[ni] || inPath.has(ni)) continue;
+        const nv = solution[ni];
+        if (goingUp ? nv > maxM : nv < minM) ends.push(ni);
+      }
+      if (ends.length > 0) {
+        path.push(rng.pick(ends));
+        finished = true;
+      }
+    }
+
+    if (finished && path.length >= 3) {
+      for (const cell of path) used[cell] = 1;
+      lines.push(path);
+    }
+  }
+  return lines;
+}
+
+/** Extract non-overlapping Lockout Lines (endpoints diff >= 4, interiors strictly outside [lo, hi]) */
+function extractLockoutLines(solution: readonly number[], rng: Rng): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  // Good lockout intervals leaving 3..4 outside digits
+  const pairs: Array<[number, number]> = [
+    [2, 6], [2, 7], [2, 8],
+    [3, 7], [3, 8],
+    [4, 8],
+    [1, 5], [1, 6], [1, 7],
+    [3, 9], [4, 9], [5, 9],
+  ];
+  const starts = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(starts);
+
+  for (const s of starts) {
+    if (lines.length >= 6) break;
+    if (used[s]) continue;
+    const vs = solution[s];
+    const matchingPairs = pairs.filter(([a, b]) => a === vs || b === vs);
+    if (matchingPairs.length === 0) continue;
+    rng.shuffle(matchingPairs);
+
+    let found: number[] | null = null;
+    for (const [lo, hi] of matchingPairs) {
+      const targetEnd = vs === lo ? hi : lo;
+      const targetMids = rng.int(1, 4);
+      const path = [s];
+      const visited = new Set<number>([s]);
+
+      const dfs = (cur: number): number[] | null => {
+        const r = Math.floor(cur / 9);
+        const c = cur % 9;
+        const nbrs: number[] = [];
+        for (const [dr, dc] of dirs) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+          const ni = nr * 9 + nc;
+          if (!used[ni] && !visited.has(ni)) nbrs.push(ni);
+        }
+        rng.shuffle(nbrs);
+
+        if (path.length >= 2) {
+          for (const ni of nbrs) {
+            if (solution[ni] === targetEnd) {
+              return [...path, ni];
+            }
+          }
+        }
+        if (path.length - 1 >= targetMids) return null;
+        for (const ni of nbrs) {
+          const nv = solution[ni];
+          if (nv < lo || nv > hi) {
+            path.push(ni);
+            visited.add(ni);
+            const hit = dfs(ni);
+            if (hit) return hit;
+            path.pop();
+            visited.delete(ni);
+          }
+        }
+        return null;
+      };
+
+      const hit = dfs(s);
+      if (hit && hit.length >= 3) {
+        found = hit;
+        break;
+      }
+    }
+
+    if (found) {
+      for (const cell of found) used[cell] = 1;
+      lines.push(found);
+    }
+  }
+  return lines;
+}
+
+/** Extract non-overlapping Entropic ({1-3},{4-6},{7-9}) or Modular (mod 3) lines */
+function extractTriadLines(
+  solution: readonly number[],
+  bucketFn: (d: number) => number,
+  rng: Rng
+): number[][] {
+  const used = new Uint8Array(81);
+  const lines: number[][] = [];
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const starts = Array.from({ length: 81 }, (_, i) => i);
+  rng.shuffle(starts);
+
+  for (const s of starts) {
+    if (lines.length >= 6) break;
+    if (used[s]) continue;
+    const path = [s];
+    const inPath = new Set<number>([s]);
+    const targetLen = rng.int(4, 7);
+    while (path.length < targetLen) {
+      const cur = path[path.length - 1];
+      const r = Math.floor(cur / 9);
+      const c = cur % 9;
+      const bPrev1 = bucketFn(solution[cur]);
+      const bPrev2 = path.length >= 2 ? bucketFn(solution[path[path.length - 2]]) : -1;
+      const cands: number[] = [];
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (used[ni] || inPath.has(ni)) continue;
+        const bn = bucketFn(solution[ni]);
+        if (bn !== bPrev1 && bn !== bPrev2) cands.push(ni);
+      }
+      if (cands.length === 0) break;
+      const pick = rng.pick(cands);
+      path.push(pick);
+      inPath.add(pick);
+    }
+    if (path.length >= 4) {
+      for (const cell of path) used[cell] = 1;
+      lines.push(path);
+    }
+  }
+  return lines;
+}
+
+/** Extract X-Sums 4-edge clues (sum of first X cells from each edge) */
+function extractXSumClues(
+  solution: readonly number[],
+  difficulty: Difficulty,
+  rng: Rng
+): SkyscraperClues {
+  const top = new Array<number>(9).fill(0);
+  const bottom = new Array<number>(9).fill(0);
+  const left = new Array<number>(9).fill(0);
+  const right = new Array<number>(9).fill(0);
+  const buf = new Array<number>(9);
+
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) buf[c] = solution[r * 9 + c];
+    left[r] = computeXSum(buf);
+    for (let c = 0; c < 9; c++) buf[c] = solution[r * 9 + (8 - c)];
+    right[r] = computeXSum(buf);
+  }
+  for (let c = 0; c < 9; c++) {
+    for (let r = 0; r < 9; r++) buf[r] = solution[r * 9 + c];
+    top[c] = computeXSum(buf);
+    for (let r = 0; r < 9; r++) buf[r] = solution[(8 - r) * 9 + c];
+    bottom[c] = computeXSum(buf);
+  }
+
+  const hideCount = difficulty === 'master' ? 0 : difficulty === 'expert' ? 2 : 6;
+  const slots: Array<{ arr: number[]; idx: number }> = [];
+  for (let i = 0; i < 9; i++) {
+    slots.push({ arr: top, idx: i });
+    slots.push({ arr: bottom, idx: i });
+    slots.push({ arr: left, idx: i });
+    slots.push({ arr: right, idx: i });
+  }
+  rng.shuffle(slots);
+  for (let i = 0; i < hideCount; i++) slots[i].arr[slots[i].idx] = 0;
+  return { top, bottom, left, right };
+}
+
+/** Extract mathematically valid Fortress mask (every fortress cell strictly > orthogonal plain neighbors) */
+function extractFortressMask(solution: readonly number[], rng: Rng): number[] {
+  const mask = new Array<number>(81).fill(0);
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const targetCount = rng.int(22, 29);
+  let count = 0;
+
+  // Induction by descending digit value guarantees adding u never invalidates already-marked fortress cells
+  for (let val = 9; val >= 5 && count < targetCount; val--) {
+    const cells: number[] = [];
+    for (let i = 0; i < 81; i++) {
+      if (solution[i] === val) cells.push(i);
+    }
+    rng.shuffle(cells);
+    for (const idx of cells) {
+      if (count >= targetCount) break;
+      const r = Math.floor(idx / 9);
+      const c = idx % 9;
+      let valid = true;
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const ni = nr * 9 + nc;
+        if (mask[ni] === 0 && solution[idx] <= solution[ni]) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        mask[idx] = 1;
+        count++;
+      }
+    }
+  }
+  return mask;
+}
+
 function carveClues(
   ctx: CompiledContext,
   solution: readonly number[],
@@ -975,8 +1504,8 @@ function carveClues(
   let remaining = order.length;
   const startTime = performance.now();
   const nodeLimit =
-    ctx.variant === 'sandwich'
-      ? 2200
+    ctx.variant === 'sandwich' || ctx.variant === 'xsum'
+      ? 2400
       : ctx.variant === 'skyscraper'
         ? 3000
         : ctx.isComposite || ctx.variant === 'mega12'
@@ -1119,13 +1648,31 @@ export function generatePuzzle(
       constraints.quadruples = extractQuadruples(solution, rng);
     } else if (variant === 'littlekiller') {
       constraints.littleKillers = extractLittleKillers(solution, rng);
+    } else if (variant === 'dutchwhisper') {
+      constraints.dutchWhispers = extractDutchWhispers(solution, rng);
+    } else if (variant === 'nabner') {
+      constraints.nabners = extractNabners(solution, rng);
+    } else if (variant === 'regionsum') {
+      constraints.regionSumLines = extractRegionSumLines(solution, rng);
+    } else if (variant === 'between') {
+      constraints.betweenLines = extractBetweenLines(solution, rng);
+    } else if (variant === 'lockout') {
+      constraints.lockoutLines = extractLockoutLines(solution, rng);
+    } else if (variant === 'entropic') {
+      constraints.entropicLines = extractTriadLines(solution, (d) => (d <= 3 ? 0 : d <= 6 ? 1 : 2), rng);
+    } else if (variant === 'modular') {
+      constraints.modularLines = extractTriadLines(solution, (d) => d % 3, rng);
+    } else if (variant === 'xsum') {
+      constraints.xSums = extractXSumClues(solution, difficulty, rng);
+    } else if (variant === 'fortress') {
+      constraints.fortressMask = extractFortressMask(solution, rng);
     }
   }
 
   const ctx = compileContext(variant, size, constraints);
   const targetGivens = TARGET_GIVENS[variant][difficulty];
   const budgetMs =
-    ctx.isComposite ? 95 : variant === 'sandwich' || variant === 'skyscraper' ? 75 : 85;
+    ctx.isComposite ? 95 : variant === 'sandwich' || variant === 'skyscraper' || variant === 'xsum' ? 75 : 85;
   const givens = carveClues(ctx, solution, targetGivens, rng, budgetMs);
 
   const idSuffix = Math.floor(rng.next() * 1e9).toString(36);

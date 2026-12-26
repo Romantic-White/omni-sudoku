@@ -311,6 +311,116 @@ export function findTeachingHint(puzzle: PuzzleData, values: readonly number[]):
         };
       }
 
+      if (variant === 'dutchwhisper' && ctx.dutchWhisperAdj[cell].length > 0) {
+        return {
+          cell,
+          digit,
+          technique: 'dutchwhisper-single',
+          title: '荷兰耳语线差值推演',
+          explanation: `暖橙色荷兰耳语线相邻两格差值须 ≥ 4，结合相邻格已有数字与行列宫排除，${pos}唯一可填 ${sym}。`,
+          evidenceCells: ctx.dutchWhisperAdj[cell],
+        };
+      }
+
+      if (variant === 'nabner' && ctx.nabnerOf[cell].length > 0 && constraints.nabners) {
+        const line = constraints.nabners[ctx.nabnerOf[cell][0]];
+        return {
+          cell,
+          digit,
+          technique: 'nabner-single',
+          title: '纳布纳线间距推演',
+          explanation: `金黄纳布纳线上任意两格差值均须 ≥ 2（不重复且不连续），结合线上已知数与行列宫排除，${pos}只能填 ${sym}。`,
+          evidenceCells: line.filter((x) => x !== cell),
+        };
+      }
+
+      if (variant === 'regionsum' && ctx.regionSumOf[cell].length > 0 && constraints.regionSumLines) {
+        const line = constraints.regionSumLines[ctx.regionSumOf[cell][0].lineIdx];
+        return {
+          cell,
+          digit,
+          technique: 'regionsum-single',
+          title: '宫和相等线推演',
+          explanation: `天蓝宫和线在每个经过的 3×3 宫内数字之和完全相等，核算各宫段和并结合行列宫排除，${pos}必为 ${sym}。`,
+          evidenceCells: line.filter((x) => x !== cell),
+        };
+      }
+
+      if (variant === 'between' && ctx.betweenOf[cell].length > 0 && constraints.betweenLines) {
+        const line = constraints.betweenLines[ctx.betweenOf[cell][0].lineIdx];
+        return {
+          cell,
+          digit,
+          technique: 'between-single',
+          title: '区间夹数线推演',
+          explanation: `区间线内部各格须严格介于两端圆圈数字之间，结合端点上下界与行列宫排除，${pos}唯一可填 ${sym}。`,
+          evidenceCells: line.filter((x) => x !== cell),
+        };
+      }
+
+      if (variant === 'lockout' && ctx.lockoutOf[cell].length > 0 && constraints.lockoutLines) {
+        const line = constraints.lockoutLines[ctx.lockoutOf[cell][0].lineIdx];
+        return {
+          cell,
+          digit,
+          technique: 'lockout-single',
+          title: '隔离禁区线推演',
+          explanation: `隔离线两端菱形差值 ≥ 4 且内部格须严格落在两端区间之外，结合行列宫排除，${pos}必为 ${sym}。`,
+          evidenceCells: line.filter((x) => x !== cell),
+        };
+      }
+
+      if (variant === 'entropic' && ctx.entropicPeers[cell].length > 0) {
+        return {
+          cell,
+          digit,
+          technique: 'entropic-single',
+          title: '熵增三态线推演',
+          explanation: `珊瑚粉熵增线任意连续 3 格必各含小{1-3}、中{4-6}、大{7-9}之一，排除已占档位并结合行列宫排除，${pos}只能填 ${sym}。`,
+          evidenceCells: ctx.entropicPeers[cell],
+        };
+      }
+
+      if (variant === 'modular' && ctx.modularPeers[cell].length > 0) {
+        return {
+          cell,
+          digit,
+          technique: 'modular-single',
+          title: '模三余数线推演',
+          explanation: `碧青色模三线任意连续 3 格除以 3 的余数各异，结合邻近余数与行列宫排除，${pos}唯一可填 ${sym}。`,
+          evidenceCells: ctx.modularPeers[cell],
+        };
+      }
+
+      if (variant === 'xsum' && constraints.xSums) {
+        const r = Math.floor(cell / size);
+        const c = cell % size;
+        const ev: number[] = [];
+        for (let k = 0; k < size; k++) {
+          if (k !== c && values[r * size + k] !== 0) ev.push(r * size + k);
+          if (k !== r && values[k * size + c] !== 0) ev.push(k * size + c);
+        }
+        return {
+          cell,
+          digit,
+          technique: 'xsum-single',
+          title: 'X 和首格求和推演',
+          explanation: `结合盘外 X 和线索（首格定长求和）与行列宫排除，${pos}唯一合法数字为 ${sym}。`,
+          evidenceCells: ev,
+        };
+      }
+
+      if (variant === 'fortress' && ctx.greaterAdj[cell].length > 0) {
+        return {
+          cell,
+          digit,
+          technique: 'fortress-single',
+          title: '堡垒高地比较推演',
+          explanation: `阴影堡垒格须严格大于相邻白色平地格，结合邻格大小关系与行列宫排除，${pos}必为 ${sym}。`,
+          evidenceCells: ctx.greaterAdj[cell].map((e) => e.other),
+        };
+      }
+
       if (variant === 'oddeven' && constraints.oddEven?.[cell]) {
         const parityText = constraints.oddEven[cell] === 1 ? '圆形奇数格（1,3,5,7,9）' : '方形偶数格（2,4,6,8）';
         return {

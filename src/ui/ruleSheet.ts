@@ -1313,6 +1313,368 @@ const RULE_SPECS: Record<VariantId, VariantRuleSpec> = {
       return out + SVG_CLOSE;
     },
   },
+
+  dutchwhisper: {
+    specs: ['9×9 棋盘', '填入 1~9', '暖橙折线 · 差值 ≥ 4'],
+    cards: [
+      {
+        icon: '≈',
+        label: '相邻差值至少为 4',
+        html: `暖橙折线上任意相邻两格的数字之差必须 ${pill('≥ 4', 'amber')}（例如 5 可配 1 或 9，4 可配 8 或 9）。`,
+      },
+      {
+        icon: '⇄',
+        label: '允许 5 上线',
+        html: `与德语耳语线不同，数字 ${pill('5', 'accent')} 可以出现在荷兰耳语线上，但两侧相邻格只能是 ${pill('1 或 9', 'blue')}。`,
+      },
+    ],
+    caption: '橙色折线上任意相邻两格满足 |a − b| ≥ 4（高低交替更灵活）',
+    tips: [
+      '线上出现 5 时，其紧邻格必定是 1 或 9；若 5 夹在中间，两端必一为 1、一为 9。',
+      '4 只能配 8、9；6 只能配 1、2，中段数字对邻格的筛选力最强。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 24;
+      const s = 30;
+      const vals = ['1', '5', '9', '4', '8'];
+      for (let i = 0; i < 5; i++) {
+        out += svgCell(ox + i * s, oy, s, s, '');
+      }
+      out += `<polyline points="${ox + 15},${oy + 15} ${ox + s * 4 + 15},${oy + 15}" fill="none" class="rd-dutch-line"/>`;
+      for (let i = 0; i < 5; i++) {
+        out += `<text x="${ox + i * s + 15}" y="${oy + 20}" text-anchor="middle" class="rd-digit">${vals[i]}</text>`;
+      }
+      out += `<text x="176" y="34" class="rd-note-amber">✓ |1−5|=4, |5−9|=4</text>`;
+      out += `<text x="176" y="54" class="rd-note-bold">✓ |9−4|=5, |4−8|=4</text>`;
+      out += `<text x="176" y="74" class="rd-note-muted">5 仅能紧邻 1 或 9</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  nabner: {
+    specs: ['9×9 棋盘', '填入 1~9', '金黄折线 · 两两差 ≥ 2'],
+    cards: [
+      {
+        icon: '⋈',
+        label: '全线两两不连续',
+        html: `金黄折线上 ${pill('任意两格', 'amber')}（不限相邻）既不可重复也不可连续，差值均须 ${pill('≥ 2', 'accent')}。`,
+      },
+      {
+        icon: '⑤',
+        label: '最长五格唯一组',
+        html: `一条 5 格纳布纳线只能由 ${pill('1、3、5、7、9', 'jade')} 五个奇数组成（顺序不限）。`,
+      },
+    ],
+    caption: '同一条金黄线上的任意两格都满足 |a − b| ≥ 2（无重无连号）',
+    tips: [
+      '先看最长纳布纳线：5 格线直接定死为 {1,3,5,7,9}，4 格线也大幅压缩剩余数字。',
+      '每在线上确定一个数字 x，整条线其余所有格都立刻排除 x−1、x、x+1。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 24;
+      const s = 30;
+      const vals = ['2', '7', '4', '9'];
+      for (let i = 0; i < 4; i++) {
+        out += svgCell(ox + i * s, oy, s, s, '');
+      }
+      out += `<polyline points="${ox + 15},${oy + 15} ${ox + s * 3 + 15},${oy + 15}" fill="none" class="rd-nabner-line"/>`;
+      for (let i = 0; i < 4; i++) {
+        out += `<text x="${ox + i * s + 15}" y="${oy + 20}" text-anchor="middle" class="rd-digit">${vals[i]}</text>`;
+      }
+      out += `<text x="150" y="34" class="rd-note-amber">排序：{2, 4, 7, 9}</text>`;
+      out += `<text x="150" y="54" class="rd-note-jade">✓ 任意两格差值均 ≥ 2</text>`;
+      out += `<text x="150" y="74" class="rd-note-muted">整线不重复、不连号</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  regionsum: {
+    specs: ['9×9 棋盘', '填入 1~9', '天蓝折线 · 各宫等和'],
+    cards: [
+      {
+        icon: '≍',
+        label: '宫界分段求和相等',
+        html: `每条天蓝折线被 ${pill('3×3 宫粗边线', 'blue')} 切分为多段，每段内所有格数字之和 ${pill('完全相等', 'accent')}。`,
+      },
+      {
+        icon: '①',
+        label: '单格宫段定上限',
+        html: `若某条宫和线在某个宫内只占 1 格，则该格数字就是整条线的 ${pill('各宫目标和', 'jade')}（必 ≤ 9）。`,
+      },
+    ],
+    caption: '天蓝线穿过不同 3×3 宫时，每一宫内经过格子的数字之和完全相等',
+    tips: [
+      '寻找含 1 格宫段的蓝线：单格值直接等于另一宫多格之和，马上限制大数与小数。',
+      '同一 3×3 宫内的分段数字互不重复，例如 2 格宫段最小和为 3、3 格最小和为 6。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 18;
+      const s = 30;
+      const cells = [
+        { c: 0, r: 0, v: '2', hl: 'rd-fill-blue' },
+        { c: 1, r: 0, v: '6', hl: 'rd-fill-blue' },
+        { c: 2, r: 0, v: '8', hl: 'rd-fill-jade' },
+        { c: 2, r: 1, v: '', hl: '' },
+      ];
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 4; c++) {
+          const hit = cells.find((x) => x.r === r && x.c === c);
+          out += svgCell(ox + c * s, oy + r * s, s, s, '', hit?.hl ?? '');
+        }
+      }
+      // Thick box divider between col 1 and col 2
+      out += `<line x1="${ox + s * 2}" y1="${oy - 3}" x2="${ox + s * 2}" y2="${oy + s * 2 + 3}" class="rd-frame-thick"/>`;
+      out += `<polyline points="${ox + 15},${oy + 15} ${ox + s + 15},${oy + 15} ${ox + s * 2 + 15},${oy + 15}" fill="none" class="rd-regionsum-line"/>`;
+      out += `<text x="${ox + 15}" y="${oy + 20}" text-anchor="middle" class="rd-digit">2</text>`;
+      out += `<text x="${ox + s + 15}" y="${oy + 20}" text-anchor="middle" class="rd-digit">6</text>`;
+      out += `<text x="${ox + s * 2 + 15}" y="${oy + 20}" text-anchor="middle" class="rd-digit">8</text>`;
+      out += `<text x="150" y="34" class="rd-note-blue">左宫段：2 + 6 = 8</text>`;
+      out += `<text x="150" y="54" class="rd-note-jade">右宫段：8 = 8 ✓</text>`;
+      out += `<text x="150" y="74" class="rd-note-muted">粗线为 3×3 宫边界</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  between: {
+    specs: ['9×9 棋盘', '填入 1~9', '空心圆端点 · 严居其间'],
+    cards: [
+      {
+        icon: '⊶',
+        label: '严格介于两端之间',
+        html: `带 ${pill('空心圆端点', 'blue')} 的区间线上，所有内部格数字必须 ${pill('严格大于小端点、严格小于大端点', 'accent')}。`,
+      },
+      {
+        icon: '⊘',
+        label: '内部不含 1 与 9',
+        html: `数字 ${pill('1 和 9', 'amber')} 永远不可能落在区间线内部格中，常被推向端点圆圈。`,
+      },
+    ],
+    caption: '线身内部每一格都满足 min(端点) < 内部格 < max(端点)',
+    tips: [
+      '若 3 格内部线都位于同一宫或同行（互不重复），两端点之差至少为 4。',
+      '已知一个端点为 2 时，另一端点必 ≥ 4 且内部格全部 ≥ 3。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 24;
+      const s = 32;
+      const vals = ['2', '5', '3', '7'];
+      for (let i = 0; i < 4; i++) out += svgCell(ox + i * s, oy, s, s, '');
+      out += `<line x1="${ox + 26}" y1="${oy + 16}" x2="${ox + s * 3 + 6}" y2="${oy + 16}" class="rd-between-line"/>`;
+      out += `<circle cx="${ox + 16}" cy="${oy + 16}" r="11" class="rd-between-bulb"/>`;
+      out += `<circle cx="${ox + s * 3 + 16}" cy="${oy + 16}" r="11" class="rd-between-bulb"/>`;
+      for (let i = 0; i < 4; i++) {
+        out += `<text x="${ox + i * s + 16}" y="${oy + 20.5}" text-anchor="middle" class="rd-digit">${vals[i]}</text>`;
+      }
+      out += `<text x="156" y="34" class="rd-note-bold">端点：2 与 7</text>`;
+      out += `<text x="156" y="54" class="rd-note-jade">✓ 2 &lt; 5, 3 &lt; 7</text>`;
+      out += `<text x="156" y="74" class="rd-note-muted">内部格绝不出现 1 或 9</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  lockout: {
+    specs: ['9×9 棋盘', '填入 1~9', '菱形端点差≥4 · 内部严居其外'],
+    cards: [
+      {
+        icon: '◈',
+        label: '端点差值至少为 4',
+        html: `紫红隔离线两端的 ${pill('菱形格', 'accent')} 数字之差必须 ${pill('≥ 4', 'amber')}（且不可同时为 1 和 9）。`,
+      },
+      {
+        icon: '⇄',
+        label: '内部严格落在区间外',
+        html: `线身所有内部格数字必须 ${pill('小于小菱形 或 大于大菱形', 'blue')}，严禁落入两端闭区间内。`,
+      },
+    ],
+    caption: '两端菱形差 ≥ 4，线身内部格全部严格在两端数字区间之外',
+    tips: [
+      '菱形两端为 3 和 7 时，内部格只能填 {1, 2, 8, 9}；两端为 2 和 8 时，内部只能填 {1, 9}。',
+      '1 和 9 绝不能同时作为同一条隔离线的两个端点，否则内部无任何合法数字可填。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 24;
+      const s = 32;
+      const vals = ['3', '1', '9', '7'];
+      for (let i = 0; i < 4; i++) out += svgCell(ox + i * s, oy, s, s, '');
+      out += `<line x1="${ox + 16}" y1="${oy + 16}" x2="${ox + s * 3 + 16}" y2="${oy + 16}" class="rd-lockout-line"/>`;
+      for (const cx of [ox + 16, ox + s * 3 + 16]) {
+        const cy = oy + 16;
+        out += `<polygon points="${cx},${cy - 12} ${cx + 12},${cy} ${cx},${cy + 12} ${cx - 12},${cy}" class="rd-lockout-diamond"/>`;
+      }
+      for (let i = 0; i < 4; i++) {
+        out += `<text x="${ox + i * s + 16}" y="${oy + 20.5}" text-anchor="middle" class="rd-digit">${vals[i]}</text>`;
+      }
+      out += `<text x="156" y="34" class="rd-note-accent">菱形：3 与 7（差 4）</text>`;
+      out += `<text x="156" y="54" class="rd-note-jade">✓ 内部 1 &lt; 3, 9 &gt; 7</text>`;
+      out += `<text x="156" y="74" class="rd-note-muted">区间 [3..7] 为禁区</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  entropic: {
+    specs: ['9×9 棋盘', '填入 1~9', '珊瑚粉线 · 三连小中大'],
+    cards: [
+      {
+        icon: '◬',
+        label: '任意连续三格三态齐全',
+        html: `珊瑚粉线上任意连续 3 格必各含 ${pill('小{1,2,3}', 'blue')}、${pill('中{4,5,6}', 'amber')}、${pill('大{7,8,9}', 'accent')} 各一。`,
+      },
+      {
+        icon: '↻',
+        label: '隔三同档周期律',
+        html: `沿着折线每隔 3 格（第 1 格与第 4 格、第 2 格与第 5 格）必定属于 ${pill('同一大小档位', 'jade')}。`,
+      },
+    ],
+    caption: '任意连续 3 格包含低{1-3}、中{4-6}、高{7-9}各一个数字',
+    tips: [
+      '顺着线每 3 格划为同组，只要确定前 3 格中任意 2 格的档位，整条线每格档位全部锁定。',
+      '同一 3×3 宫内如果长熵增线占满 3 个某档位格，宫内其余格立即排除该档位全部 3 个数字。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 24;
+      const s = 30;
+      const vals = ['2', '5', '8', '1', '6'];
+      for (let i = 0; i < 5; i++) out += svgCell(ox + i * s, oy, s, s, '');
+      out += `<polyline points="${ox + 15},${oy + 15} ${ox + s * 4 + 15},${oy + 15}" fill="none" class="rd-entropic-line"/>`;
+      for (let i = 0; i < 5; i++) {
+        out += `<text x="${ox + i * s + 15}" y="${oy + 20}" text-anchor="middle" class="rd-digit">${vals[i]}</text>`;
+      }
+      out += `<text x="176" y="34" class="rd-note-blue">小：{1,2,3} → 2, 1</text>`;
+      out += `<text x="176" y="54" class="rd-note-amber">中：{4,5,6} → 5, 6</text>`;
+      out += `<text x="176" y="74" class="rd-note-accent">大：{7,8,9} → 8</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  modular: {
+    specs: ['9×9 棋盘', '填入 1~9', '碧青折线 · 三连模三各异'],
+    cards: [
+      {
+        icon: '⫶',
+        label: '连续三格余数各不同',
+        html: `碧青线上任意连续 3 格必各含 ${pill('{1,4,7}', 'blue')}、${pill('{2,5,8}', 'amber')}、${pill('{3,6,9}', 'jade')} 各一。`,
+      },
+      {
+        icon: '↻',
+        label: '隔三同余周期律',
+        html: `沿线第 k 格与第 k+3 格除以 3 的余数必然 ${pill('完全相同', 'accent')}。`,
+      },
+    ],
+    caption: '任意连续 3 格除以 3 的余数恰好为 1、2、0 各一次',
+    tips: [
+      '和熵增线同理，确定任意两相邻格的余数集合，第三格的余数集合立刻唯一。',
+      '每组模三集合只有 3 个数字，配合行列宫排除极易快速出唯一余数。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 16;
+      const oy = 24;
+      const s = 30;
+      const vals = ['1', '5', '9', '4', '2'];
+      for (let i = 0; i < 5; i++) out += svgCell(ox + i * s, oy, s, s, '');
+      out += `<polyline points="${ox + 15},${oy + 15} ${ox + s * 4 + 15},${oy + 15}" fill="none" class="rd-modular-line"/>`;
+      for (let i = 0; i < 5; i++) {
+        out += `<text x="${ox + i * s + 15}" y="${oy + 20}" text-anchor="middle" class="rd-digit">${vals[i]}</text>`;
+      }
+      out += `<text x="176" y="34" class="rd-note-blue">余1：{1,4,7}</text>`;
+      out += `<text x="176" y="54" class="rd-note-amber">余2：{2,5,8}</text>`;
+      out += `<text x="176" y="74" class="rd-note-jade">余0：{3,6,9}</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  xsum: {
+    specs: ['9×9 棋盘', '填入 1~9', '盘外四边 · 首格定长求和'],
+    cards: [
+      {
+        icon: '∑',
+        label: '首格决定相加格数',
+        html: `盘外四边标注的数字等于从该边看进去的 ${pill('前 X 格之和', 'accent')}，其中 ${pill('X 为紧靠该边的第 1 格数字', 'blue')}。`,
+      },
+      {
+        icon: '①',
+        label: '极值线索秒定首格',
+        html: `线索为 ${pill('1', 'jade')} 时首格必为 1；线索为 ${pill('45', 'amber')} 时首格必为 9；线索为 3~5 时首格必为 2。`,
+      },
+    ],
+    caption: '例如行首数字 X = 3 时，左侧线索即为前 3 格之和（3 + 7 + 2 = 12）',
+    tips: [
+      '线索 1→首格1、线索 3/4/5→首格2、线索 45→首格9、线索 36~44→首格8，先扫极值线索最快。',
+      '记住每行满和为 45：若左侧 X 和较大，反过来从右侧剩余格推差值往往更轻松。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 48;
+      const oy = 24;
+      const s = 30;
+      out += `<text x="24" y="${oy + 21}" text-anchor="middle" class="rd-clue-big">12</text>`;
+      out += `<text x="40" y="${oy + 20}" text-anchor="middle" class="rd-note-accent">→</text>`;
+      const vals = ['3', '7', '2', '5', '9'];
+      for (let i = 0; i < 5; i++) {
+        out += svgCell(ox + i * s, oy, s, s, vals[i], i === 0 ? 'rd-fill-accent' : i < 3 ? 'rd-fill-jade' : '');
+      }
+      out += `<text x="140" y="76" text-anchor="middle" class="rd-note-jade">首格 X = 3 → 前 3 格之和：3 + 7 + 2 = 12 ✓</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
+
+  fortress: {
+    specs: ['9×9 棋盘', '填入 1~9', '阴影高地 > 相邻平地'],
+    cards: [
+      {
+        icon: '♜',
+        label: '高地严格大于平地',
+        html: `每个 ${pill('阴影堡垒格', 'blue')} 内的数字，必须 ${pill('严格大于', 'accent')} 所有与之上下左右相邻的白色平地格。`,
+      },
+      {
+        icon: '↔',
+        label: '同类相邻无限制',
+        html: `两个相邻的阴影堡垒格之间、或两个相邻的白色平地格之间，均 ${pill('没有大小限制', 'amber')}。`,
+      },
+    ],
+    caption: '阴影堡垒格必须大于紧邻的上下左右白色平地格（同色相邻不限制）',
+    tips: [
+      '被多格白色平地包围的堡垒格不可能填极小数（如 1、2），被堡垒包围的平地格不可能填 9。',
+      '结合 3×3 宫内 9 的位置：若宫内平地全与堡垒相邻，则 9 必定落在堡垒格中。',
+    ],
+    renderDiagram: () => {
+      let out = SVG_OPEN;
+      const ox = 20;
+      const oy = 12;
+      const s = 24;
+      const grid = [
+        { r: 0, c: 0, v: '3', f: false },
+        { r: 0, c: 1, v: '8', f: true },
+        { r: 0, c: 2, v: '5', f: false },
+        { r: 1, c: 0, v: '7', f: true },
+        { r: 1, c: 1, v: '6', f: true },
+        { r: 1, c: 2, v: '2', f: false },
+        { r: 2, c: 0, v: '4', f: false },
+        { r: 2, c: 1, v: '1', f: false },
+        { r: 2, c: 2, v: '9', f: true },
+      ];
+      for (const g of grid) {
+        out += svgCell(ox + g.c * s, oy + g.r * s, s, s, g.v, g.f ? 'rd-fortress-tile' : '');
+      }
+      out += `<rect x="${ox}" y="${oy}" width="${s * 3}" height="${s * 3}" rx="4" class="rd-frame-thick"/>`;
+      out += `<text x="112" y="32" class="rd-note-blue">■ 阴影堡垒：8, 7, 6, 9</text>`;
+      out += `<text x="112" y="53" class="rd-note-jade">✓ 8 &gt; 3,5；6 &gt; 2,1；7 &gt; 3,4</text>`;
+      out += `<text x="112" y="74" class="rd-note-muted">相邻堡垒 8 与 6 无大小限制</text>`;
+      return out + SVG_CLOSE;
+    },
+  },
 };
 
 export function renderVariantRuleSheet(variant: VariantId): HTMLElement {
