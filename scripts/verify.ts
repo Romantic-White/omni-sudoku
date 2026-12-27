@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { DIFFICULTIES, VARIANTS } from '../src/core/variants.ts';
+import { DIFFICULTIES, getDailyChallengeSpec, VARIANTS } from '../src/core/variants.ts';
 import { generateDeterministicBase, generatePuzzle } from '../src/core/generator.ts';
 import {
   compileContext,
@@ -751,7 +751,24 @@ for (const v of VARIANTS) {
 }
 console.log(`  [PASS] All ${negTested}/40 variants caught deliberate constraint violations cleanly!\n`);
 
-console.log('=== 2. Killer Sum Partition & Margin Math Auto-Eval Check ===');
+console.log('=== 2. Killer Sum Partition, Margin Math & Daily Challenge Consistency Check ===');
+// Daily challenge spec -> generated puzzle difficulty & variant must match 100% across multiple dates
+for (const sampleDate of ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28', '2027-01-01']) {
+  const dSpec = getDailyChallengeSpec(sampleDate);
+  const dPuzzle = generatePuzzle(dSpec.variant, dSpec.difficulty, {
+    seed: dSpec.seed,
+    dailyDate: dSpec.date,
+  });
+  assert(
+    dPuzzle.variant === dSpec.variant &&
+      dPuzzle.difficulty === dSpec.difficulty &&
+      dPuzzle.dailyDate === dSpec.date &&
+      dPuzzle.seed === dSpec.seed,
+    `Daily puzzle mismatch for ${sampleDate}: expected ${dSpec.variant}/${dSpec.difficulty}, got ${dPuzzle.variant}/${dPuzzle.difficulty}`
+  );
+  const dSolCount = countSolutions(dPuzzle.givens, dPuzzle.variant, dPuzzle.size, dPuzzle.constraints, 2, 200000);
+  assert(dSolCount === 1, `Daily puzzle for ${sampleDate} must have unique solution (got ${dSolCount})`);
+}
 const c3_7 = getKillerCombinations(3, 7);
 assert(c3_7.length === 1 && c3_7[0].join('+') === '1+2+4', `3 cells sum 7 expected [1+2+4], got ${JSON.stringify(c3_7)}`);
 const c2_17 = getKillerCombinations(2, 17);

@@ -396,6 +396,7 @@ export class OmniSudokuApp {
   private activeMobileExtraTool: MobileExtraToolId | null = null;
   private mobileCalcComboTab = false;
   private inHomeScreen = true;
+  private homeSubView: 'landing' | 'levels' = 'landing';
   private homeSelectedDiff: Difficulty = 'intermediate';
   private homeDiffTouched = false;
   private homeOpenCats = new Set<VariantCategory>(['classic']);
@@ -488,6 +489,7 @@ export class OmniSudokuApp {
       this.persist();
     }
     this.inHomeScreen = true;
+    this.homeSubView = 'landing';
     this.homeSelectedDiff = this.store.preferences.lastDifficulty;
     this.homeDiffTouched = false;
     const curCat = VARIANT_MAP[this.session?.puzzle.variant ?? this.store.preferences.lastVariant]?.category ?? 'classic';
@@ -495,6 +497,43 @@ export class OmniSudokuApp {
     this.shellEl.classList.add('is-home-screen');
     this.renderHomeScreen();
     soundEngine.tap();
+  }
+
+  private applyErrorCheckModeFromGame(nextMode: ErrorCheckMode): void {
+    const prevMode = this.store.preferences.errorCheckMode;
+    const prevPeak = this.session?.peakErrorCheckMode ?? prevMode;
+    this.store.preferences.errorCheckMode = nextMode;
+    if (!this.inHomeScreen) {
+      this.syncSessionPeakErrorCheck(nextMode);
+    }
+    saveStore(this.store);
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusOverlay();
+    if (this.inHomeScreen) this.renderHomeScreen();
+
+    if (!this.inHomeScreen && prevMode !== nextMode) {
+      const nextMeta = ERROR_CHECK_TIER_MAP[nextMode];
+      const newPeak = this.session?.peakErrorCheckMode ?? nextMode;
+      const peakMeta = ERROR_CHECK_TIER_MAP[newPeak];
+      if (newPeak !== prevPeak) {
+        this.modals.toast(
+          `已切换至「${nextMeta.label}」模式（本局最高档已记录为：${peakMeta.label}）`,
+          'info',
+          2200
+        );
+      } else if (newPeak !== nextMode) {
+        this.modals.toast(
+          `已切回「${nextMeta.label}」（本局曾开启「${peakMeta.label}」，榜单仍按最高档记录）`,
+          'info',
+          2400
+        );
+      } else {
+        this.modals.toast(`已切换至「${nextMeta.label}」模式`, 'info', 1600);
+      }
+    }
   }
 
   private enterGameScreen(): void {
@@ -522,6 +561,63 @@ export class OmniSudokuApp {
 
   private renderHomeScreen(): void {
     if (!this.homeScreenEl) return;
+
+    const curTheme = this.store.preferences.theme;
+    const themeLabelMap: Record<ThemeId, string> = {
+      paper: '温润宣纸',
+      bamboo: '静谧青竹',
+      night: '深色夜览',
+    };
+
+    // Level-1 Minimalist Landing Page (Title + 3 Buttons ONLY + Bottom-Right Author Signature)
+    if (this.homeSubView === 'landing') {
+      this.homeScreenEl.classList.add('is-landing');
+      this.homeScreenEl.classList.remove('is-levels');
+      this.homeScreenEl.innerHTML = `
+        <div class="landing-view">
+          <div class="landing-center">
+            <div class="landing-hero">
+              <span class="brand-seal landing-seal">象</span>
+              <h1 class="landing-title">万象数独</h1>
+              <div class="landing-sub-row">
+                <span class="landing-en">Omni Sudoku</span>
+                <span class="landing-ver">${APP_VERSION}</span>
+              </div>
+            </div>
+
+            <nav class="landing-menu" aria-label="主菜单">
+              <button type="button" class="landing-btn is-primary" id="landing-levels-btn">选择关卡</button>
+              <button type="button" class="landing-btn" id="landing-settings-btn">设置</button>
+              <button type="button" class="landing-btn" id="landing-theme-btn">
+                <span class="htp-dot dot-${curTheme}"></span>
+                <span>主题 · ${themeLabelMap[curTheme]}</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="landing-author-sig">${APP_AUTHOR}</div>
+        </div>
+      `;
+
+      this.homeScreenEl.querySelector('#landing-levels-btn')?.addEventListener('click', () => {
+        this.homeSubView = 'levels';
+        soundEngine.tap();
+        this.renderHomeScreen();
+      });
+      this.homeScreenEl.querySelector('#landing-settings-btn')?.addEventListener('click', () => {
+        this.openSettingsModal();
+      });
+      this.homeScreenEl.querySelector('#landing-theme-btn')?.addEventListener('click', () => {
+        const order: ThemeId[] = ['paper', 'bamboo', 'night'];
+        const next = order[(order.indexOf(this.store.preferences.theme) + 1) % order.length];
+        this.setTheme(next, true);
+      });
+      return;
+    }
+
+    // Level-2 Level Selection Page (40 Variants, 5 Difficulties, 4 Modes, Daily, Utilities)
+    this.homeScreenEl.classList.remove('is-landing');
+    this.homeScreenEl.classList.add('is-levels');
 
     const today = getTodayDateString();
     const dailySpec = getDailyChallengeSpec(today);
@@ -572,7 +668,6 @@ export class OmniSudokuApp {
       }
     }
 
-    const curTheme = this.store.preferences.theme;
     const curErrMode = this.store.preferences.errorCheckMode;
     const curErrMeta = ERROR_CHECK_TIER_MAP[curErrMode] ?? ERROR_CHECK_TIER_MAP.conflict;
     const fsActive = isFullscreen();
@@ -580,15 +675,19 @@ export class OmniSudokuApp {
     this.homeScreenEl.innerHTML = `
       <div class="home-inner">
         <header class="home-header">
-          <div class="home-brand">
-            <span class="brand-seal home-seal">象</span>
-            <div class="home-brand-copy">
-              <div class="home-title-row">
-                <h1 class="home-title">万象数独</h1>
-                <span class="home-en">Omni Sudoku</span>
-                <span class="home-ver">${APP_VERSION}</span>
+          <div class="home-header-left">
+            <button type="button" class="home-back-btn" id="home-back-landing-btn" aria-label="返回主页">
+              <span>← 返回主页</span>
+            </button>
+            <div class="home-brand">
+              <span class="brand-seal home-seal">象</span>
+              <div class="home-brand-copy">
+                <div class="home-title-row">
+                  <h1 class="home-title">选择关卡</h1>
+                  <span class="home-ver">${APP_VERSION}</span>
+                </div>
+                <p class="home-tagline">四十种变体数独 · 进入棋盘后开始计时</p>
               </div>
-              <p class="home-tagline">四十种变体数独 · 选定关卡后再开始计时</p>
             </div>
           </div>
           ${
@@ -748,6 +847,12 @@ export class OmniSudokuApp {
     }
 
     // Bind home screen controls
+    this.homeScreenEl.querySelector('#home-back-landing-btn')?.addEventListener('click', () => {
+      this.homeSubView = 'landing';
+      soundEngine.tap();
+      this.renderHomeScreen();
+    });
+
     if (resumeCandidate) {
       const target = resumeCandidate;
       this.homeScreenEl.querySelector('#home-resume-btn')?.addEventListener('click', () => {
@@ -1963,13 +2068,6 @@ export class OmniSudokuApp {
             </div>`
           : ''
       }
-      <div class="assist-sub-label">提醒与查错模式</div>
-      <div class="qp-seg cols-4" id="as-err-seg">
-        ${ERROR_CHECK_TIERS.map(
-          (t) =>
-            `<button type="button" class="qp-seg-btn${prefs.errorCheckMode === t.id ? ' active' : ''}" data-mode="${t.id}">${t.label}</button>`
-        ).join('')}
-      </div>
       <div class="assist-sub-label">快捷显示与清理</div>
       <div class="tile-action-bar cols-2">
         <button type="button" class="wb-chip-toggle${prefs.showRulers ? ' active' : ''}" id="as-rulers">坐标标尺</button>
@@ -1999,21 +2097,6 @@ export class OmniSudokuApp {
     container.querySelector('#as-bm-clear')?.addEventListener('click', () => {
       this.handleBookmarkClear();
       rerenderSelf();
-    });
-    container.querySelectorAll('#as-err-seg .qp-seg-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
-        this.store.preferences.errorCheckMode = nextMode;
-        this.syncSessionPeakErrorCheck(nextMode);
-        saveStore(this.store);
-        soundEngine.tap();
-        this.renderBoard();
-        this.renderWorkbench();
-        this.renderMobileDock();
-        this.renderStatusOverlay();
-        if (this.inHomeScreen) this.renderHomeScreen();
-        rerenderSelf();
-      });
     });
     container.querySelector('#as-rulers')?.addEventListener('click', () => {
       this.store.preferences.showRulers = !this.store.preferences.showRulers;
@@ -2675,7 +2758,12 @@ export class OmniSudokuApp {
     this.calcComboSum = '';
     this.calcComboStruck.clear();
 
-    if (this.store.dailySession && this.store.dailySession.puzzle.dailyDate === spec.date) {
+    if (
+      this.store.dailySession &&
+      this.store.dailySession.puzzle.dailyDate === spec.date &&
+      this.store.dailySession.puzzle.variant === spec.variant &&
+      this.store.dailySession.puzzle.difficulty === spec.difficulty
+    ) {
       this.session = normalizeSessionNotes(this.store.dailySession);
       this.syncSessionPeakErrorCheck();
     } else {
@@ -2686,6 +2774,11 @@ export class OmniSudokuApp {
       this.session = createFreshSession(puzzle, this.store.preferences.errorCheckMode);
       this.store.dailySession = this.session;
     }
+
+    // Sync active daily difficulty across preferences & level-picker state so every badge & pill matches 100%!
+    this.store.preferences.lastDifficulty = this.session.puzzle.difficulty;
+    this.homeSelectedDiff = this.session.puzzle.difficulty;
+    this.homeDiffTouched = false;
 
     this.floatingTools = Boolean(VARIANT_MAP[spec.variant]?.isGiant);
     this.floatingMinimized = false;
@@ -4089,9 +4182,21 @@ export class OmniSudokuApp {
 
       <div class="dd-section-label">
         <span>选择难度</span>
-        <span class="rail-hint">当前：${safeDiffName(curDiff)}级</span>
+        <span class="rail-hint">当前：${safeDiffName(curDiff)}</span>
       </div>
       <div class="diff-row" id="dd-diff-row"></div>
+
+      <div class="dd-section-label">
+        <span>提醒与查错模式</span>
+        <span class="rail-hint">${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).label}</span>
+      </div>
+      <div class="qp-seg cols-4 dd-err-seg" id="dd-err-seg">
+        ${ERROR_CHECK_TIERS.map(
+          (t) =>
+            `<button type="button" class="qp-seg-btn${this.store.preferences.errorCheckMode === t.id ? ' active' : ''}" data-mode="${t.id}">${t.label}</button>`
+        ).join('')}
+      </div>
+      <div class="dd-mode-desc">${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).desc}</div>
     `;
 
     this.dropdownPanelEl.querySelector('#dd-daily')?.addEventListener('click', () => {
@@ -4171,11 +4276,19 @@ export class OmniSudokuApp {
     for (const d of DIFFICULTIES) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `diff-chip${!this.isDailyMode && curDiff === d.id ? ' active' : ''}`;
+      btn.className = `diff-chip${curDiff === d.id ? ' active' : ''}`;
       btn.textContent = d.name;
       btn.addEventListener('click', () => void this.selectDifficulty(d.id));
       diffRow.appendChild(btn);
     }
+
+    this.dropdownPanelEl.querySelectorAll('#dd-err-seg .qp-seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+        this.applyErrorCheckModeFromGame(nextMode);
+        this.renderVariantDropdownPanel();
+      });
+    });
   }
 
   /**
@@ -6003,8 +6116,17 @@ export class OmniSudokuApp {
         </div>
         <div class="drawer-categories" id="dr-variants"></div>
 
-        <div class="drawer-label">选择难度并开新局（当前：${safeDiffName(selectedDiff)}级）</div>
+        <div class="drawer-label">选择难度并开新局（当前：${safeDiffName(selectedDiff)}）</div>
         <div class="diff-row drawer-diff" id="dr-diffs"></div>
+
+        <div class="drawer-label">提醒与查错模式（当前：${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).label}）</div>
+        <div class="qp-seg cols-4 dd-err-seg" id="dr-err-seg">
+          ${ERROR_CHECK_TIERS.map(
+            (t) =>
+              `<button type="button" class="qp-seg-btn${this.store.preferences.errorCheckMode === t.id ? ' active' : ''}" data-mode="${t.id}">${t.label}</button>`
+          ).join('')}
+        </div>
+        <div class="dd-mode-desc">${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).desc}</div>
 
         <div class="drawer-actions">
           <button type="button" class="omni-btn primary flex-1" id="dr-new">新开一局</button>
@@ -6092,6 +6214,14 @@ export class OmniSudokuApp {
         });
         dRow.appendChild(btn);
       }
+
+      body.querySelectorAll('#dr-err-seg .qp-seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+          this.applyErrorCheckModeFromGame(nextMode);
+          renderDrawer();
+        });
+      });
 
       body.querySelector('#dr-new')?.addEventListener('click', () => {
         close();
@@ -6215,17 +6345,7 @@ export class OmniSudokuApp {
       body.querySelectorAll('#st-err-seg .qp-seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
-          this.store.preferences.errorCheckMode = nextMode;
-          if (!this.inHomeScreen) {
-            this.syncSessionPeakErrorCheck(nextMode);
-          }
-          saveStore(this.store);
-          soundEngine.tap();
-          this.renderBoard();
-          this.renderWorkbench();
-          this.renderMobileDock();
-          this.renderStatusOverlay();
-          if (this.inHomeScreen) this.renderHomeScreen();
+          this.applyErrorCheckModeFromGame(nextMode);
           renderSettings();
         });
       });
