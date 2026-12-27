@@ -8,6 +8,7 @@ import {
   VARIANT_MAP,
 } from '../core/variants.ts';
 import { getWindokuWindowIndex } from '../core/solver.ts';
+import { auditRunIntegrity } from './runAudit.ts';
 
 interface PosterPalette {
   bg: string;
@@ -192,30 +193,33 @@ export function renderVictoryPosterDataUrl(
     metricY + 168
   );
 
-  // Badges
-  const badges: string[] = [];
-  if (session.mistakes === 0) badges.push('✦ 零错通关');
-  if (session.hintsUsed === 0) badges.push('✦ 零提示纯推理');
-  if (errorCheckMode === 'off') badges.push('✦ 纯硬核模式');
-  if (puzzle.dailyDate) badges.push(`✦ 每日精选 ${puzzle.dailyDate}`);
-  if (!session.autoCandidatesUsed) badges.push('✦ 手动草稿');
-  if (badges.length === 0) badges.push('✦ 全盘完解');
+  // Honest Run-Integrity Audit Badges (Never fake "纯硬核" / "零提示纯推理"!)
+  const audit = auditRunIntegrity({
+    hintsUsed: session.hintsUsed,
+    peakErrorCheckMode: session.peakErrorCheckMode ?? errorCheckMode,
+    usedAutoCandidates: Boolean(session.usedAutoCandidates || session.autoCandidatesUsed),
+    usedBookmarkRestore: Boolean(session.usedBookmarkRestore),
+  });
+  const badges: string[] = [`✦ ${audit.honorTag}`];
+  for (const b of audit.assistBadges) badges.push(b.label);
+  if (session.mistakes === 0 && audit.errorCheckTier !== 'off') badges.push('零错通关');
+  if (puzzle.dailyDate) badges.push(`每日精选 ${puzzle.dailyDate}`);
 
   let bx = leftX;
   let by = 466;
-  ctx.font = '600 16px "PingFang SC", "Microsoft YaHei", sans-serif';
-  for (const label of badges.slice(0, 4)) {
-    const tw = ctx.measureText(label).width + 28;
-    if (bx + tw > leftX + 410) {
+  ctx.font = '600 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+  for (const label of badges.slice(0, 5)) {
+    const tw = ctx.measureText(label).width + 24;
+    if (bx + tw > leftX + 420) {
       bx = leftX;
-      by += 44;
+      by += 40;
     }
-    drawRoundedRect(ctx, bx, by, tw, 34, 17);
+    drawRoundedRect(ctx, bx, by, tw, 32, 16);
     ctx.fillStyle = p.accentSoft;
     ctx.fill();
     ctx.fillStyle = p.accent;
-    ctx.fillText(label, bx + 14, by + 23);
-    bx += tw + 10;
+    ctx.fillText(label, bx + 12, by + 21);
+    bx += tw + 8;
   }
 
   // Footer signature
@@ -505,28 +509,34 @@ export function renderRecordPosterDataUrl(record: RecordEntry, theme: ThemeId): 
     metricY + 168
   );
 
-  const badges: string[] = [];
-  if (record.mistakes === 0) badges.push('✦ 零错通关');
-  if (record.hintsUsed === 0) badges.push('✦ 零提示纯推理');
-  if (record.errorCheckMode === 'off') badges.push('✦ 纯硬核模式');
-  if (record.dailyDate) badges.push(`✦ 每日精选 ${record.dailyDate}`);
-  if (badges.length === 0) badges.push('✦ 全盘完解');
+  const audit = auditRunIntegrity({
+    hintsUsed: record.hintsUsed,
+    peakErrorCheckMode: record.peakErrorCheckMode,
+    usedAutoCandidates: record.usedAutoCandidates,
+    usedBookmarkRestore: record.usedBookmarkRestore,
+  });
+  const badges: string[] = [`✦ ${audit.honorTag}`];
+  for (const b of audit.assistBadges) badges.push(b.label);
+  if (record.mistakes === 0 && audit.errorCheckTier !== 'off' && audit.errorCheckTier !== 'legacy') {
+    badges.push('零错通关');
+  }
+  if (record.dailyDate) badges.push(`每日精选 ${record.dailyDate}`);
 
   let bx = leftX;
   let by = 466;
-  ctx.font = '600 16px "PingFang SC", "Microsoft YaHei", sans-serif';
-  for (const label of badges.slice(0, 4)) {
-    const tw = ctx.measureText(label).width + 28;
-    if (bx + tw > leftX + 410) {
+  ctx.font = '600 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+  for (const label of badges.slice(0, 5)) {
+    const tw = ctx.measureText(label).width + 24;
+    if (bx + tw > leftX + 420) {
       bx = leftX;
-      by += 44;
+      by += 40;
     }
-    drawRoundedRect(ctx, bx, by, tw, 34, 17);
+    drawRoundedRect(ctx, bx, by, tw, 32, 16);
     ctx.fillStyle = p.accentSoft;
     ctx.fill();
     ctx.fillStyle = p.accent;
-    ctx.fillText(label, bx + 14, by + 23);
-    bx += tw + 10;
+    ctx.fillText(label, bx + 12, by + 21);
+    bx += tw + 8;
   }
 
   const dateObj = new Date(record.completedAt);

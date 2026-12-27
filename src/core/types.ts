@@ -46,11 +46,11 @@ export type GridSize = 4 | 6 | 9 | 12 | 15 | 21;
 
 export type MaxDigit = 4 | 6 | 9 | 12;
 
-export type Difficulty = 'beginner' | 'intermediate' | 'expert' | 'master';
+export type Difficulty = 'beginner' | 'intermediate' | 'expert' | 'master' | 'grandmaster';
 
 export type ThemeId = 'paper' | 'bamboo' | 'night';
 
-export type ErrorCheckMode = 'off' | 'conflict' | 'solution';
+export type ErrorCheckMode = 'strict' | 'off' | 'conflict' | 'solution';
 
 export type SelectionMode = 'auto' | 'sudokupad' | 'sticky';
 
@@ -362,6 +362,12 @@ export interface GameSession {
   mistakes: number;
   hintsUsed: number;
   autoCandidatesUsed: boolean;
+  /** Monotonic highest error-check tier ever enabled during this run (off < conflict < solution) */
+  peakErrorCheckMode?: ErrorCheckMode;
+  /** Permanent flag: true once auto-fill candidates was triggered during this run */
+  usedAutoCandidates?: boolean;
+  /** Permanent flag: true once bookmark restore was triggered during this run */
+  usedBookmarkRestore?: boolean;
   completed: boolean;
   completedAt?: number;
   updatedAt: number;
@@ -375,6 +381,10 @@ export interface RecordEntry {
   mistakes: number;
   hintsUsed: number;
   errorCheckMode: ErrorCheckMode;
+  /** Monotonic peak error-check tier during this run (undefined only on legacy records) */
+  peakErrorCheckMode?: ErrorCheckMode;
+  usedAutoCandidates?: boolean;
+  usedBookmarkRestore?: boolean;
   dailyDate?: string;
   completedAt: number;
   /** Compact optional board snapshot (symbols joined) for rendering mini-board in leaderboard poster & replay */

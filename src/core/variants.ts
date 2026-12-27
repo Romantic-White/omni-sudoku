@@ -823,6 +823,7 @@ export const DIFFICULTIES: readonly DifficultyMeta[] = [
   { id: 'intermediate', name: '进阶', enName: 'Intermediate', badgeColor: '#3A729E' },
   { id: 'expert', name: '精通', enName: 'Expert', badgeColor: '#B86A28' },
   { id: 'master', name: '大师', enName: 'Master', badgeColor: '#A83B3B' },
+  { id: 'grandmaster', name: '宗师', enName: 'Grandmaster', badgeColor: '#6D28D9' },
 ] as const;
 
 export const DIFFICULTY_MAP: Record<Difficulty, DifficultyMeta> = DIFFICULTIES.reduce(

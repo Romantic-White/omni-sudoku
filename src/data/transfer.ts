@@ -260,6 +260,8 @@ interface SlimBookmarkV2 extends SlimBoardLayersV2 {
   sc: number;
 }
 
+const ERROR_MODES: readonly ErrorCheckMode[] = ['strict', 'off', 'conflict', 'solution'];
+
 interface SlimSessionV2 extends SlimBoardLayersV2 {
   p: SlimPuzzleV2;
   es?: Record<string, string>;
@@ -273,6 +275,8 @@ interface SlimSessionV2 extends SlimBoardLayersV2 {
   ms?: number;
   ht?: number;
   ac?: 1;
+  pe?: 0 | 1 | 2 | 3;
+  br?: 1;
   cp?: 1;
   ca?: number;
   ua?: number;
@@ -288,7 +292,8 @@ type SlimRecordV2 = [
   ErrorCheckMode,
   number, // completedAt
   string | null, // dailyDate
-  [GridSize, MaxDigit | null, string, string] | null // boardSnap
+  [GridSize, MaxDigit | null, string, string] | null, // boardSnap
+  [number | null, 0 | 1, 0 | 1]? // optional audit tuple: [peakErrIdx, usedAutoCandidates, usedBookmarkRestore]
 ];
 
 type SlimDailyRecordV2 = [
@@ -668,7 +673,12 @@ function encodeSessionV2(s: GameSession): SlimSessionV2 {
   if (s.elapsedSeconds) out.el = s.elapsedSeconds;
   if (s.mistakes) out.ms = s.mistakes;
   if (s.hintsUsed) out.ht = s.hintsUsed;
-  if (s.autoCandidatesUsed) out.ac = 1;
+  if (s.autoCandidatesUsed || s.usedAutoCandidates) out.ac = 1;
+  if (s.peakErrorCheckMode) {
+    const peIdx = ERROR_MODES.indexOf(s.peakErrorCheckMode);
+    if (peIdx >= 0) out.pe = peIdx as 0 | 1 | 2 | 3;
+  }
+  if (s.usedBookmarkRestore) out.br = 1;
   if (s.completed) out.cp = 1;
   if (s.completedAt !== undefined) out.ca = s.completedAt;
   if (s.updatedAt) out.ua = s.updatedAt;
@@ -717,6 +727,9 @@ function decodeSessionV2(raw: SlimSessionV2): GameSession | null {
     mistakes: raw.ms ?? 0,
     hintsUsed: raw.ht ?? 0,
     autoCandidatesUsed: raw.ac === 1,
+    ...(raw.pe !== undefined && ERROR_MODES[raw.pe] ? { peakErrorCheckMode: ERROR_MODES[raw.pe] } : {}),
+    usedAutoCandidates: raw.ac === 1,
+    usedBookmarkRestore: raw.br === 1,
     completed: raw.cp === 1,
     ...(raw.ca !== undefined ? { completedAt: raw.ca } : {}),
     updatedAt: raw.ua ?? Date.now(),
@@ -798,20 +811,31 @@ function buildSlimPayloadV2(store: PersistedStore): SlimStoreV2 {
   }
 
   if (store.records.length > 0) {
-    out.rc = store.records.map((r) => [
-      r.id,
-      r.variant,
-      r.difficulty,
-      r.elapsedSeconds,
-      r.mistakes,
-      r.hintsUsed,
-      r.errorCheckMode,
-      r.completedAt,
-      r.dailyDate ?? null,
-      r.boardSnap
-        ? [r.boardSnap.size, r.boardSnap.maxDigit ?? null, r.boardSnap.givens, r.boardSnap.solution]
-        : null,
-    ]);
+    out.rc = store.records.map((r) => {
+      const tuple: SlimRecordV2 = [
+        r.id,
+        r.variant,
+        r.difficulty,
+        r.elapsedSeconds,
+        r.mistakes,
+        r.hintsUsed,
+        r.errorCheckMode,
+        r.completedAt,
+        r.dailyDate ?? null,
+        r.boardSnap
+          ? [r.boardSnap.size, r.boardSnap.maxDigit ?? null, r.boardSnap.givens, r.boardSnap.solution]
+          : null,
+      ];
+      if (r.peakErrorCheckMode !== undefined || r.usedAutoCandidates || r.usedBookmarkRestore) {
+        const peIdx = r.peakErrorCheckMode ? ERROR_MODES.indexOf(r.peakErrorCheckMode) : -1;
+        tuple.push([
+          peIdx >= 0 ? peIdx : null,
+          r.usedAutoCandidates ? 1 : 0,
+          r.usedBookmarkRestore ? 1 : 0,
+        ]);
+      }
+      return tuple;
+    });
   }
 
   const dcKeys = Object.keys(store.dailyCompleted);
@@ -890,6 +914,14 @@ function expandSlimPayloadV2(raw: unknown): PersistedStore | null {
           givens: t[9][2],
           solution: t[9][3],
         };
+      }
+      if (Array.isArray(t[10]) && t[10].length >= 3) {
+        const peIdx = t[10][0];
+        if (typeof peIdx === 'number' && ERROR_MODES[peIdx]) {
+          entry.peakErrorCheckMode = ERROR_MODES[peIdx];
+        }
+        entry.usedAutoCandidates = t[10][1] === 1;
+        entry.usedBookmarkRestore = t[10][2] === 1;
       }
       recs.push(entry);
     }

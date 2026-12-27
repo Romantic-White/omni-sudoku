@@ -33,6 +33,7 @@ import {
   parseSaveJson,
 } from '../src/data/transfer.ts';
 import { evaluateMarginMath } from '../src/ui/boardRenderer.ts';
+import { auditRunIntegrity, maxErrorCheckMode } from '../src/utils/runAudit.ts';
 
 let passed = 0;
 let failed = 0;
@@ -46,8 +47,9 @@ function assert(cond: boolean, msg: string): void {
   }
 }
 
-console.log(`=== 1. ${VARIANTS.length} Variants x 4 Difficulties (${VARIANTS.length * 4} Combinations) Verification ===`);
+console.log(`=== 1. ${VARIANTS.length} Variants x ${DIFFICULTIES.length} Difficulties (${VARIANTS.length * DIFFICULTIES.length} Combinations) Verification ===`);
 assert(VARIANTS.length === 40, `Expected 40 total variants, got ${VARIANTS.length}`);
+assert(DIFFICULTIES.length === 5, `Expected 5 difficulties (including grandmaster), got ${DIFFICULTIES.length}`);
 
 /**
  * Independent ground-truth mathematical verifier (zero reliance on solver.ts conflict rules!)
@@ -760,7 +762,86 @@ assert(evaluateMarginMath('17') === null, 'Plain number should not trigger eval 
 console.log('  [PASS] Killer combinations & Margin quick math auto-eval verified');
 
 console.log('\n=== 3. Save / Transfer (OMNI2: deflate-raw + OMNI1: Compat + JSON + 4-Side Notes) Check ===');
-// 3a. Verify 100% deterministic puzzle base reconstruction across diverse variants
+// 3a. Verify 4-tier monotonic peakErrorCheckMode (strict < off < conflict < solution) & honest runAudit rules
+assert(maxErrorCheckMode('strict', 'strict') === 'strict', 'strict -> strict must be strict');
+assert(maxErrorCheckMode('strict', 'off') === 'off', 'strict -> off must escalate');
+assert(maxErrorCheckMode('off', 'strict') === 'off', 'off -> strict MUST stay off (monotonic peak)');
+assert(maxErrorCheckMode('off', 'conflict') === 'conflict', 'off -> conflict must escalate');
+assert(maxErrorCheckMode('conflict', 'solution') === 'solution', 'conflict -> solution must escalate');
+assert(maxErrorCheckMode('solution', 'strict') === 'solution', 'solution -> strict MUST stay solution (monotonic peak)');
+assert(maxErrorCheckMode('conflict', 'off') === 'conflict', 'conflict -> off MUST stay conflict (monotonic peak)');
+
+const auditStrict = auditRunIntegrity({
+  hintsUsed: 0,
+  peakErrorCheckMode: 'strict',
+  usedAutoCandidates: false,
+  usedBookmarkRestore: false,
+});
+assert(
+  auditStrict.isPureHardcore &&
+    auditStrict.honorTag === '极致硬核 · 零提示盲解' &&
+    auditStrict.errorCheckLabel === '完全关闭（交卷）',
+  'Strict zero-assist run must earn ultra hardcore blind-solve tag'
+);
+
+const auditPure = auditRunIntegrity({
+  hintsUsed: 0,
+  peakErrorCheckMode: 'off',
+  usedAutoCandidates: false,
+  usedBookmarkRestore: false,
+});
+assert(
+  auditPure.isPureHardcore &&
+    auditPure.honorTag === '纯硬核 · 零辅助推理' &&
+    auditPure.errorCheckLabel === '无查错（含绿波）',
+  'Pure hardcore run must pass auditRunIntegrity'
+);
+
+const auditConflict = auditRunIntegrity({
+  hintsUsed: 0,
+  peakErrorCheckMode: 'conflict',
+  usedAutoCandidates: false,
+  usedBookmarkRestore: false,
+});
+assert(
+  !auditConflict.isPureHardcore &&
+    !auditConflict.honorTag.includes('纯硬核') &&
+    !auditConflict.honorTag.includes('极致硬核') &&
+    !auditConflict.honorTag.includes('零提示纯推理') &&
+    auditConflict.assistBadges.some((b) => b.label === '规则冲突'),
+  'Conflict error-check run MUST NOT receive pure hardcore tag'
+);
+
+const auditAutoCand = auditRunIntegrity({
+  hintsUsed: 0,
+  peakErrorCheckMode: 'strict',
+  usedAutoCandidates: true,
+  usedBookmarkRestore: false,
+});
+assert(
+  !auditAutoCand.isPureHardcore &&
+    !auditAutoCand.honorTag.includes('纯硬核') &&
+    !auditAutoCand.honorTag.includes('极致硬核') &&
+    auditAutoCand.assistBadges.some((b) => b.label === '自动候选'),
+  'Auto-candidates run MUST NOT receive pure hardcore tag even in strict mode'
+);
+
+const auditSolutionAndBm = auditRunIntegrity({
+  hintsUsed: 2,
+  peakErrorCheckMode: 'solution',
+  usedAutoCandidates: true,
+  usedBookmarkRestore: true,
+});
+assert(
+  !auditSolutionAndBm.isPureHardcore &&
+    auditSolutionAndBm.assistBadges.some((b) => b.label === '终盘标错') &&
+    auditSolutionAndBm.assistBadges.some((b) => b.label === '自动候选') &&
+    auditSolutionAndBm.assistBadges.some((b) => b.label === '提示 ×2') &&
+    auditSolutionAndBm.assistBadges.some((b) => b.label === '快照回档'),
+  'All used assists + peak solution tier must be explicitly badged'
+);
+
+// 3b. Verify 100% deterministic puzzle base reconstruction across diverse variants (including grandmaster!)
 for (const detVariant of [
   'classic',
   'samurai',
@@ -804,9 +885,12 @@ store.preferences.largeFont = true;
 store.preferences.errorCheckMode = 'off';
 store.preferences.showRulers = true;
 store.preferences.allowRightDragPan = true;
-const pClassic = generatePuzzle('classic', 'beginner', { seed: 'save-test-classic' });
+const pClassic = generatePuzzle('classic', 'grandmaster', { seed: 'save-test-classic-gm' });
 const pKiller = generatePuzzle('killer', 'expert', { seed: 'save-test-killer' });
-const sClassic = createFreshSession(pClassic);
+const sClassic = createFreshSession(pClassic, 'solution');
+sClassic.usedAutoCandidates = true;
+sClassic.autoCandidatesUsed = true;
+sClassic.usedBookmarkRestore = true;
 const firstEmpty = sClassic.values.indexOf(0);
 sClassic.values[firstEmpty] = pClassic.solution[firstEmpty];
 const secondEmpty = sClassic.values.indexOf(0);
@@ -851,8 +935,8 @@ store.preferences.toolPanels.calc45 = true;
 store.preferences.toolPreset = 'recommended';
 store.sessions.classic = sClassic;
 
-// Active killer session (with user progress)
-const sKiller = createFreshSession(pKiller);
+// Active killer session (with user progress & strict error-check tier roundtrip check)
+const sKiller = createFreshSession(pKiller, 'strict');
 const killerEmpty = sKiller.values.indexOf(0);
 sKiller.values[killerEmpty] = pKiller.solution[killerEmpty];
 sKiller.centerNotes[sKiller.values.indexOf(0)] = (1 << 1) | (1 << 4);
@@ -889,11 +973,14 @@ store.sessions.sohei = sSoheiUntouched;
 addCompletionRecord(store, {
   id: 'rec-1',
   variant: 'classic',
-  difficulty: 'beginner',
+  difficulty: 'grandmaster',
   elapsedSeconds: 125,
   mistakes: 0,
   hintsUsed: 0,
-  errorCheckMode: 'off',
+  errorCheckMode: 'solution',
+  peakErrorCheckMode: 'solution',
+  usedAutoCandidates: true,
+  usedBookmarkRestore: true,
   completedAt: Date.now(),
   boardSnap: {
     size: 9,
@@ -974,9 +1061,10 @@ if (decodedV2.ok) {
   );
   assert(
     Boolean(decodedV2.store.sessions.killer) &&
+      decodedV2.store.sessions.killer?.peakErrorCheckMode === 'strict' &&
       decodedV2.store.sessions.killer?.values[killerEmpty] === pKiller.solution[killerEmpty] &&
       JSON.stringify(decodedV2.store.sessions.killer?.puzzle.constraints) === JSON.stringify(pKiller.constraints),
-    'OMNI2: Seed-reconstructed Killer session or cages mismatch after roundtrip'
+    'OMNI2: Seed-reconstructed Killer session, strict peakErrorCheckMode, or cages mismatch after roundtrip'
   );
   assert(
     Boolean(decodedV2.store.sessions.mega12) && decodedV2.store.sessions.mega12?.candidateColors['0:12'] === 4,
@@ -1001,7 +1089,21 @@ if (decodedV2.ok) {
     !decodedV2.store.sessions.sohei,
     'OMNI2: Untouched empty sohei session should be omitted for compactness'
   );
-  assert(getTopRecords(decodedV2.store, 'classic', 'beginner', 50).length === 1, 'OMNI2: Top record lost after roundtrip');
+  assert(
+    decodedV2.store.sessions.classic?.puzzle.difficulty === 'grandmaster' &&
+      decodedV2.store.sessions.classic?.peakErrorCheckMode === 'solution' &&
+      decodedV2.store.sessions.classic?.usedAutoCandidates === true &&
+      decodedV2.store.sessions.classic?.usedBookmarkRestore === true,
+    'OMNI2: grandmaster difficulty or session audit flags lost after roundtrip'
+  );
+  const gmRecs = getTopRecords(decodedV2.store, 'classic', 'grandmaster', 50);
+  assert(
+    gmRecs.length === 1 &&
+      gmRecs[0].peakErrorCheckMode === 'solution' &&
+      gmRecs[0].usedAutoCandidates === true &&
+      gmRecs[0].usedBookmarkRestore === true,
+    'OMNI2: Grandmaster top record or record audit flags lost after roundtrip'
+  );
   assert(Boolean(decodedV2.store.dailyCompleted['2026-12-25']), 'OMNI2: Daily check-in lost after roundtrip');
 }
 

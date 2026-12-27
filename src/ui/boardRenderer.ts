@@ -16,7 +16,6 @@ import {
   evaluateAllSkyscraperClues,
   evaluateAllXSumClues,
   findRuleConflicts,
-  getDisjointGroupIndex,
   getRelatedHighlights,
   getWindokuWindowIndex,
   type CompiledContext,
@@ -24,18 +23,6 @@ import {
 import { formatSymbol, getColLabel, getPuzzleMaxDigit } from '../core/variants.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-
-const DISJOINT_DOT_COLORS = [
-  '#d64545',
-  '#2563eb',
-  '#1e9e63',
-  '#d98218',
-  '#7c3aed',
-  '#0891b2',
-  '#db2777',
-  '#65a30d',
-  '#78553a',
-] as const;
 
 const INK_HEX: Record<DrawInkColor, string> = {
   red: '#D64545',
@@ -99,51 +86,6 @@ export function evaluateMarginMath(raw: string): number | null {
     total += Number(tok);
   }
   return Number.isFinite(total) ? total : null;
-}
-
-/** Greedy graph coloring for Killer cages so adjacent cages use distinct pastel tints */
-function assignKillerCageColors(
-  cages: NonNullable<GameSession['puzzle']['constraints']['killerCages']>,
-  n: number
-): number[] {
-  const cageOf = new Int16Array(n * n).fill(-1);
-  cages.forEach((c, idx) => {
-    for (const cell of c.cells) cageOf[cell] = idx;
-  });
-
-  const adj: Array<Set<number>> = cages.map(() => new Set<number>());
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      const a = cageOf[r * n + c];
-      if (a < 0) continue;
-      if (c + 1 < n) {
-        const b = cageOf[r * n + c + 1];
-        if (b >= 0 && b !== a) {
-          adj[a].add(b);
-          adj[b].add(a);
-        }
-      }
-      if (r + 1 < n) {
-        const b = cageOf[(r + 1) * n + c];
-        if (b >= 0 && b !== a) {
-          adj[a].add(b);
-          adj[b].add(a);
-        }
-      }
-    }
-  }
-
-  const colors = new Array<number>(cages.length).fill(0);
-  for (let i = 0; i < cages.length; i++) {
-    const used = new Set<number>();
-    for (const nb of adj[i]) {
-      if (nb < i) used.add(colors[nb]);
-    }
-    let pick = 0;
-    while (used.has(pick) && pick < 5) pick++;
-    colors[i] = pick % 5;
-  }
-  return colors;
 }
 
 export interface ActiveMarginNote {
@@ -241,7 +183,6 @@ export class BoardRenderer {
   private currentPuzzleId = '';
   private currentSize: GridSize = 9;
   private ctx: CompiledContext | null = null;
-  private killerSumAnchors = new Set<number>();
   private handlers: BoardInteractionHandlers;
 
   private activeDrawTool: DrawToolId | null = null;
@@ -847,12 +788,6 @@ export class BoardRenderer {
     this.pendingLinkStart = -1;
     this.ctx = compileContext(puzzle.variant, puzzle.size, puzzle.constraints);
     const isComposite = this.ctx.isComposite;
-    this.killerSumAnchors.clear();
-    if (puzzle.variant === 'killer' && puzzle.constraints.killerCages) {
-      for (const cage of puzzle.constraints.killerCages) {
-        if (cage.cells.length > 0) this.killerSumAnchors.add(cage.cells[0]);
-      }
-    }
 
     this.container.classList.toggle('has-skyscraper', isSky || isLittleKiller || isXSum);
     this.container.classList.toggle('has-littlekiller', isLittleKiller);
@@ -1164,36 +1099,7 @@ export class BoardRenderer {
     const { puzzle } = session;
     const n = puzzle.size;
 
-    if (puzzle.variant === 'killer' && puzzle.constraints.killerCages) {
-      const cages = puzzle.constraints.killerCages;
-      const palette = assignKillerCageColors(cages, n);
-      cages.forEach((cage, idx) => {
-        const cls = `svg-killer-tint killer-c-${palette[idx]}`;
-        for (const cell of cage.cells) {
-          this.underlaySvg.appendChild(
-            svgEl('rect', {
-              x: (cell % n) * 100,
-              y: Math.floor(cell / n) * 100,
-              width: 100,
-              height: 100,
-              class: cls,
-            })
-          );
-        }
-      });
-    }
-
     if (puzzle.variant === 'diagonal') {
-      for (let k = 0; k < n; k++) {
-        this.underlaySvg.appendChild(
-          svgEl('rect', { x: k * 100, y: k * 100, width: 100, height: 100, class: 'svg-diag-cell' })
-        );
-        if (k !== n - 1 - k) {
-          this.underlaySvg.appendChild(
-            svgEl('rect', { x: (n - 1 - k) * 100, y: k * 100, width: 100, height: 100, class: 'svg-diag-cell' })
-          );
-        }
-      }
       this.underlaySvg.appendChild(
         svgEl('line', { x1: 12, y1: 12, x2: n * 100 - 12, y2: n * 100 - 12, class: 'svg-diag-line' })
       );
@@ -1210,27 +1116,8 @@ export class BoardRenderer {
       }
     }
 
-    if (puzzle.variant === 'disjoint') {
-      for (let i = 0; i < n * n; i++) {
-        const r = Math.floor(i / n);
-        const c = i % n;
-        const gid = getDisjointGroupIndex(i);
-        const col = DISJOINT_DOT_COLORS[gid];
-        this.underlaySvg.appendChild(
-          svgEl('circle', {
-            cx: c * 100 + 86,
-            cy: r * 100 + 86,
-            r: 5.5,
-            fill: col,
-            opacity: 0.48,
-          })
-        );
-      }
-    }
-
     if (this.ctx?.isComposite) {
-      // Draw crisp card backdrop under every active subgrid + subtle tint on shared 3x3 overlap boxes
-      const overlapCount = new Uint8Array(n * n);
+      // Draw crisp card backdrop under every active subgrid (zero tinted overlap cells)
       for (const sg of this.ctx.subgrids) {
         this.underlaySvg.appendChild(
           svgEl('rect', {
@@ -1239,39 +1126,6 @@ export class BoardRenderer {
             width: 900,
             height: 900,
             class: 'svg-subgrid-bg',
-          })
-        );
-        for (let dr = 0; dr < 9; dr++) {
-          for (let dc = 0; dc < 9; dc++) {
-            overlapCount[(sg.r0 + dr) * n + (sg.c0 + dc)]++;
-          }
-        }
-      }
-      for (let i = 0; i < n * n; i++) {
-        if (overlapCount[i] > 1) {
-          this.underlaySvg.appendChild(
-            svgEl('rect', {
-              x: (i % n) * 100,
-              y: Math.floor(i / n) * 100,
-              width: 100,
-              height: 100,
-              class: 'svg-overlap-box-tint',
-            })
-          );
-        }
-      }
-    }
-
-    if (puzzle.variant === 'jigsaw' && puzzle.constraints.jigsawRegions) {
-      const reg = puzzle.constraints.jigsawRegions;
-      for (let i = 0; i < n * n; i++) {
-        this.underlaySvg.appendChild(
-          svgEl('rect', {
-            x: (i % n) * 100,
-            y: Math.floor(i / n) * 100,
-            width: 100,
-            height: 100,
-            class: `svg-jigsaw-tint jigsaw-c-${reg[i] % 9}`,
           })
         );
       }
@@ -1606,11 +1460,26 @@ export class BoardRenderer {
         const anchor = cage.cells[0];
         const ar = Math.floor(anchor / n);
         const ac = anchor % n;
-        const labelX = ac * 100 + 5;
-        const labelY = ar * 100 + 4;
-        const textWidth = cage.sum >= 10 ? 29 : 19;
-        this.overlaySvg.appendChild(svgEl('rect', { x: labelX, y: labelY, width: textWidth, height: 20, rx: 4, class: 'svg-killer-label-bg' }));
-        const textEl = svgEl('text', { x: labelX + 3, y: labelY + 15.5, class: 'svg-killer-label' });
+        const labelX = ac * 100 + 3.5;
+        const labelY = ar * 100 + 2.5;
+        const textWidth = cage.sum >= 10 ? 25 : 16;
+        this.overlaySvg.appendChild(
+          svgEl('rect', {
+            x: labelX,
+            y: labelY,
+            width: textWidth,
+            height: 17,
+            rx: 3.5,
+            class: 'svg-killer-label-bg',
+          })
+        );
+        const textEl = svgEl('text', {
+          x: labelX + textWidth / 2,
+          y: labelY + 8.5,
+          'text-anchor': 'middle',
+          'dominant-baseline': 'central',
+          class: 'svg-killer-label',
+        });
         textEl.textContent = String(cage.sum);
         this.overlaySvg.appendChild(textEl);
       }
@@ -1666,8 +1535,9 @@ export class BoardRenderer {
         this.overlaySvg.appendChild(svgEl('circle', { cx: mx, cy: my, r: 14, class: 'svg-xv-bg' }));
         const txt = svgEl('text', {
           x: mx,
-          y: my + 6.5,
+          y: my,
           'text-anchor': 'middle',
+          'dominant-baseline': 'central',
           class: `svg-xv-text is-${xv.kind.toLowerCase()}`,
         });
         txt.textContent = xv.kind;
@@ -1683,8 +1553,9 @@ export class BoardRenderer {
         if (q.digits.length <= 2) {
           const txt = svgEl('text', {
             x: cx,
-            y: cy + 5,
+            y: cy,
             'text-anchor': 'middle',
+            'dominant-baseline': 'central',
             class: 'svg-quad-text',
           });
           txt.textContent = q.digits.join(' ');
@@ -1694,15 +1565,17 @@ export class BoardRenderer {
           const botStr = q.digits.slice(2).join(' ');
           const t1 = svgEl('text', {
             x: cx,
-            y: cy - 3.5,
+            y: cy - 8,
             'text-anchor': 'middle',
+            'dominant-baseline': 'central',
             class: 'svg-quad-text',
           });
           t1.textContent = topStr;
           const t2 = svgEl('text', {
             x: cx,
-            y: cy + 12.5,
+            y: cy + 8,
             'text-anchor': 'middle',
+            'dominant-baseline': 'central',
             class: 'svg-quad-text',
           });
           t2.textContent = botStr;
@@ -2214,6 +2087,8 @@ export class BoardRenderer {
     this.pauseCurtain.classList.toggle('visible', paused);
 
     // Update Skyscraper, X-Sums, Sandwich or Little Killer live clue statuses
+    const showLiveClueErr = errorCheckMode === 'conflict' || errorCheckMode === 'solution';
+    const showLiveClueOk = errorCheckMode !== 'strict';
     if (
       (puzzle.variant === 'skyscraper' && puzzle.constraints.skyscraper) ||
       (puzzle.variant === 'xsum' && puzzle.constraints.xSums)
@@ -2222,11 +2097,10 @@ export class BoardRenderer {
         puzzle.variant === 'skyscraper'
           ? evaluateAllSkyscraperClues(values, puzzle.constraints.skyscraper!, n)
           : evaluateAllXSumClues(values, puzzle.constraints.xSums!, n);
-      const showErr = errorCheckMode !== 'off';
       const applyStatus = (els: HTMLElement[], list: ('neutral' | 'satisfied' | 'violated')[]) => {
         els.forEach((el, idx) => {
-          el.classList.toggle('is-satisfied', list[idx] === 'satisfied');
-          el.classList.toggle('is-violated', showErr && list[idx] === 'violated');
+          el.classList.toggle('is-satisfied', showLiveClueOk && list[idx] === 'satisfied');
+          el.classList.toggle('is-violated', showLiveClueErr && list[idx] === 'violated');
         });
       };
       applyStatus(this.skyTopEls, statuses.top);
@@ -2235,21 +2109,19 @@ export class BoardRenderer {
       applyStatus(this.skyRightEls, statuses.right);
     } else if (puzzle.variant === 'sandwich' && puzzle.constraints.sandwich) {
       const statuses = evaluateAllSandwichClues(values, puzzle.constraints.sandwich, n);
-      const showErr = errorCheckMode !== 'off';
       this.skyTopEls.forEach((el, idx) => {
-        el.classList.toggle('is-satisfied', statuses.top[idx] === 'satisfied');
-        el.classList.toggle('is-violated', showErr && statuses.top[idx] === 'violated');
+        el.classList.toggle('is-satisfied', showLiveClueOk && statuses.top[idx] === 'satisfied');
+        el.classList.toggle('is-violated', showLiveClueErr && statuses.top[idx] === 'violated');
       });
       this.skyLeftEls.forEach((el, idx) => {
-        el.classList.toggle('is-satisfied', statuses.left[idx] === 'satisfied');
-        el.classList.toggle('is-violated', showErr && statuses.left[idx] === 'violated');
+        el.classList.toggle('is-satisfied', showLiveClueOk && statuses.left[idx] === 'satisfied');
+        el.classList.toggle('is-violated', showLiveClueErr && statuses.left[idx] === 'violated');
       });
     } else if (puzzle.variant === 'littlekiller' && puzzle.constraints.littleKillers) {
       const statuses = evaluateAllLittleKillerClues(values, puzzle.constraints.littleKillers, maxD);
-      const showErr = errorCheckMode !== 'off';
       this.littleKillerEls.forEach((el, idx) => {
-        el.classList.toggle('is-satisfied', statuses[idx] === 'satisfied');
-        el.classList.toggle('is-violated', showErr && statuses[idx] === 'violated');
+        el.classList.toggle('is-satisfied', showLiveClueOk && statuses[idx] === 'satisfied');
+        el.classList.toggle('is-violated', showLiveClueErr && statuses[idx] === 'violated');
       });
     }
 
@@ -2414,7 +2286,6 @@ export class BoardRenderer {
             ? 1 << (colors[i] - 1)
             : 0;
       const colorVis = resolveCellColorVisual(rawColorMask);
-      const hasKillerSum = this.killerSumAnchors.has(i);
       const hadRipple = el.classList.contains('is-unit-complete');
       const isFoggedCell = isFog && fogRev !== null && fogRev[i] === 0;
       const justClearedFog =
@@ -2427,7 +2298,6 @@ export class BoardRenderer {
 
       el.className = 'board-cell';
       if (hadRipple) el.classList.add('is-unit-complete');
-      if (hasKillerSum) el.classList.add('has-killer-sum');
       if (isGiven) el.classList.add('is-given');
       else if (val > 0) el.classList.add('is-user');
       if (isMarginLinked) el.classList.add('is-margin-linked');
@@ -2472,7 +2342,7 @@ export class BoardRenderer {
 
         // Compute bitmask of peer filled digits so conflicting candidates highlight in RED without being erased!
         let peerFilledMask = 0;
-        if (errorCheckMode !== 'off' && (centerNotes[i] !== 0 || cornerNotes[i] !== 0)) {
+        if (showLiveClueErr && (centerNotes[i] !== 0 || cornerNotes[i] !== 0)) {
           const peers = ctx.peers[i];
           for (let p = 0; p < peers.length; p++) {
             const pv = values[peers[p]];

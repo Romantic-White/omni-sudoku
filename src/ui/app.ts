@@ -73,6 +73,7 @@ import {
   toggleFullscreen,
 } from '../utils/fullscreen.ts';
 import { formatDuration, renderRecordPosterDataUrl } from '../utils/poster.ts';
+import { auditRunIntegrity, maxErrorCheckMode } from '../utils/runAudit.ts';
 import { BoardRenderer, type ActiveMarginNote } from './boardRenderer.ts';
 import { iconSvg, type OmniIconName } from './icons.ts';
 import { ModalManager } from './modals.ts';
@@ -81,10 +82,12 @@ import { renderVariantRuleSheet } from './ruleSheet.ts';
 const MAX_MARGIN_NOTE_LEN = 18;
 const ZOOM_MIN = 0.45;
 const ZOOM_MAX = 2.6;
-const MOBILE_DOCK_TOOLS_KEY = 'omni_sudoku_mobile_dock_tools_v2';
+const MOBILE_DOCK_TOOLS_KEY = 'omni_sudoku_mobile_dock_tools_v3';
 
 type LandscapeTabId = 'keypad' | 'marks' | 'highlight' | 'drawing' | 'calc45';
-type MobileExtraToolId = 'marks' | 'draw' | 'calc' | 'highlight';
+type MobileExtraToolId = 'joint' | 'color' | 'highlight' | 'marks' | 'draw' | 'calc';
+
+const DEFAULT_PINNED_MOBILE_TOOLS: readonly MobileExtraToolId[] = ['joint', 'color', 'highlight'];
 
 const MOBILE_EXTRA_TOOLS: ReadonlyArray<{
   id: MobileExtraToolId;
@@ -93,6 +96,27 @@ const MOBILE_EXTRA_TOOLS: ReadonlyArray<{
   icon: OmniIconName;
   desc: string;
 }> = [
+  {
+    id: 'joint',
+    label: '边角',
+    title: '边角微标',
+    icon: 'pencil',
+    desc: '在格线中点或四格交点贴上紧凑数字微标，辅助和差与数对推理',
+  },
+  {
+    id: 'color',
+    label: '涂色',
+    title: '整格涂色',
+    icon: 'palette',
+    desc: '九色柔和底色，支持单色染色与多色斜切叠色分组',
+  },
+  {
+    id: 'highlight',
+    label: '高亮',
+    title: '数字高亮',
+    icon: 'highlight',
+    desc: '点击数字开关全局相同数字与候选数高亮',
+  },
   {
     id: 'marks',
     label: '符号',
@@ -113,13 +137,6 @@ const MOBILE_EXTRA_TOOLS: ReadonlyArray<{
     title: '实时计算',
     icon: 'calc',
     desc: '边选格边统计求和、自定义差值与凑数拆分组合',
-  },
-  {
-    id: 'highlight',
-    label: '高亮',
-    title: '数字高亮',
-    icon: 'highlight',
-    desc: '点击数字开关全局相同数字与候选数高亮',
   },
 ];
 
@@ -315,6 +332,7 @@ export class OmniSudokuApp {
   private calcComboSum = '';
   private calcComboStruck = new Set<string>();
   private activeHint: HintResult | null = null;
+  private hintAlreadyCounted = false;
   private paused = false;
   private timerHandle: number | null = null;
 
@@ -372,8 +390,14 @@ export class OmniSudokuApp {
   private pinnedMobileTools: MobileExtraToolId[] = [];
   private activeMobileExtraTool: MobileExtraToolId | null = null;
   private mobileCalcComboTab = false;
+  private inHomeScreen = true;
+  private homeSelectedDiff: Difficulty = 'intermediate';
+  private homeDiffTouched = false;
+  private homeOpenCats = new Set<VariantCategory>(['classic']);
 
   // Cached DOM references
+  private shellEl!: HTMLElement;
+  private homeScreenEl!: HTMLElement;
   private workspaceEl!: HTMLElement;
   private boardViewportEl!: HTMLElement;
   private boardTransformEl!: HTMLElement;
@@ -411,29 +435,380 @@ export class OmniSudokuApp {
       saveStore(this.store);
     }
     this.pinnedMobileTools = this.loadPinnedMobileTools();
+    this.homeSelectedDiff = this.store.preferences.lastDifficulty;
+    const initCat = VARIANT_MAP[this.store.preferences.lastVariant]?.category ?? 'classic';
+    this.homeOpenCats = new Set<VariantCategory>([initCat]);
     soundEngine.setEnabled(this.store.preferences.soundEnabled);
     this.modals = new ModalManager(document.body);
 
     this.applyAppearance();
     this.buildShell();
     onFullscreenChange(() => this.updateFullscreenButtons());
-    this.loadOrStartVariant(
-      this.store.preferences.lastVariant,
-      this.store.preferences.lastDifficulty,
-      false
-    );
+    this.prepareInitialSession();
+    this.renderHomeScreen();
     this.bindKeyboard();
     this.bindGlobalClickClose();
     this.startTimer();
   }
 
+  private syncSessionPeakErrorCheck(mode?: ErrorCheckMode): void {
+    if (!this.session) return;
+    const cur = mode ?? this.store.preferences.errorCheckMode;
+    this.session.peakErrorCheckMode = this.session.peakErrorCheckMode
+      ? maxErrorCheckMode(this.session.peakErrorCheckMode, cur)
+      : cur;
+  }
+
+  private prepareInitialSession(): void {
+    const v = this.store.preferences.lastVariant;
+    const d = this.store.preferences.lastDifficulty;
+    const existing = this.store.sessions[v];
+    if (existing && !existing.completed) {
+      this.session = normalizeSessionNotes(existing);
+      this.syncSessionPeakErrorCheck();
+    } else {
+      this.session = createFreshSession(generatePuzzle(v, d), this.store.preferences.errorCheckMode);
+    }
+    this.focusedCell = this.findFirstEditableCell();
+  }
+
+  private enterHomeScreen(): void {
+    if (this.activeJointKey) {
+      this.boardRenderer.commitActiveJointEditor();
+      this.activeJointKey = null;
+    }
+    this.toggleVariantMenu(false);
+    this.toggleAssistMenu(false);
+    if (this.session) {
+      this.persist();
+    }
+    this.inHomeScreen = true;
+    this.homeSelectedDiff = this.store.preferences.lastDifficulty;
+    this.homeDiffTouched = false;
+    const curCat = VARIANT_MAP[this.session?.puzzle.variant ?? this.store.preferences.lastVariant]?.category ?? 'classic';
+    if (this.homeOpenCats.size === 0) this.homeOpenCats.add(curCat);
+    this.shellEl.classList.add('is-home-screen');
+    this.renderHomeScreen();
+    soundEngine.tap();
+  }
+
+  private enterGameScreen(): void {
+    if (!this.inHomeScreen) return;
+    this.inHomeScreen = false;
+    this.shellEl.classList.remove('is-home-screen');
+  }
+
+  private launchVariantFromHome(variant: VariantId): void {
+    const saved = this.store.sessions[variant];
+    const hasActiveSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
+    this.enterGameScreen();
+    if (hasActiveSaved && (!this.homeDiffTouched || saved!.puzzle.difficulty === this.homeSelectedDiff)) {
+      this.loadOrStartVariant(variant, saved!.puzzle.difficulty, false);
+    } else {
+      this.loadOrStartVariant(variant, this.homeSelectedDiff, true);
+    }
+    soundEngine.tap();
+    window.requestAnimationFrame(() => {
+      this.syncFloatingLayout();
+      this.canvasPanX = this.getDefaultFloatingPanX();
+      this.applyCanvasTransform();
+    });
+  }
+
+  private renderHomeScreen(): void {
+    if (!this.homeScreenEl) return;
+
+    const today = getTodayDateString();
+    const dailySpec = getDailyChallengeSpec(today);
+    const dailyDone = Boolean(this.store.dailyCompleted[today]);
+    const allCatsOpen = VARIANT_CATEGORIES.every((c) => this.homeOpenCats.has(c.id));
+
+    // Find most recent active in-progress session for optional 1-line quick resume pill
+    let resumeCandidate: { label: string; meta: string; isDaily: boolean; variant: VariantId } | null = null;
+    const lastV = this.store.preferences.lastVariant;
+    const lastSaved = this.store.sessions[lastV];
+    if (lastSaved && !lastSaved.completed && hasSessionProgress(lastSaved)) {
+      const vm = VARIANT_MAP[lastV];
+      resumeCandidate = {
+        label: `${vm.name} · ${safeDiffName(lastSaved.puzzle.difficulty)}级`,
+        meta: formatDuration(lastSaved.elapsedSeconds),
+        isDaily: false,
+        variant: lastV,
+      };
+    } else if (
+      this.store.dailySession &&
+      !this.store.dailySession.completed &&
+      this.store.dailySession.puzzle.dailyDate === today &&
+      hasSessionProgress(this.store.dailySession)
+    ) {
+      const ds = this.store.dailySession;
+      resumeCandidate = {
+        label: `每日精选 · ${VARIANT_MAP[ds.puzzle.variant].name}`,
+        meta: formatDuration(ds.elapsedSeconds),
+        isDaily: true,
+        variant: ds.puzzle.variant,
+      };
+    } else {
+      let bestUpdated = -1;
+      for (const [k, s] of Object.entries(this.store.sessions)) {
+        if (!s || s.completed || !hasSessionProgress(s)) continue;
+        if ((s.updatedAt ?? 0) > bestUpdated) {
+          bestUpdated = s.updatedAt ?? 0;
+          const vm = VARIANT_MAP[k as VariantId];
+          if (vm) {
+            resumeCandidate = {
+              label: `${vm.name} · ${safeDiffName(s.puzzle.difficulty)}级`,
+              meta: formatDuration(s.elapsedSeconds),
+              isDaily: false,
+              variant: k as VariantId,
+            };
+          }
+        }
+      }
+    }
+
+    const curTheme = this.store.preferences.theme;
+    const fsActive = isFullscreen();
+
+    this.homeScreenEl.innerHTML = `
+      <div class="home-inner">
+        <header class="home-header">
+          <div class="home-brand">
+            <span class="brand-seal home-seal">象</span>
+            <div class="home-brand-copy">
+              <div class="home-title-row">
+                <h1 class="home-title">万象数独</h1>
+                <span class="home-en">Omni Sudoku</span>
+                <span class="home-ver">${APP_VERSION}</span>
+              </div>
+              <p class="home-tagline">四十种变体数独 · 选定关卡后再开始计时</p>
+            </div>
+          </div>
+          ${
+            resumeCandidate
+              ? `<button type="button" class="home-resume-pill" id="home-resume-btn">
+                  <span class="hrp-dot"></span>
+                  <span class="hrp-lbl">继续上次残局</span>
+                  <strong class="hrp-name">${resumeCandidate.label}</strong>
+                  <span class="hrp-time">${resumeCandidate.meta}</span>
+                  <span class="hrp-go">继续 →</span>
+                </button>`
+              : ''
+          }
+        </header>
+
+        <section class="home-picker-section" aria-label="选择数独">
+          <div class="home-picker-bar">
+            <div class="home-diff-group" role="group" aria-label="选择难度">
+              <span class="hpb-label">难度</span>
+              <div class="home-diff-pills" id="home-diff-pills">
+                ${DIFFICULTIES.map(
+                  (d) => `
+                  <button type="button" class="home-diff-btn${this.homeSelectedDiff === d.id ? ' active' : ''}" data-diff="${d.id}">
+                    ${d.name}
+                  </button>`
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="home-picker-right">
+              <button type="button" class="home-daily-btn${dailyDone ? ' is-done' : ''}" id="home-daily-btn">
+                <span class="hdb-star">✦</span>
+                <span class="hdb-text">每日精选 · ${VARIANT_MAP[dailySpec.variant].shortName}</span>
+                <span class="hdb-badge">${dailyDone ? '已打卡' : safeDiffName(dailySpec.difficulty)}</span>
+              </button>
+              <button type="button" class="home-expand-btn" id="home-toggle-all-cats">
+                ${allCatsOpen ? '折叠其余' : '展开全部'}
+              </button>
+            </div>
+          </div>
+
+          <div class="home-cat-scroll" id="home-cat-list"></div>
+        </section>
+
+        <footer class="home-footer">
+          <div class="home-footer-controls">
+            <div class="home-theme-switch" role="group" aria-label="切换主题">
+              <button type="button" class="home-theme-pill${curTheme === 'paper' ? ' active' : ''}" data-theme-pick="paper">
+                <span class="htp-dot dot-paper"></span><span>温润宣纸</span>
+              </button>
+              <button type="button" class="home-theme-pill${curTheme === 'bamboo' ? ' active' : ''}" data-theme-pick="bamboo">
+                <span class="htp-dot dot-bamboo"></span><span>静谧青竹</span>
+              </button>
+              <button type="button" class="home-theme-pill${curTheme === 'night' ? ' active' : ''}" data-theme-pick="night">
+                <span class="htp-dot dot-night"></span><span>深色夜览</span>
+              </button>
+            </div>
+
+            <div class="home-util-btns">
+              <button type="button" class="home-ctrl-btn home-settings-btn" id="home-settings-btn">
+                ${iconSvg('settings')}<span>设置</span>
+              </button>
+              <button type="button" class="home-ctrl-btn subtle" id="home-rank-btn">
+                ${iconSvg('trophy')}<span>极速榜</span>
+              </button>
+              <button type="button" class="home-ctrl-btn subtle" id="home-save-btn">
+                <span>存档</span>
+              </button>
+              <button type="button" class="home-ctrl-btn subtle${fsActive ? ' active' : ''}" id="home-fs-btn" aria-label="${fsActive ? '退出全屏' : '进入全屏'}">
+                ${iconSvg(fsActive ? 'exitFullscreen' : 'fullscreen')}<span>${fsActive ? '退出' : '全屏'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="home-author-sig">${APP_AUTHOR}</div>
+        </footer>
+      </div>
+    `;
+
+    // Populate collapsible 5-category 40-variant list
+    const catHost = this.homeScreenEl.querySelector('#home-cat-list') as HTMLElement;
+    for (const cat of VARIANT_CATEGORIES) {
+      const groupVars = VARIANTS.filter((v) => v.category === cat.id);
+      const isOpen = this.homeOpenCats.has(cat.id);
+      const savedCount = groupVars.filter((v) => {
+        const s = this.store.sessions[v.id];
+        return Boolean(s && !s.completed && hasSessionProgress(s));
+      }).length;
+
+      const sec = document.createElement('div');
+      sec.className = `home-cat-group${isOpen ? ' is-open' : ' is-collapsed'}`;
+      sec.innerHTML = `
+        <button type="button" class="home-cat-head" aria-expanded="${isOpen}">
+          <span class="hch-left">
+            <span class="hch-title">${cat.title}</span>
+            <span class="hch-count">${groupVars.length} 种</span>
+            ${savedCount > 0 ? `<span class="hch-saved">${savedCount} 个残局</span>` : ''}
+          </span>
+          <span class="hch-caret">${isOpen ? '▾' : '▸'}</span>
+        </button>
+      `;
+
+      sec.querySelector('.home-cat-head')?.addEventListener('click', () => {
+        if (this.homeOpenCats.has(cat.id)) this.homeOpenCats.delete(cat.id);
+        else this.homeOpenCats.add(cat.id);
+        soundEngine.tap();
+        this.renderHomeScreen();
+      });
+
+      if (isOpen) {
+        const grid = document.createElement('div');
+        grid.className = 'home-variant-grid';
+        for (const v of groupVars) {
+          const saved = this.store.sessions[v.id];
+          const hasSaved = Boolean(saved && !saved.completed && hasSessionProgress(saved));
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = `home-v-card${hasSaved ? ' has-saved' : ''}`;
+          card.innerHTML = `
+            <span class="hvc-icon">${v.accentIcon}</span>
+            <span class="hvc-body">
+              <span class="hvc-top">
+                <span class="hvc-name">${v.name}</span>
+                ${
+                  hasSaved
+                    ? `<span class="hvc-resume-tag"><span class="hvc-dot"></span>残局</span>`
+                    : `<span class="hvc-tag">${v.tag}</span>`
+                }
+              </span>
+              <span class="hvc-desc">${v.ruleSummary}</span>
+            </span>
+          `;
+          card.addEventListener('click', () => this.launchVariantFromHome(v.id));
+          grid.appendChild(card);
+        }
+        sec.appendChild(grid);
+      }
+
+      catHost.appendChild(sec);
+    }
+
+    // Bind home screen controls
+    if (resumeCandidate) {
+      const target = resumeCandidate;
+      this.homeScreenEl.querySelector('#home-resume-btn')?.addEventListener('click', () => {
+        this.enterGameScreen();
+        if (target.isDaily) {
+          this.startOrResumeDaily();
+        } else {
+          const saved = this.store.sessions[target.variant];
+          const diff = saved ? saved.puzzle.difficulty : this.store.preferences.lastDifficulty;
+          this.loadOrStartVariant(target.variant, diff, false);
+        }
+        soundEngine.tap();
+        window.requestAnimationFrame(() => {
+          this.syncFloatingLayout();
+          this.canvasPanX = this.getDefaultFloatingPanX();
+          this.applyCanvasTransform();
+        });
+      });
+    }
+
+    this.homeScreenEl.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const d = btn.dataset.diff as Difficulty;
+        if (!d || d === this.homeSelectedDiff) return;
+        this.homeSelectedDiff = d;
+        this.homeDiffTouched = true;
+        this.store.preferences.lastDifficulty = d;
+        saveStore(this.store);
+        soundEngine.tap();
+        this.renderHomeScreen();
+      });
+    });
+
+    this.homeScreenEl.querySelector('#home-daily-btn')?.addEventListener('click', () => {
+      this.enterGameScreen();
+      this.startOrResumeDaily();
+      window.requestAnimationFrame(() => {
+        this.syncFloatingLayout();
+        this.canvasPanX = this.getDefaultFloatingPanX();
+        this.applyCanvasTransform();
+      });
+    });
+
+    this.homeScreenEl.querySelector('#home-toggle-all-cats')?.addEventListener('click', () => {
+      this.homeOpenCats.clear();
+      if (allCatsOpen) {
+        this.homeOpenCats.add('classic');
+      } else {
+        for (const c of VARIANT_CATEGORIES) this.homeOpenCats.add(c.id);
+      }
+      soundEngine.tap();
+      this.renderHomeScreen();
+    });
+
+    this.homeScreenEl.querySelector('#home-settings-btn')?.addEventListener('click', () => {
+      this.openSettingsModal();
+    });
+
+    this.homeScreenEl.querySelectorAll<HTMLButtonElement>('[data-theme-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = btn.dataset.themePick as ThemeId;
+        if (t) this.setTheme(t, true);
+      });
+    });
+
+    this.homeScreenEl.querySelector('#home-rank-btn')?.addEventListener('click', () => {
+      this.openLeaderboardModal();
+    });
+
+    this.homeScreenEl.querySelector('#home-save-btn')?.addEventListener('click', () => {
+      this.openSaveTransferModal();
+    });
+
+    this.homeScreenEl.querySelector('#home-fs-btn')?.addEventListener('click', () => {
+      void this.handleFullscreenToggle();
+    });
+  }
+
   private loadPinnedMobileTools(): MobileExtraToolId[] {
     try {
-      if (typeof localStorage === 'undefined') return ['highlight'];
+      if (typeof localStorage === 'undefined') return [...DEFAULT_PINNED_MOBILE_TOOLS];
       const raw = localStorage.getItem(MOBILE_DOCK_TOOLS_KEY);
-      if (!raw) return ['highlight'];
+      if (!raw) return [...DEFAULT_PINNED_MOBILE_TOOLS];
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return ['highlight'];
+      if (!Array.isArray(parsed)) return [...DEFAULT_PINNED_MOBILE_TOOLS];
       const valid = new Set<string>(MOBILE_EXTRA_TOOLS.map((t) => t.id));
       const picked = new Set<MobileExtraToolId>();
       for (const item of parsed) {
@@ -443,7 +818,7 @@ export class OmniSudokuApp {
       }
       return MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((id) => picked.has(id));
     } catch {
-      return ['highlight'];
+      return [...DEFAULT_PINNED_MOBILE_TOOLS];
     }
   }
 
@@ -456,17 +831,53 @@ export class OmniSudokuApp {
     }
   }
 
+  private resetHiddenMobileModeToValue(hiddenIds: ReadonlySet<MobileExtraToolId>): void {
+    if (this.activeMobileExtraTool && hiddenIds.has(this.activeMobileExtraTool)) {
+      const removed = this.activeMobileExtraTool;
+      this.activeMobileExtraTool = null;
+      if (removed === 'highlight') this.mobileHighlightMode = false;
+      if (removed === 'draw' && this.activeDrawTool && this.activeDrawTool !== 'joint-note') {
+        this.activeDrawTool = null;
+      }
+      this.entryMode = 'value';
+      this.landscapeInputMode = 'value';
+    }
+    if (hiddenIds.has('joint') && this.activeDrawTool === 'joint-note') {
+      if (this.activeJointKey) {
+        this.boardRenderer.commitActiveJointEditor();
+        this.activeJointKey = null;
+      }
+      this.activeDrawTool = null;
+      this.entryMode = 'value';
+      this.landscapeInputMode = 'value';
+    }
+    if (hiddenIds.has('color') && this.entryMode === 'color') {
+      this.entryMode = 'value';
+      this.landscapeInputMode = 'value';
+    }
+  }
+
+  private setPinnedMobileTools(nextList: readonly MobileExtraToolId[]): void {
+    const nextSet = new Set<MobileExtraToolId>(nextList);
+    const hidden = new Set<MobileExtraToolId>();
+    for (const t of MOBILE_EXTRA_TOOLS) {
+      if (!nextSet.has(t.id)) hidden.add(t.id);
+    }
+    this.pinnedMobileTools = MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((id) => nextSet.has(id));
+    this.resetHiddenMobileModeToValue(hidden);
+    this.savePinnedMobileTools();
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusOverlay();
+  }
+
   private togglePinMobileTool(id: MobileExtraToolId): void {
     const has = this.pinnedMobileTools.includes(id);
     if (has) {
       this.pinnedMobileTools = this.pinnedMobileTools.filter((t) => t !== id);
-      if (this.activeMobileExtraTool === id) {
-        this.activeMobileExtraTool = null;
-        if (id === 'highlight') this.mobileHighlightMode = false;
-        if (id === 'draw' && this.activeDrawTool && this.activeDrawTool !== 'joint-note') {
-          this.activeDrawTool = null;
-        }
-      }
+      this.resetHiddenMobileModeToValue(new Set<MobileExtraToolId>([id]));
     } else {
       const next = new Set<MobileExtraToolId>([...this.pinnedMobileTools, id]);
       this.pinnedMobileTools = MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((t) => next.has(t));
@@ -474,6 +885,7 @@ export class OmniSudokuApp {
     this.savePinnedMobileTools();
     soundEngine.tap();
     this.renderBoard();
+    this.renderWorkbench();
     this.renderMobileDock();
     this.renderStatusOverlay();
   }
@@ -483,6 +895,20 @@ export class OmniSudokuApp {
       const next = new Set<MobileExtraToolId>([...this.pinnedMobileTools, id]);
       this.pinnedMobileTools = MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((t) => next.has(t));
       this.savePinnedMobileTools();
+    }
+    if (id === 'joint') {
+      this.activeMobileExtraTool = null;
+      this.mobileHighlightMode = false;
+      this.landscapeInputMode = 'joint';
+      this.setDrawTool('joint-note');
+      return;
+    }
+    if (id === 'color') {
+      this.activeMobileExtraTool = null;
+      this.mobileHighlightMode = false;
+      this.landscapeInputMode = 'color';
+      this.setEntryMode('color');
+      return;
     }
     this.activeMobileExtraTool = id;
     this.activeMarginNote = null;
@@ -543,6 +969,12 @@ export class OmniSudokuApp {
       lFs.setAttribute('aria-label', label);
       lFs.innerHTML = ico;
     }
+    const hFs = this.homeScreenEl?.querySelector('#home-fs-btn') as HTMLButtonElement | null;
+    if (hFs) {
+      hFs.classList.toggle('active', active);
+      hFs.setAttribute('aria-label', label);
+      hFs.innerHTML = `${ico}<span>${active ? '退出' : '全屏'}</span>`;
+    }
   }
 
   private applyAppearance(): void {
@@ -559,17 +991,21 @@ export class OmniSudokuApp {
 
   private buildShell(): void {
     this.root.innerHTML = `
-      <div class="omni-shell">
+      <div class="omni-shell is-home-screen" id="omni-shell">
+        <!-- Dedicated Home Screen (Default Launch View — Zero Auto-Timer!) -->
+        <section class="home-screen" id="home-screen" aria-label="万象数独主页"></section>
+
         <!-- Unified Desktop Studio Top Bar (>= 1024px) -->
         <header class="desktop-topbar">
           <div class="topbar-left">
-            <div class="brand-inline">
+            <button type="button" class="brand-inline brand-home-btn" id="desktop-home-btn" aria-label="返回主页">
               <span class="brand-seal sm">象</span>
               <div class="brand-text-col">
                 <span class="brand-title sm">万象数独</span>
                 <span class="brand-sub sm">${APP_VERSION} · ${APP_AUTHOR}</span>
               </div>
-            </div>
+              <span class="brand-home-chip">${iconSvg('home')}<span>主页</span></span>
+            </button>
 
             <div class="variant-dropdown-wrap" id="variant-dropdown-wrap">
               <button type="button" class="variant-dropdown-trigger" id="variant-dropdown-trigger" aria-haspopup="true" aria-expanded="false">
@@ -606,6 +1042,7 @@ export class OmniSudokuApp {
 
         <!-- Mobile Portrait Top Bar (< 1024px portrait, ultra-slim 1 row) -->
         <header class="mobile-topbar">
+          <button type="button" class="omni-icon-btn sm mobile-home-btn" id="mobile-home-btn" aria-label="返回主页">${iconSvg('home')}</button>
           <button type="button" class="mobile-variant-trigger" id="mobile-variant-btn">
             <span class="mvt-name">经典数独</span>
             <span class="mvt-diff">进阶</span>
@@ -662,6 +1099,8 @@ export class OmniSudokuApp {
     `;
 
     // Bind DOM refs
+    this.shellEl = this.q('#omni-shell');
+    this.homeScreenEl = this.q('#home-screen');
     this.workspaceEl = this.q('#workspace-layout');
     this.boardViewportEl = this.q('#board-viewport');
     this.boardTransformEl = this.q('#board-canvas-transform');
@@ -721,6 +1160,8 @@ export class OmniSudokuApp {
       this.toggleAssistMenu();
     });
 
+    this.q('#desktop-home-btn').addEventListener('click', () => this.enterHomeScreen());
+    this.q('#mobile-home-btn').addEventListener('click', () => this.enterHomeScreen());
     this.q('#desktop-float-btn').addEventListener('click', () => this.toggleFloatingTools());
     this.q('#desktop-new-btn').addEventListener('click', () => {
       void this.promptNewGame(this.session.puzzle.variant, this.session.puzzle.difficulty);
@@ -1291,7 +1732,13 @@ export class OmniSudokuApp {
          </button>`;
     }
 
-    const mobileStatus = this.getCompactMobileHudStatus();
+    const showStrictSubmit = this.canStrictManualSubmit();
+    const strictSubmitHtml = showStrictSubmit
+      ? `<span class="chud-sep chud-mobile-only"></span>
+         <button type="button" class="chud-btn chud-submit-btn chud-mobile-only" id="chud-strict-submit">提交判卷</button>`
+      : '';
+
+    const mobileStatus = showStrictSubmit ? null : this.getCompactMobileHudStatus();
     const mobileStatusHtml = mobileStatus
       ? `<span class="chud-sep chud-mobile-only"></span>
          <span class="chud-status-chip chud-mobile-only tone-${mobileStatus.tone}">
@@ -1308,6 +1755,7 @@ export class OmniSudokuApp {
       <button type="button" class="chud-btn chud-zoom-btn" id="chud-zoom-in" aria-label="放大画布">+</button>
       <button type="button" class="chud-btn chud-hand-mobile chud-mobile-only${this.panHandMode ? ' active' : ''}" id="chud-hand-mobile" aria-label="${this.panHandMode ? '关闭拖动模式' : '单指拖动画布'}">${iconSvg('hand')}</button>
       ${cycleBtnHtml}
+      ${strictSubmitHtml}
       ${mobileStatusHtml}
       <button type="button" class="chud-btn chud-desktop-only" id="chud-reset">${iconSvg('center')}<span>居中</span></button>
       <button type="button" class="chud-btn chud-desktop-only${this.panHandMode ? ' active' : ''}" id="chud-hand">${iconSvg('hand')}<span>拖动</span></button>
@@ -1326,6 +1774,11 @@ export class OmniSudokuApp {
       const nextPos = curCyclePos >= 0 ? (curCyclePos + 1) % cycleOrder.length : 0;
       this.focusSubgrid(cycleOrder[nextPos].idx);
     });
+    if (showStrictSubmit) {
+      this.canvasHudEl.querySelector('#chud-strict-submit')?.addEventListener('click', () => {
+        this.checkVictory(true);
+      });
+    }
     if (mobileStatus) {
       this.canvasHudEl.querySelector('#chud-status-clear')?.addEventListener('click', () => {
         mobileStatus.onClear();
@@ -1476,10 +1929,11 @@ export class OmniSudokuApp {
           : ''
       }
       <div class="assist-sub-label">实时查错档位</div>
-      <div class="qp-seg" id="as-err-seg">
-        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">关闭</button>
+      <div class="qp-seg cols-4" id="as-err-seg">
+        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'strict' ? ' active' : ''}" data-mode="strict">完全关闭</button>
+        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">无查错</button>
         <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">规则冲突</button>
-        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">答案校对</button>
+        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">终盘标错</button>
       </div>
       <div class="assist-sub-label">快捷显示与清理</div>
       <div class="tile-action-bar cols-2">
@@ -1513,10 +1967,13 @@ export class OmniSudokuApp {
     });
     container.querySelectorAll('#as-err-seg .qp-seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.store.preferences.errorCheckMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+        const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+        this.store.preferences.errorCheckMode = nextMode;
+        this.syncSessionPeakErrorCheck(nextMode);
         saveStore(this.store);
         soundEngine.tap();
         this.renderBoard();
+        this.renderStatusOverlay();
         rerenderSelf();
       });
     });
@@ -2112,6 +2569,7 @@ export class OmniSudokuApp {
   ): void {
     this.isDailyMode = false;
     this.activeHint = null;
+    this.hintAlreadyCounted = false;
     this.paused = false;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
@@ -2128,11 +2586,12 @@ export class OmniSudokuApp {
     const existing = this.store.sessions[variant];
     if (!forceNew && existing && !existing.completed) {
       this.session = normalizeSessionNotes(existing);
+      this.syncSessionPeakErrorCheck();
       this.store.preferences.lastVariant = variant;
       this.store.preferences.lastDifficulty = existing.puzzle.difficulty;
     } else {
       const puzzle = generatePuzzle(variant, difficulty);
-      this.session = createFreshSession(puzzle);
+      this.session = createFreshSession(puzzle, this.store.preferences.errorCheckMode);
       this.store.sessions[variant] = this.session;
       this.store.preferences.lastVariant = variant;
       this.store.preferences.lastDifficulty = difficulty;
@@ -2164,6 +2623,7 @@ export class OmniSudokuApp {
     const spec = getDailyChallengeSpec(getTodayDateString());
     this.isDailyMode = true;
     this.activeHint = null;
+    this.hintAlreadyCounted = false;
     this.paused = false;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
@@ -2179,12 +2639,13 @@ export class OmniSudokuApp {
 
     if (this.store.dailySession && this.store.dailySession.puzzle.dailyDate === spec.date) {
       this.session = normalizeSessionNotes(this.store.dailySession);
+      this.syncSessionPeakErrorCheck();
     } else {
       const puzzle = generatePuzzle(spec.variant, spec.difficulty, {
         seed: spec.seed,
         dailyDate: spec.date,
       });
-      this.session = createFreshSession(puzzle);
+      this.session = createFreshSession(puzzle, this.store.preferences.errorCheckMode);
       this.store.dailySession = this.session;
     }
 
@@ -2257,8 +2718,9 @@ export class OmniSudokuApp {
       });
       if (!ok) return;
     }
-    this.session = createFreshSession(this.session.puzzle);
+    this.session = createFreshSession(this.session.puzzle, this.store.preferences.errorCheckMode);
     this.activeHint = null;
+    this.hintAlreadyCounted = false;
     this.paused = false;
     this.pinnedCells.clear();
     this.batchTargetActive = false;
@@ -2325,7 +2787,7 @@ export class OmniSudokuApp {
   private startTimer(): void {
     if (this.timerHandle !== null) window.clearInterval(this.timerHandle);
     this.timerHandle = window.setInterval(() => {
-      if (this.paused || this.session.completed || document.hidden) return;
+      if (this.inHomeScreen || this.paused || this.session.completed || document.hidden) return;
       this.session.elapsedSeconds++;
       const text = formatDuration(this.session.elapsedSeconds);
       this.statusTimerEl.textContent = text;
@@ -2774,6 +3236,9 @@ export class OmniSudokuApp {
       if (isErr) {
         this.session.mistakes++;
         soundEngine.conflict();
+      } else if (errMode === 'strict') {
+        // Strict mode: ZERO real-time green unit ripple or completion chime
+        soundEngine.place();
       } else {
         const completedCells = this.detectNewlyCompletedUnitCells(cellIdx);
         if (completedCells.length > 0) {
@@ -2913,6 +3378,7 @@ export class OmniSudokuApp {
       }
     }
     this.session.autoCandidatesUsed = true;
+    this.session.usedAutoCandidates = true;
     soundEngine.chime();
     this.persist();
     this.renderBoard();
@@ -2941,8 +3407,10 @@ export class OmniSudokuApp {
   private handleBookmarkRestore(): void {
     if (this.paused || !this.session.bookmark) return;
     this.activeHint = null;
+    this.hintAlreadyCounted = false;
     this.pushUndo();
     applySnapshot(this.session, this.session.bookmark.snapshot);
+    this.session.usedBookmarkRestore = true;
     soundEngine.chime();
     this.persist();
     this.renderBoard();
@@ -2978,9 +3446,15 @@ export class OmniSudokuApp {
       this.session.values[cell] = digit;
       this.session.centerNotes[cell] = 0;
       this.session.cornerNotes[cell] = 0;
-      this.session.hintsUsed++;
+      if (!this.hintAlreadyCounted) {
+        this.session.hintsUsed++;
+      }
       this.activeHint = null;
-      const completedCells = this.detectNewlyCompletedUnitCells(cell);
+      this.hintAlreadyCounted = false;
+      const completedCells =
+        this.store.preferences.errorCheckMode === 'strict'
+          ? []
+          : this.detectNewlyCompletedUnitCells(cell);
       if (completedCells.length > 0) {
         soundEngine.unitComplete();
         this.boardRenderer.triggerUnitCompletionRipple(completedCells);
@@ -3002,24 +3476,50 @@ export class OmniSudokuApp {
       return;
     }
     this.activeHint = hint;
+    this.session.hintsUsed++;
+    this.hintAlreadyCounted = true;
     this.batchTargetActive = false;
     this.focusedCell = hint.cell;
     soundEngine.chime();
+    this.persist();
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
     this.renderStatusOverlay();
   }
 
-  private checkVictory(): void {
-    if (this.session.completed) return;
-    const { puzzle } = this.session;
-    const active = puzzle.activeCells;
+  private isBoardCompletelyFilled(): boolean {
+    if (!this.session) return false;
+    const active = this.session.puzzle.activeCells;
     for (let i = 0; i < this.session.values.length; i++) {
       if (active && !active[i]) continue;
-      if (this.session.values[i] === 0) return;
+      if (this.session.values[i] === 0) return false;
+    }
+    return true;
+  }
+
+  private canStrictManualSubmit(): boolean {
+    return (
+      Boolean(this.session) &&
+      !this.session.completed &&
+      !this.paused &&
+      this.store.preferences.errorCheckMode === 'strict' &&
+      this.isBoardCompletelyFilled()
+    );
+  }
+
+  private checkVictory(manualSubmit = false): void {
+    if (this.session.completed) return;
+    if (!this.isBoardCompletelyFilled()) return;
+
+    // Strict mode: NEVER auto-judge or auto-complete on last digit — player clicks 「提交判卷」 manually!
+    if (this.store.preferences.errorCheckMode === 'strict' && !manualSubmit) {
+      this.renderStatusOverlay();
+      return;
     }
 
+    const { puzzle } = this.session;
+    const active = puzzle.activeCells;
     const validation = validateCompletedBoard(
       this.session.values,
       puzzle.variant,
@@ -3027,7 +3527,12 @@ export class OmniSudokuApp {
       puzzle.constraints
     );
     if (!validation.valid) {
-      if (this.store.preferences.errorCheckMode === 'off') {
+      if (this.store.preferences.errorCheckMode === 'strict') {
+        this.session.mistakes++;
+        this.persist();
+        soundEngine.conflict();
+        this.modals.toast('解答有误，请自行复查（不会标出错误位置）', 'warn', 3200);
+      } else if (this.store.preferences.errorCheckMode === 'off') {
         this.modals.toast('全盘已填满，但存在未满足规则的冲突格，请再复查！', 'warn', 3200);
       }
       return;
@@ -3049,6 +3554,11 @@ export class OmniSudokuApp {
         .map((v, idx) => (active && !active[idx] ? '.' : v === 0 ? '0' : formatSymbol(v)))
         .join('');
 
+    this.syncSessionPeakErrorCheck();
+    const peakErr = this.session.peakErrorCheckMode ?? this.store.preferences.errorCheckMode;
+    const usedAuto = Boolean(this.session.usedAutoCandidates || this.session.autoCandidatesUsed);
+    const usedBm = Boolean(this.session.usedBookmarkRestore);
+
     addCompletionRecord(this.store, {
       id: `${puzzle.id}-${this.session.completedAt}`,
       variant: puzzle.variant,
@@ -3056,7 +3566,10 @@ export class OmniSudokuApp {
       elapsedSeconds: this.session.elapsedSeconds,
       mistakes: this.session.mistakes,
       hintsUsed: this.session.hintsUsed,
-      errorCheckMode: this.store.preferences.errorCheckMode,
+      errorCheckMode: peakErr,
+      peakErrorCheckMode: peakErr,
+      usedAutoCandidates: usedAuto,
+      usedBookmarkRestore: usedBm,
       dailyDate: puzzle.dailyDate,
       completedAt: this.session.completedAt,
       boardSnap: {
@@ -3086,19 +3599,28 @@ export class OmniSudokuApp {
     this.openVictoryModal();
   }
 
-  private cycleTheme(): void {
-    const order: ThemeId[] = ['paper', 'bamboo', 'night'];
-    const idx = order.indexOf(this.store.preferences.theme);
-    this.store.preferences.theme = order[(idx + 1) % order.length];
+  private setTheme(theme: ThemeId, silent = false): void {
+    this.store.preferences.theme = theme;
     saveStore(this.store);
     this.applyAppearance();
     soundEngine.tap();
-    const names: Record<ThemeId, string> = {
-      paper: '温润宣纸',
-      bamboo: '静谧青竹',
-      night: '深色护眼夜览',
-    };
-    this.modals.toast(`已切换至「${names[this.store.preferences.theme]}」护眼主题`, 'info', 1600);
+    if (this.inHomeScreen) {
+      this.renderHomeScreen();
+    }
+    if (!silent) {
+      const names: Record<ThemeId, string> = {
+        paper: '温润宣纸',
+        bamboo: '静谧青竹',
+        night: '深色护眼夜览',
+      };
+      this.modals.toast(`已切换至「${names[theme]}」护眼主题`, 'info', 1600);
+    }
+  }
+
+  private cycleTheme(): void {
+    const order: ThemeId[] = ['paper', 'bamboo', 'night'];
+    const idx = order.indexOf(this.store.preferences.theme);
+    this.setTheme(order[(idx + 1) % order.length], false);
   }
 
   // ==================== KEYBOARD HANDLING ====================
@@ -3280,6 +3802,7 @@ export class OmniSudokuApp {
         return;
       }
       if (document.querySelector('.omni-modal-backdrop.open')) return;
+      if (this.inHomeScreen) return;
 
       if (this.activeMarginNote) {
         this.handleMarginNoteKeydown(e);
@@ -3634,6 +4157,22 @@ export class OmniSudokuApp {
         this.renderCanvasHud();
       }
     };
+
+    // 0. Strict mode manual submit pill (appears ONLY when 100% of active cells are filled!)
+    if (this.canStrictManualSubmit()) {
+      el.classList.add('visible', 'bso-is-submit');
+      el.innerHTML = `
+        <div class="bso-pill bso-tone-submit">
+          <span class="bso-text">${iconSvg('check', 'bso-ico')}<span>全盘已填满 · 盲解交卷</span></span>
+          <button type="button" class="bso-btn primary" id="bso-strict-submit">提交判卷</button>
+        </div>
+      `;
+      el.querySelector('#bso-strict-submit')?.addEventListener('click', () => {
+        this.checkVictory(true);
+      });
+      syncHud();
+      return;
+    }
 
     // 1. Mobile global highlight mode (compact single-row with crisp ×)
     if (this.mobileHighlightMode || this.activeMobileExtraTool === 'highlight') {
@@ -4644,13 +5183,17 @@ export class OmniSudokuApp {
     const head = document.createElement('div');
     head.className = 'lpanel-head';
     head.innerHTML = `
-      <span class="lph-title">${vMeta.shortName} · ${safeDiffName(this.session.puzzle.difficulty)}</span>
+      <span class="lph-left">
+        <button type="button" class="lph-pause lph-home" id="lp-home" aria-label="返回主页">${iconSvg('home')}</button>
+        <span class="lph-title">${vMeta.shortName} · ${safeDiffName(this.session.puzzle.difficulty)}</span>
+      </span>
       <span class="lph-right">
         <span class="lph-timer">${formatDuration(this.session.elapsedSeconds)}</span>
         <button type="button" class="lph-pause" id="lp-pause" aria-label="暂停或继续">${iconSvg(this.paused ? 'play' : 'pause')}</button>
         <button type="button" class="lph-pause${fsActive ? ' active' : ''}" id="lp-fs" aria-label="${fsActive ? '退出全屏' : '进入全屏'}">${iconSvg(fsActive ? 'exitFullscreen' : 'fullscreen')}</button>
       </span>
     `;
+    head.querySelector('#lp-home')?.addEventListener('click', () => this.enterHomeScreen());
     head.querySelector('#lp-pause')?.addEventListener('click', () => this.togglePause());
     head.querySelector('#lp-fs')?.addEventListener('click', () => void this.handleFullscreenToggle());
     this.landscapePanelEl.appendChild(head);
@@ -4800,16 +5343,14 @@ export class OmniSudokuApp {
   }
 
   private renderMobileDock(): void {
-    const coreModes: Array<{ id: EntryMode | 'joint'; label: string }> = [
+    const coreModes: Array<{ id: 'value' | 'center'; label: string }> = [
       { id: 'value', label: '数字' },
       { id: 'center', label: '候选' },
-      { id: 'joint', label: '边角' },
-      { id: 'color', label: '涂色' },
     ];
     const jointOn = this.activeDrawTool === 'joint-note';
-    const hasPinned = this.pinnedMobileTools.length > 0;
+    const hasManyTabs = this.pinnedMobileTools.length > 2;
     this.modeSwitchMobileEl.innerHTML = '';
-    this.modeSwitchMobileEl.classList.toggle('is-scrollable', hasPinned);
+    this.modeSwitchMobileEl.classList.toggle('is-scrollable', hasManyTabs);
 
     for (const m of coreModes) {
       const btn = document.createElement('button');
@@ -4817,15 +5358,15 @@ export class OmniSudokuApp {
       const active =
         this.activeMobileExtraTool === null &&
         !this.mobileHighlightMode &&
-        (m.id === 'joint' ? jointOn : !jointOn && this.entryMode === m.id);
+        !jointOn &&
+        this.entryMode === m.id;
       btn.className = `mode-tab${active ? ' active' : ''}`;
       btn.textContent = m.label;
       btn.addEventListener('click', () => {
         this.activeMobileExtraTool = null;
         this.mobileHighlightMode = false;
-        this.landscapeInputMode = m.id === 'corner' ? 'center' : m.id;
-        if (m.id === 'joint') this.setDrawTool('joint-note');
-        else this.setEntryMode(m.id);
+        this.landscapeInputMode = m.id;
+        this.setEntryMode(m.id);
       });
       this.modeSwitchMobileEl.appendChild(btn);
     }
@@ -4835,7 +5376,12 @@ export class OmniSudokuApp {
       if (!meta) continue;
       const btn = document.createElement('button');
       btn.type = 'button';
-      const active = this.activeMobileExtraTool === toolId;
+      const active =
+        toolId === 'joint'
+          ? this.activeMobileExtraTool === null && !this.mobileHighlightMode && jointOn
+          : toolId === 'color'
+            ? this.activeMobileExtraTool === null && !this.mobileHighlightMode && !jointOn && this.entryMode === 'color'
+            : this.activeMobileExtraTool === toolId;
       btn.className = `mode-tab is-pinned-extra${active ? ' active' : ''}`;
       btn.textContent = meta.label;
       btn.addEventListener('click', () => this.activateMobileExtraTool(toolId));
@@ -5309,6 +5855,22 @@ export class OmniSudokuApp {
 
     const renderList = (): void => {
       body.innerHTML = '';
+      const quickBar = document.createElement('div');
+      quickBar.className = 'mdc-quick-row';
+      quickBar.innerHTML = `
+        <button type="button" class="omni-btn ghost sm" id="mdc-minimal-only" ${this.pinnedMobileTools.length === 0 ? 'disabled' : ''}>仅留数字与候选</button>
+        <button type="button" class="omni-btn ghost sm" id="mdc-restore-default">恢复默认</button>
+      `;
+      quickBar.querySelector('#mdc-minimal-only')?.addEventListener('click', () => {
+        this.setPinnedMobileTools([]);
+        renderList();
+      });
+      quickBar.querySelector('#mdc-restore-default')?.addEventListener('click', () => {
+        this.setPinnedMobileTools(DEFAULT_PINNED_MOBILE_TOOLS);
+        renderList();
+      });
+      body.appendChild(quickBar);
+
       for (const tool of MOBILE_EXTRA_TOOLS) {
         const pinned = this.pinnedMobileTools.includes(tool.id);
         const card = document.createElement('div');
@@ -5341,7 +5903,7 @@ export class OmniSudokuApp {
 
       const footNote = document.createElement('p');
       footNote.className = 'mdc-footnote';
-      footNote.textContent = '已添加的工具会固定在棋盘下方「数字 / 候选 / 边角 / 涂色」右侧，点按即在原地切换，绝不遮挡棋盘。';
+      footNote.textContent = '仅「数字 / 候选」固定常驻，其余 6 项均可自由收起或固定到底部栏，点按即原地切换、绝不遮挡棋盘。';
       body.appendChild(footNote);
     };
 
@@ -5531,11 +6093,12 @@ export class OmniSudokuApp {
         </div>
 
         <div class="setting-group">
-          <div class="setting-label">实时查错档位</div>
-          <div class="qp-seg" id="st-err-seg">
-            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">关闭（纯硬核）</button>
-            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">仅标规则冲突</button>
-            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">比对终盘标错</button>
+          <div class="setting-label">实时查错档位（本局最高档位将诚实记录至榜单）</div>
+          <div class="qp-seg cols-4" id="st-err-seg">
+            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'strict' ? ' active' : ''}" data-mode="strict">完全关闭</button>
+            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">无查错</button>
+            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">规则冲突</button>
+            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">终盘标错</button>
           </div>
         </div>
 
@@ -5571,7 +6134,7 @@ export class OmniSudokuApp {
         </div>
 
         <div class="setting-group">
-          <button type="button" class="omni-btn ghost sm full-w-btn" id="st-open-transfer">⇄ 跨端存档导入 / 导出（OMNI1: / JSON）</button>
+          <button type="button" class="omni-btn ghost sm full-w-btn" id="st-open-transfer">⇄ 跨端存档导入 / 导出（OMNI2: / OMNI1: / JSON）</button>
         </div>
 
         <div class="setting-footer-note">
@@ -5581,10 +6144,7 @@ export class OmniSudokuApp {
 
       body.querySelectorAll('.theme-card').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.store.preferences.theme = (btn as HTMLElement).dataset.theme as ThemeId;
-          saveStore(this.store);
-          this.applyAppearance();
-          soundEngine.tap();
+          this.setTheme((btn as HTMLElement).dataset.theme as ThemeId, true);
           renderSettings();
         });
       });
@@ -5603,11 +6163,14 @@ export class OmniSudokuApp {
 
       body.querySelectorAll('#st-err-seg .qp-seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.store.preferences.errorCheckMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+          const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
+          this.store.preferences.errorCheckMode = nextMode;
+          this.syncSessionPeakErrorCheck(nextMode);
           saveStore(this.store);
           soundEngine.tap();
           this.renderBoard();
           this.renderWorkbench();
+          this.renderStatusOverlay();
           renderSettings();
         });
       });
@@ -5684,7 +6247,7 @@ export class OmniSudokuApp {
                       <th>变体</th>
                       <th>难度</th>
                       <th>用时</th>
-                      <th>辅助 / 错</th>
+                      <th>查错 / 辅助标记</th>
                       <th>日期</th>
                       <th class="rk-act-col">操作</th>
                     </tr>
@@ -5695,12 +6258,24 @@ export class OmniSudokuApp {
                         const dt = new Date(r.completedAt);
                         const ds = `${dt.getMonth() + 1}/${dt.getDate()}`;
                         const canReplay = Boolean(r.boardSnap && r.moveLog && r.moveLog.length > 0);
+                        const audit = auditRunIntegrity({
+                          hintsUsed: r.hintsUsed,
+                          peakErrorCheckMode: r.peakErrorCheckMode,
+                          usedAutoCandidates: r.usedAutoCandidates,
+                          usedBookmarkRestore: r.usedBookmarkRestore,
+                        });
+                        const pillsHtml = audit.assistBadges
+                          .map((b) => `<span class="audit-pill tone-${b.tone}">${b.label}</span>`)
+                          .join('');
                         return `<tr>
                           <td class="rk-num">${i + 1}</td>
                           <td>${VARIANT_MAP[r.variant].shortName}${r.dailyDate ? ' ✦' : ''}</td>
                           <td><span class="rk-diff">${safeDiffName(r.difficulty)}</span></td>
                           <td class="rk-time">${formatDuration(r.elapsedSeconds)}</td>
-                          <td class="rk-meta">提${r.hintsUsed} · 错${r.mistakes}</td>
+                          <td class="rk-audit-cell">
+                            <div class="rk-honor-tag${audit.isPureHardcore ? ' is-pure' : ''}">${audit.honorTag}</div>
+                            <div class="rk-audit-badges">${pillsHtml}${r.mistakes > 0 ? `<span class="audit-pill tone-warn">错 ${r.mistakes}</span>` : ''}</div>
+                          </td>
                           <td class="rk-date">${ds}</td>
                           <td class="rk-act-col">
                             <div class="rk-act-btns">
@@ -5851,6 +6426,7 @@ export class OmniSudokuApp {
         soundEngine.setEnabled(this.store.preferences.soundEnabled);
         this.applyAppearance();
         close();
+        this.enterGameScreen();
         this.loadOrStartVariant(
           this.store.preferences.lastVariant,
           this.store.preferences.lastDifficulty,
@@ -5949,17 +6525,28 @@ export class OmniSudokuApp {
     const vMeta = VARIANT_MAP[puzzle.variant];
     const diffLabel = safeDiffName(puzzle.difficulty);
 
-    const badges: string[] = [];
-    if (this.session.mistakes === 0) badges.push('✦ 零错通关');
-    if (this.session.hintsUsed === 0) badges.push('✦ 零提示纯推理');
-    if (this.store.preferences.errorCheckMode === 'off') badges.push('✦ 纯硬核模式');
-    if (puzzle.dailyDate) badges.push(`✦ 每日精选 ${puzzle.dailyDate}`);
-    if (!this.session.autoCandidatesUsed) badges.push('✦ 手动草稿');
-    if (badges.length === 0) badges.push('✦ 唯一解完解');
+    const audit = auditRunIntegrity({
+      hintsUsed: this.session.hintsUsed,
+      peakErrorCheckMode: this.session.peakErrorCheckMode ?? this.store.preferences.errorCheckMode,
+      usedAutoCandidates: Boolean(this.session.usedAutoCandidates || this.session.autoCandidatesUsed),
+      usedBookmarkRestore: Boolean(this.session.usedBookmarkRestore),
+    });
+
+    const extraPills: string[] = [];
+    if (this.session.mistakes === 0 && audit.errorCheckTier !== 'off') {
+      extraPills.push('<span class="audit-pill tone-pure">零错通关</span>');
+    }
+    if (puzzle.dailyDate) {
+      extraPills.push(`<span class="audit-pill tone-pure">✦ 每日精选 ${puzzle.dailyDate}</span>`);
+    }
 
     const body = document.createElement('div');
     body.className = 'victory-modal-body';
     body.innerHTML = `
+      <div class="victory-honor-banner${audit.isPureHardcore ? ' is-pure' : ''}">
+        <span class="vhb-mark">${audit.isPureHardcore ? '✦' : '◈'}</span>
+        <span class="vhb-text">${audit.honorTag}</span>
+      </div>
       <div class="victory-stats-strip">
         <div class="vs-item"><small>变体</small><strong>${vMeta.name}</strong></div>
         <div class="vs-item"><small>难度</small><strong>${diffLabel}级</strong></div>
@@ -5967,9 +6554,10 @@ export class OmniSudokuApp {
         <div class="vs-item"><small>提示 / 错</small><strong>${this.session.hintsUsed} / ${this.session.mistakes}</strong></div>
       </div>
       <div class="victory-badges-row">
-        ${badges.map((b) => `<span class="victory-badge">${b}</span>`).join('')}
+        ${audit.assistBadges.map((b) => `<span class="audit-pill tone-${b.tone}">${b.label}</span>`).join('')}
+        ${extraPills.join('')}
       </div>
-      <p class="victory-note">本局成绩已记入「极速榜 Top 50」，如需导出战绩图可在极速榜对应记录中点击「存图」。</p>
+      <p class="victory-note">本局成绩与最高查错/辅助记录已诚实记入「极速榜 Top 50」，如需导出战绩图可在极速榜点击「存图」。</p>
     `;
 
     const hasReplay = (this.session.moveLog?.length ?? 0) > 0;

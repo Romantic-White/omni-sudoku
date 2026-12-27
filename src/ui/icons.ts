@@ -30,7 +30,8 @@ export type OmniIconName =
   | 'pencil'
   | 'close'
   | 'fullscreen'
-  | 'exitFullscreen';
+  | 'exitFullscreen'
+  | 'home';
 
 const ICON_PATHS: Record<OmniIconName, string> = {
   undo: '<path d="M9 7H4v5"/><path d="M4 12a8 8 0 1 1 2.3 5.6"/>',
@@ -71,6 +72,7 @@ const ICON_PATHS: Record<OmniIconName, string> = {
     '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9"/><path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9"/><path d="M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
   exitFullscreen:
     '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4"/><path d="M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4"/><path d="M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20"/><path d="M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
+  home: '<path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10A1.5 1.5 0 0 0 18.5 19V9.5"/><path d="M9.5 20.5v-6h5v6"/>',
 };
 
 export function iconSvg(name: OmniIconName, extraClass: string = ''): string {

@@ -37,46 +37,46 @@ import {
 
 /** Target minimum remaining givens by variant & difficulty */
 const TARGET_GIVENS: Record<VariantId, Record<Difficulty, number>> = {
-  mini4:          { beginner: 10,  intermediate: 8,   expert: 6,   master: 4   },
-  mini6:          { beginner: 20,  intermediate: 16,  expert: 13,  master: 10  },
-  mega12:         { beginner: 84,  intermediate: 72,  expert: 60,  master: 50  },
-  twin:           { beginner: 82,  intermediate: 68,  expert: 56,  master: 46  },
-  staircase:      { beginner: 120, intermediate: 100, expert: 84,  master: 70  },
-  flower:         { beginner: 102, intermediate: 84,  expert: 70,  master: 58  },
-  sohei:          { beginner: 154, intermediate: 128, expert: 108, master: 92  },
-  samurai:        { beginner: 195, intermediate: 162, expert: 138, master: 118 },
-  classic:        { beginner: 42,  intermediate: 34,  expert: 28,  master: 24  },
-  diagonal:       { beginner: 38,  intermediate: 30,  expert: 24,  master: 20  },
-  jigsaw:         { beginner: 40,  intermediate: 32,  expert: 26,  master: 22  },
-  windoku:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 18  },
-  disjoint:       { beginner: 34,  intermediate: 27,  expert: 21,  master: 17  },
-  antiknight:     { beginner: 34,  intermediate: 26,  expert: 20,  master: 16  },
-  antiking:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 18  },
-  nonconsecutive: { beginner: 34,  intermediate: 26,  expert: 20,  master: 15  },
-  fortress:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  whisper:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  dutchwhisper:   { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  nabner:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  renban:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  palindrome:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
-  between:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  lockout:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  entropic:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  modular:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  thermo:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  arrow:          { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  kropki:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 17  },
-  fog:            { beginner: 22,  intermediate: 16,  expert: 12,  master: 9   },
-  oddeven:        { beginner: 38,  intermediate: 30,  expert: 24,  master: 19  },
-  greater:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16  },
-  killer:         { beginner: 28,  intermediate: 18,  expert: 8,   master: 0   },
-  littlekiller:   { beginner: 36,  intermediate: 27,  expert: 20,  master: 14  },
-  regionsum:      { beginner: 35,  intermediate: 26,  expert: 19,  master: 14  },
-  xv:             { beginner: 35,  intermediate: 26,  expert: 19,  master: 14  },
-  quadruple:      { beginner: 34,  intermediate: 26,  expert: 19,  master: 13  },
-  skyscraper:     { beginner: 34,  intermediate: 24,  expert: 15,  master: 6   },
-  sandwich:       { beginner: 34,  intermediate: 25,  expert: 17,  master: 10  },
-  xsum:           { beginner: 34,  intermediate: 24,  expert: 15,  master: 8   },
+  mini4:          { beginner: 10,  intermediate: 8,   expert: 6,   master: 4,   grandmaster: 4   },
+  mini6:          { beginner: 20,  intermediate: 16,  expert: 13,  master: 10,  grandmaster: 8   },
+  mega12:         { beginner: 84,  intermediate: 72,  expert: 60,  master: 50,  grandmaster: 44  },
+  twin:           { beginner: 82,  intermediate: 68,  expert: 56,  master: 46,  grandmaster: 40  },
+  staircase:      { beginner: 120, intermediate: 100, expert: 84,  master: 70,  grandmaster: 60  },
+  flower:         { beginner: 102, intermediate: 84,  expert: 70,  master: 58,  grandmaster: 50  },
+  sohei:          { beginner: 154, intermediate: 128, expert: 108, master: 92,  grandmaster: 80  },
+  samurai:        { beginner: 195, intermediate: 162, expert: 138, master: 118, grandmaster: 102 },
+  classic:        { beginner: 42,  intermediate: 34,  expert: 28,  master: 24,  grandmaster: 20  },
+  diagonal:       { beginner: 38,  intermediate: 30,  expert: 24,  master: 20,  grandmaster: 16  },
+  jigsaw:         { beginner: 40,  intermediate: 32,  expert: 26,  master: 22,  grandmaster: 17  },
+  windoku:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 18,  grandmaster: 14  },
+  disjoint:       { beginner: 34,  intermediate: 27,  expert: 21,  master: 17,  grandmaster: 13  },
+  antiknight:     { beginner: 34,  intermediate: 26,  expert: 20,  master: 16,  grandmaster: 12  },
+  antiking:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 18,  grandmaster: 14  },
+  nonconsecutive: { beginner: 34,  intermediate: 26,  expert: 20,  master: 15,  grandmaster: 12  },
+  fortress:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  whisper:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  dutchwhisper:   { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  nabner:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  renban:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  palindrome:     { beginner: 36,  intermediate: 28,  expert: 22,  master: 17,  grandmaster: 13  },
+  between:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  lockout:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  entropic:       { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  modular:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  thermo:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  arrow:          { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  kropki:         { beginner: 36,  intermediate: 28,  expert: 22,  master: 17,  grandmaster: 13  },
+  fog:            { beginner: 22,  intermediate: 16,  expert: 12,  master: 9,   grandmaster: 6   },
+  oddeven:        { beginner: 38,  intermediate: 30,  expert: 24,  master: 19,  grandmaster: 15  },
+  greater:        { beginner: 36,  intermediate: 28,  expert: 22,  master: 16,  grandmaster: 12  },
+  killer:         { beginner: 28,  intermediate: 18,  expert: 8,   master: 0,   grandmaster: 0   },
+  littlekiller:   { beginner: 36,  intermediate: 27,  expert: 20,  master: 14,  grandmaster: 11  },
+  regionsum:      { beginner: 35,  intermediate: 26,  expert: 19,  master: 14,  grandmaster: 11  },
+  xv:             { beginner: 35,  intermediate: 26,  expert: 19,  master: 14,  grandmaster: 11  },
+  quadruple:      { beginner: 34,  intermediate: 26,  expert: 19,  master: 13,  grandmaster: 10  },
+  skyscraper:     { beginner: 34,  intermediate: 24,  expert: 15,  master: 6,   grandmaster: 4   },
+  sandwich:       { beginner: 34,  intermediate: 25,  expert: 17,  master: 10,  grandmaster: 7   },
+  xsum:           { beginner: 34,  intermediate: 24,  expert: 15,  master: 8,   grandmaster: 5   },
 };
 
 /** Apply one of 8 D4 dihedral symmetries to a size x size grid */
@@ -896,7 +896,15 @@ function extractSkyscraperClues(
   }
 
   const hideCount =
-    difficulty === 'master' ? 4 : difficulty === 'expert' ? 6 : difficulty === 'intermediate' ? 8 : 10;
+    difficulty === 'grandmaster'
+      ? 2
+      : difficulty === 'master'
+        ? 4
+        : difficulty === 'expert'
+          ? 6
+          : difficulty === 'intermediate'
+            ? 8
+            : 10;
   const slots: Array<{ arr: number[]; idx: number; val: number }> = [];
   for (let i = 0; i < 9; i++) {
     slots.push({ arr: top, idx: i, val: top[i] });
@@ -935,7 +943,8 @@ function extractSandwichClues(
     top[c] = computeSandwichSum(buf);
   }
 
-  const hideCount = difficulty === 'master' ? 0 : difficulty === 'expert' ? 2 : 3;
+  const hideCount =
+    difficulty === 'grandmaster' || difficulty === 'master' ? 0 : difficulty === 'expert' ? 2 : 3;
   if (hideCount > 0) {
     const slots: Array<{ arr: number[]; idx: number }> = [];
     for (let i = 0; i < 9; i++) {
@@ -1419,7 +1428,8 @@ function extractXSumClues(
     bottom[c] = computeXSum(buf);
   }
 
-  const hideCount = difficulty === 'master' ? 0 : difficulty === 'expert' ? 2 : 6;
+  const hideCount =
+    difficulty === 'grandmaster' || difficulty === 'master' ? 0 : difficulty === 'expert' ? 2 : 6;
   const slots: Array<{ arr: number[]; idx: number }> = [];
   for (let i = 0; i < 9; i++) {
     slots.push({ arr: top, idx: i });
@@ -1475,7 +1485,8 @@ function carveClues(
   solution: readonly number[],
   targetGivens: number,
   rng: Rng,
-  timeBudgetMs: number = 85
+  timeBudgetMs: number = 85,
+  preferHard: boolean = false
 ): number[] {
   const puzzle = solution.slice();
   const order = ctx.activeIndices.slice();
@@ -1512,7 +1523,9 @@ function carveClues(
         ? 3000
         : ctx.isComposite || ctx.variant === 'mega12'
           ? 4500
-          : 6000;
+          : preferHard
+            ? 8000
+            : 6000;
 
   // For large boards (Samurai / Twin / Mega12), try small 2-cell pairs early for blazing speed!
   const allowBatch = ctx.activeIndices.length >= 140;
@@ -1562,6 +1575,43 @@ function carveClues(
       remaining--;
     } else {
       puzzle[idx] = saved;
+    }
+  }
+
+  // Grandmaster hardness pass (9x9 non-composite): prioritize removing clues that leave trivial naked singles
+  // while strictly preserving unique solution (count === 1) within the time budget.
+  if (
+    preferHard &&
+    !ctx.isComposite &&
+    ctx.size === 9 &&
+    ctx.variant !== 'fog' &&
+    remaining > targetGivens &&
+    performance.now() - startTime < timeBudgetMs * 0.92
+  ) {
+    const candidates: Array<{ idx: number; peerFilled: number }> = [];
+    for (const idx of ctx.activeIndices) {
+      if (puzzle[idx] === 0) continue;
+      const peers = ctx.peers[idx];
+      let filled = 0;
+      for (let p = 0; p < peers.length; p++) {
+        if (puzzle[peers[p]] !== 0) filled++;
+      }
+      candidates.push({ idx, peerFilled: filled });
+    }
+    // High peerFilled means removing this clue eliminates easy naked-single footholds first
+    candidates.sort((a, b) => b.peerFilled - a.peerFilled);
+
+    for (const cand of candidates) {
+      if (remaining <= targetGivens) break;
+      if (performance.now() - startTime > timeBudgetMs) break;
+      const saved = puzzle[cand.idx];
+      puzzle[cand.idx] = 0;
+      const res = solveWithContext(ctx, puzzle, { limit: 2, maxNodes: nodeLimit });
+      if (!res.aborted && res.count === 1) {
+        remaining--;
+      } else {
+        puzzle[cand.idx] = saved;
+      }
     }
   }
 
@@ -1734,9 +1784,19 @@ export function generatePuzzle(
 
   const ctx = compileContext(variant, size, constraints);
   const targetGivens = TARGET_GIVENS[variant][difficulty];
-  const budgetMs =
-    ctx.isComposite ? 95 : variant === 'sandwich' || variant === 'skyscraper' || variant === 'xsum' ? 75 : 85;
-  const givens = carveClues(ctx, solution, targetGivens, rng, budgetMs);
+  const isGrandmaster = difficulty === 'grandmaster';
+  const budgetMs = isGrandmaster
+    ? ctx.isComposite
+      ? 115
+      : variant === 'sandwich' || variant === 'skyscraper' || variant === 'xsum'
+        ? 95
+        : 115
+    : ctx.isComposite
+      ? 95
+      : variant === 'sandwich' || variant === 'skyscraper' || variant === 'xsum'
+        ? 75
+        : 85;
+  const givens = carveClues(ctx, solution, targetGivens, rng, budgetMs, isGrandmaster);
 
   const idSuffix = Math.floor(rng.next() * 1e9).toString(36);
   return {

@@ -6,6 +6,7 @@ import type {
   DrawInkColor,
   EdgeWall,
   EntryMode,
+  ErrorCheckMode,
   GameSession,
   JointNoteItem,
   MoveLogEntry,
@@ -479,10 +480,33 @@ export function normalizeSessionNotes(session: GameSession): GameSession {
   session.edgeWalls = sanitizeEdgeWalls(raw.edgeWalls, cellCount);
   session.cellMarks = sanitizeCellMarks(raw.cellMarks, cellCount);
 
+  const rawAudit = session as unknown as {
+    peakErrorCheckMode?: unknown;
+    usedAutoCandidates?: unknown;
+    usedBookmarkRestore?: unknown;
+  };
+  if (
+    rawAudit.peakErrorCheckMode === 'strict' ||
+    rawAudit.peakErrorCheckMode === 'off' ||
+    rawAudit.peakErrorCheckMode === 'conflict' ||
+    rawAudit.peakErrorCheckMode === 'solution'
+  ) {
+    session.peakErrorCheckMode = rawAudit.peakErrorCheckMode;
+  } else {
+    delete session.peakErrorCheckMode;
+  }
+  const usedAuto = Boolean(rawAudit.usedAutoCandidates || session.autoCandidatesUsed);
+  session.autoCandidatesUsed = usedAuto;
+  session.usedAutoCandidates = usedAuto;
+  session.usedBookmarkRestore = Boolean(rawAudit.usedBookmarkRestore);
+
   return session;
 }
 
-export function createFreshSession(puzzle: PuzzleData): GameSession {
+export function createFreshSession(
+  puzzle: PuzzleData,
+  initialErrorCheckMode: ErrorCheckMode = 'conflict'
+): GameSession {
   const n = puzzle.size * puzzle.size;
   return {
     puzzle,
@@ -510,6 +534,9 @@ export function createFreshSession(puzzle: PuzzleData): GameSession {
     mistakes: 0,
     hintsUsed: 0,
     autoCandidatesUsed: false,
+    peakErrorCheckMode: initialErrorCheckMode,
+    usedAutoCandidates: false,
+    usedBookmarkRestore: false,
     completed: false,
     updatedAt: Date.now(),
   };
@@ -539,7 +566,10 @@ function sanitizePreferences(raw: unknown): UserPreferences {
   const r = raw as Record<string, unknown>;
   const theme = r.theme === 'paper' || r.theme === 'bamboo' || r.theme === 'night' ? r.theme : def.theme;
   const errorCheckMode =
-    r.errorCheckMode === 'off' || r.errorCheckMode === 'conflict' || r.errorCheckMode === 'solution'
+    r.errorCheckMode === 'strict' ||
+    r.errorCheckMode === 'off' ||
+    r.errorCheckMode === 'conflict' ||
+    r.errorCheckMode === 'solution'
       ? r.errorCheckMode
       : def.errorCheckMode;
   const inputDirection =
@@ -554,7 +584,8 @@ function sanitizePreferences(raw: unknown): UserPreferences {
     r.lastDifficulty === 'beginner' ||
     r.lastDifficulty === 'intermediate' ||
     r.lastDifficulty === 'expert' ||
-    r.lastDifficulty === 'master'
+    r.lastDifficulty === 'master' ||
+    r.lastDifficulty === 'grandmaster'
       ? (r.lastDifficulty as Difficulty)
       : def.lastDifficulty;
 
@@ -640,6 +671,20 @@ export function sanitizeStore(raw: unknown): PersistedStore | null {
       ) {
         const rec = item as RecordEntry;
         const cleanRec: RecordEntry = { ...rec };
+        if (
+          cleanRec.peakErrorCheckMode !== 'strict' &&
+          cleanRec.peakErrorCheckMode !== 'off' &&
+          cleanRec.peakErrorCheckMode !== 'conflict' &&
+          cleanRec.peakErrorCheckMode !== 'solution'
+        ) {
+          delete cleanRec.peakErrorCheckMode;
+        }
+        if (cleanRec.usedAutoCandidates !== undefined) {
+          cleanRec.usedAutoCandidates = Boolean(cleanRec.usedAutoCandidates);
+        }
+        if (cleanRec.usedBookmarkRestore !== undefined) {
+          cleanRec.usedBookmarkRestore = Boolean(cleanRec.usedBookmarkRestore);
+        }
         if (rec.boardSnap && Array.isArray(rec.moveLog)) {
           const sz = rec.boardSnap.size;
           const md = rec.boardSnap.maxDigit ?? (sz === 4 || sz === 6 || sz === 12 ? sz : 9);
