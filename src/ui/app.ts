@@ -563,6 +563,27 @@ export class OmniSudokuApp {
 
   // ==================== GIANT CANVAS PAN / ZOOM & FLOATING WINDOW ====================
 
+  /**
+   * Computes a gentle horizontal center offset when the floating tool window is open and
+   * anchored at its default right edge on desktop, so the board & HUD start cleanly in the
+   * unobstructed area while #board-viewport itself remains 100% full-width and unclipped!
+   */
+  private getDefaultFloatingPanX(): number {
+    if (
+      !this.floatingTools ||
+      this.floatingMinimized ||
+      this.floatUserDragged ||
+      window.innerWidth < 1024
+    ) {
+      return 0;
+    }
+    const panelW =
+      this.rightWorkbenchEl.offsetWidth > 160
+        ? this.rightWorkbenchEl.offsetWidth
+        : Math.min(412, Math.max(360, Math.round(window.innerWidth * 0.31)));
+    return -Math.round((panelW + 14) / 2);
+  }
+
   private applyCanvasTransform(): void {
     this.boardTransformEl.style.transform = `translate(${this.canvasPanX.toFixed(1)}px, ${this.canvasPanY.toFixed(1)}px) scale(${this.canvasZoom.toFixed(3)})`;
     const isPanningNow = this.panHandMode || this.spacePanHeld;
@@ -572,7 +593,7 @@ export class OmniSudokuApp {
 
   private resetCanvasView(): void {
     this.canvasZoom = 1;
-    this.canvasPanX = 0;
+    this.canvasPanX = this.getDefaultFloatingPanX();
     this.canvasPanY = 0;
     this.focusedSubgridIndex = -1;
     this.panHandMode = false;
@@ -596,11 +617,12 @@ export class OmniSudokuApp {
     const dxFrac = (cx - n / 2) / n;
     const dyFrac = (cy - n / 2) / n;
     const targetZoom = n === 21 ? 1.85 : 1.48;
-    const boardPx = this.boardTransformEl.offsetWidth || 620;
+    const stageEl = this.boardViewportEl.querySelector('.board-stage') as HTMLElement | null;
+    const boardPx = stageEl?.offsetWidth || this.boardTransformEl.offsetWidth || 620;
 
     this.focusedSubgridIndex = sgIdx;
     this.canvasZoom = targetZoom;
-    this.canvasPanX = -dxFrac * boardPx * targetZoom;
+    this.canvasPanX = this.getDefaultFloatingPanX() - dxFrac * boardPx * targetZoom;
     this.canvasPanY = -dyFrac * boardPx * targetZoom;
 
     this.boardTransformEl.classList.add('is-smooth-pan');
@@ -616,8 +638,9 @@ export class OmniSudokuApp {
     this.canvasZoom = next;
     if (Math.abs(this.canvasZoom - 1) < 0.03) {
       this.canvasZoom = 1;
-      this.canvasPanX = 0;
+      this.canvasPanX = this.getDefaultFloatingPanX();
       this.canvasPanY = 0;
+      this.focusedSubgridIndex = -1;
     }
     this.applyCanvasTransform();
     this.renderCanvasHud();
@@ -640,6 +663,20 @@ export class OmniSudokuApp {
     soundEngine.tap();
     this.syncFloatingLayout();
     this.renderWorkbench();
+    // Re-sync after workbench renders so panel width is exact, then smoothly position canvas
+    this.syncFloatingLayout();
+    if (!this.floatingTools) {
+      this.canvasZoom = 1;
+      this.canvasPanX = 0;
+      this.canvasPanY = 0;
+      this.focusedSubgridIndex = -1;
+    } else if (this.focusedSubgridIndex === -1 && Math.abs(this.canvasZoom - 1) < 0.04) {
+      this.canvasPanX = this.getDefaultFloatingPanX();
+      this.canvasPanY = 0;
+    }
+    this.boardTransformEl.classList.add('is-smooth-pan');
+    this.applyCanvasTransform();
+    window.setTimeout(() => this.boardTransformEl.classList.remove('is-smooth-pan'), 260);
     this.renderCanvasHud();
   }
 
@@ -662,10 +699,11 @@ export class OmniSudokuApp {
         this.rightWorkbenchEl.style.top = '';
       } else {
         const panelW = this.floatingMinimized
-          ? 124
-          : Math.min(412, Math.max(336, this.rightWorkbenchEl.offsetWidth || Math.round(window.innerWidth * 0.31)));
+          ? 148
+          : Math.min(412, Math.max(360, this.rightWorkbenchEl.offsetWidth || Math.round(window.innerWidth * 0.31)));
+        const panelH = this.floatingMinimized ? 44 : Math.min(460, this.rightWorkbenchEl.offsetHeight || 360);
         const clampedX = Math.max(8, Math.min(window.innerWidth - panelW - 8, this.floatPos.x));
-        const clampedY = Math.max(54, Math.min(window.innerHeight - 64, this.floatPos.y));
+        const clampedY = Math.max(54, Math.min(window.innerHeight - Math.min(panelH, 160) - 8, this.floatPos.y));
         this.floatPos.x = clampedX;
         this.floatPos.y = clampedY;
         this.rightWorkbenchEl.style.right = 'auto';
@@ -677,6 +715,9 @@ export class OmniSudokuApp {
       this.rightWorkbenchEl.style.right = '';
       this.rightWorkbenchEl.style.top = '';
     }
+
+    const hudShift = this.getDefaultFloatingPanX();
+    this.boardViewportEl.style.setProperty('--float-hud-shift', `${hudShift}px`);
   }
 
   private bindCanvasPanZoom(): void {
@@ -702,7 +743,7 @@ export class OmniSudokuApp {
 
     this.boardViewportEl.addEventListener('pointerdown', (e) => {
       const tgt = e.target as HTMLElement | null;
-      if (tgt?.closest('.canvas-hud-bar')) return;
+      if (tgt?.closest('.canvas-hud-bar') || tgt?.closest('.board-status-overlay')) return;
 
       if (e.pointerType === 'touch') {
         this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -790,7 +831,14 @@ export class OmniSudokuApp {
     window.addEventListener('pointercancel', stopPan);
 
     window.addEventListener('resize', () => {
-      if (this.floatingTools) this.syncFloatingLayout();
+      if (this.floatingTools) {
+        this.syncFloatingLayout();
+        if (!this.floatUserDragged && this.focusedSubgridIndex === -1 && Math.abs(this.canvasZoom - 1) < 0.04) {
+          this.canvasPanX = this.getDefaultFloatingPanX();
+          this.applyCanvasTransform();
+        }
+      }
+      if (this.entryMode === 'color') this.renderStatusOverlay();
       const narrow = window.innerWidth >= 1024 && window.innerWidth < 1240;
       if (narrow !== this.lastNarrowDesktop) {
         this.lastNarrowDesktop = narrow;
@@ -818,8 +866,11 @@ export class OmniSudokuApp {
       if (!this.floatUserDragged && Math.hypot(e.clientX - this.floatDragStartX, e.clientY - this.floatDragStartY) < 3) {
         return;
       }
-      this.floatUserDragged = true;
-      const maxW = this.floatingMinimized ? 124 : Math.min(420, this.rightWorkbenchEl.offsetWidth || 390);
+      if (!this.floatUserDragged) {
+        this.floatUserDragged = true;
+        this.boardViewportEl.style.setProperty('--float-hud-shift', '0px');
+      }
+      const maxW = this.floatingMinimized ? 148 : Math.min(420, this.rightWorkbenchEl.offsetWidth || 390);
       this.floatPos.x = Math.max(8, Math.min(window.innerWidth - maxW - 8, e.clientX - this.floatDragOffsetX));
       this.floatPos.y = Math.max(54, Math.min(window.innerHeight - 54, e.clientY - this.floatDragOffsetY));
       this.rightWorkbenchEl.style.right = 'auto';
@@ -885,13 +936,15 @@ export class OmniSudokuApp {
                   ]
                 : [];
 
+    const pct = Math.round(this.canvasZoom * 100);
+    const isOverview = this.focusedSubgridIndex === -1 && Math.abs(this.canvasZoom - 1) < 0.04;
     const sgDesktopHtml =
       subgridButtons.length > 0
         ? `<div class="chud-subgrids chud-desktop-only">${subgridButtons
             .map(
               (b) =>
                 `<button type="button" class="chud-btn chud-sg-btn${
-                  this.focusedSubgridIndex === b.idx ? ' active' : ''
+                  (b.idx === -1 ? isOverview : this.focusedSubgridIndex === b.idx) ? ' active' : ''
                 }" data-sg="${b.idx}">${b.label}</button>`
             )
             .join('')}</div><span class="chud-sep chud-desktop-only"></span>`
@@ -928,8 +981,6 @@ export class OmniSudokuApp {
       `;
     }
 
-    const pct = Math.round(this.canvasZoom * 100);
-    const isOverview = this.focusedSubgridIndex === -1 && Math.abs(this.canvasZoom - 1) < 0.04;
     this.canvasHudEl.innerHTML = `
       ${sgDesktopHtml}
       <button type="button" class="chud-btn chud-mobile-only${isOverview ? ' active' : ''}" id="chud-overview">全景</button>
@@ -979,12 +1030,31 @@ export class OmniSudokuApp {
       ) {
         this.boardRenderer.commitActiveJointEditor();
       }
+      // Clicking outside margin/edge scratch boxes & keypad exits scratch focus cleanly
+      if (
+        (this.activeMarginNote || this.activeEdgeScratchKey) &&
+        tgt &&
+        !tgt.closest('.margin-note-cell') &&
+        !tgt.closest('.edge-scratch-box') &&
+        !tgt.closest('.tile-num-key') &&
+        !tgt.closest('.num-key') &&
+        !tgt.closest('#wb-top-erase') &&
+        !tgt.closest('#lp-erase') &&
+        !tgt.closest('.mobile-tool-btn')
+      ) {
+        this.activeMarginNote = null;
+        this.activeEdgeScratchKey = null;
+        this.renderBoard();
+      }
       // Tapping empty background outside board/controls clears multi-selection cleanly (SudokuPad feel)
       if (
         this.pinnedCells.size > 0 &&
         tgt &&
         !tgt.closest('.board-stage') &&
         !tgt.closest('.board-ruler') &&
+        !tgt.closest('.margin-note-cell') &&
+        !tgt.closest('.edge-scratch-box') &&
+        !tgt.closest('.canvas-hud-bar') &&
         !tgt.closest('.right-panel') &&
         !tgt.closest('.landscape-panel') &&
         !tgt.closest('.landscape-rail') &&
@@ -1023,7 +1093,10 @@ export class OmniSudokuApp {
     this.assistPanelEl.classList.toggle('open', next);
     this.assistTriggerEl.classList.toggle('active', next);
     this.assistTriggerEl.setAttribute('aria-expanded', String(next));
-    if (next) this.renderAssistMenuPanel(this.assistPanelEl, () => this.renderAssistMenuPanel(this.assistPanelEl, () => {}));
+    if (next) {
+      const rerender = () => this.renderAssistMenuPanel(this.assistPanelEl, rerender);
+      rerender();
+    }
   }
 
   private openAssistModal(): void {
@@ -1747,9 +1820,11 @@ export class OmniSudokuApp {
 
     this.focusedCell = this.findFirstEditableCell();
     this.syncFloatingLayout();
+    this.renderAll();
+    this.syncFloatingLayout();
+    this.canvasPanX = this.getDefaultFloatingPanX();
     this.applyCanvasTransform();
     this.persist();
-    this.renderAll();
   }
 
   private startOrResumeDaily(): void {
@@ -1791,9 +1866,11 @@ export class OmniSudokuApp {
 
     this.focusedCell = this.findFirstEditableCell();
     this.syncFloatingLayout();
+    this.renderAll();
+    this.syncFloatingLayout();
+    this.canvasPanX = this.getDefaultFloatingPanX();
     this.applyCanvasTransform();
     this.persist();
-    this.renderAll();
     this.modals.toast(
       `已进入每日精选 ${spec.date} · ${VARIANT_MAP[spec.variant].name}（${safeDiffName(spec.difficulty)}）`,
       'info'
@@ -1933,6 +2010,8 @@ export class OmniSudokuApp {
     this.entryMode = normalized;
     this.landscapeInputMode = normalized === 'color' ? 'color' : normalized === 'center' ? 'center' : 'value';
     this.mobileHighlightMode = false;
+    this.activeMarginNote = null;
+    this.activeEdgeScratchKey = null;
     if (this.activeDrawTool === 'joint-note') {
       if (this.activeJointKey) this.boardRenderer.commitActiveJointEditor();
       this.activeDrawTool = null;
@@ -2290,6 +2369,7 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
+    this.renderStatusOverlay();
   }
 
   private applyDigitToCell(cellIdx: number, digit: number, mode: EntryMode): void {
@@ -2319,6 +2399,7 @@ export class OmniSudokuApp {
       this.renderBoard();
       this.renderWorkbench();
       this.renderMobileDock();
+      this.renderStatusOverlay();
       return;
     }
 
@@ -2376,6 +2457,7 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
+    this.renderStatusOverlay();
     if (placedFresh) this.checkVictory();
   }
 
@@ -2441,6 +2523,7 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
+    this.renderStatusOverlay();
   }
 
   private undo(): void {
@@ -2460,6 +2543,7 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
+    this.renderStatusOverlay();
   }
 
   private redo(): void {
@@ -2479,6 +2563,7 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
+    this.renderStatusOverlay();
   }
 
   private fillAutoCandidates(): void {
@@ -2529,6 +2614,7 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
+    this.renderStatusOverlay();
     this.modals.toast('已回到分支标记点快照（支持撤回）', 'info', 2000);
   }
 
@@ -3273,34 +3359,66 @@ export class OmniSudokuApp {
       return;
     }
 
-    // 4. Mobile portrait inline 9-color palette when Color mode is active (0px board jump!)
+    // 4. Color mode overlay:
+    //    - Mobile portrait: inline 9-color palette + 单色/叠色 + 清全 (0px board jump!)
+    //    - Desktop: compact brush indicator with 1-click exit
     if (this.entryMode === 'color') {
-      el.classList.add('visible', 'bso-portrait-only');
-      const pill = document.createElement('div');
-      pill.className = 'bso-pill bso-color-pill';
-      const swatches = document.createElement('div');
-      swatches.className = 'bso-swatches';
-      for (const sw of CELL_SWATCHES) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = `cell-swatch swatch-${sw.id}${this.activeCellColor === sw.id ? ' active' : ''}`;
-        b.setAttribute('aria-label', sw.name);
-        b.addEventListener('click', () => {
-          this.activeCellColor = sw.id;
+      const isPortraitMobile = window.innerWidth < 1024 && window.innerHeight > window.innerWidth;
+      if (isPortraitMobile) {
+        el.classList.add('visible', 'bso-portrait-only');
+        const pill = document.createElement('div');
+        pill.className = 'bso-pill bso-color-pill';
+        const swatches = document.createElement('div');
+        swatches.className = 'bso-swatches';
+        for (const sw of CELL_SWATCHES) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `cell-swatch swatch-${sw.id}${this.activeCellColor === sw.id ? ' active' : ''}`;
+          b.setAttribute('aria-label', sw.name);
+          b.addEventListener('click', () => {
+            this.activeCellColor = sw.id;
+            if (this.pinnedCells.size > 1) {
+              this.applyBatchColor(Array.from(this.pinnedCells), sw.id);
+            } else {
+              soundEngine.tap();
+            }
+            this.renderStatusOverlay();
+          });
+          swatches.appendChild(b);
+        }
+        pill.appendChild(swatches);
+        const modeBtn = document.createElement('button');
+        modeBtn.type = 'button';
+        modeBtn.className = `bso-btn${this.multiColorMode ? ' primary' : ''}`;
+        modeBtn.textContent = this.multiColorMode ? '叠色' : '单色';
+        modeBtn.addEventListener('click', () => {
+          this.multiColorMode = !this.multiColorMode;
           soundEngine.tap();
+          this.renderWorkbench();
           this.renderStatusOverlay();
         });
-        swatches.appendChild(b);
+        pill.appendChild(modeBtn);
+        const clr = document.createElement('button');
+        clr.type = 'button';
+        clr.className = 'bso-btn';
+        clr.textContent = '清全';
+        clr.addEventListener('click', () => this.clearCellColors('all'));
+        pill.appendChild(clr);
+        el.appendChild(pill);
+        return;
       }
-      pill.appendChild(swatches);
-      const clr = document.createElement('button');
-      clr.type = 'button';
-      clr.className = 'bso-btn';
-      clr.textContent = '清全';
-      clr.addEventListener('click', () => this.clearCellColors('all'));
-      pill.appendChild(clr);
-      el.appendChild(pill);
-      return;
+
+      if (window.innerWidth >= 1024) {
+        el.classList.add('visible', 'bso-desktop-only');
+        el.innerHTML = `
+          <div class="bso-pill bso-tone-draw">
+            <span class="bso-text">${iconSvg('palette', 'bso-ico')}<strong>涂色画笔</strong><span>(${this.multiColorMode ? '叠色' : '单色'})</span></span>
+            <button type="button" class="bso-btn primary" id="bso-exit-brush">退出</button>
+          </div>
+        `;
+        el.querySelector('#bso-exit-brush')?.addEventListener('click', () => this.setEntryMode('value'));
+        return;
+      }
     }
 
     // 5. Multi-cell selection / pinned cells (ONE single pill across desktop & mobile!)
@@ -3357,7 +3475,11 @@ export class OmniSudokuApp {
 
   // ==================== MULTI-COLUMN 9-TILE COLLAPSIBLE PRO WORKBENCH ====================
 
-  private buildWorkbenchPanels(container: HTMLElement, isMobileModal: boolean): void {
+  private buildWorkbenchPanels(
+    container: HTMLElement,
+    isMobileModal: boolean,
+    onCloseModal?: () => void
+  ): void {
     const scrollTop = container.scrollTop;
     const panels = this.store.preferences.toolPanels;
     const vMeta = VARIANT_MAP[this.session.puzzle.variant];
@@ -3385,8 +3507,14 @@ export class OmniSudokuApp {
         pill.querySelector('#wb-float-expand')?.addEventListener('click', () => {
           this.floatingMinimized = false;
           soundEngine.tap();
-          this.syncFloatingLayout();
           this.renderWorkbench();
+          this.syncFloatingLayout();
+          if (!this.floatUserDragged && this.focusedSubgridIndex === -1 && Math.abs(this.canvasZoom - 1) < 0.04) {
+            this.canvasPanX = this.getDefaultFloatingPanX();
+            this.boardTransformEl.classList.add('is-smooth-pan');
+            this.applyCanvasTransform();
+            window.setTimeout(() => this.boardTransformEl.classList.remove('is-smooth-pan'), 260);
+          }
         });
         pill.querySelector('#wb-float-dock-min')?.addEventListener('click', () => this.toggleFloatingTools(false));
         container.appendChild(pill);
@@ -3405,8 +3533,14 @@ export class OmniSudokuApp {
       handle.querySelector('#wb-float-min')?.addEventListener('click', () => {
         this.floatingMinimized = true;
         soundEngine.tap();
-        this.syncFloatingLayout();
         this.renderWorkbench();
+        this.syncFloatingLayout();
+        if (!this.floatUserDragged && this.focusedSubgridIndex === -1 && Math.abs(this.canvasZoom - 1) < 0.04) {
+          this.canvasPanX = 0;
+          this.boardTransformEl.classList.add('is-smooth-pan');
+          this.applyCanvasTransform();
+          window.setTimeout(() => this.boardTransformEl.classList.remove('is-smooth-pan'), 260);
+        }
       });
       handle.querySelector('#wb-float-dock')?.addEventListener('click', () => this.toggleFloatingTools(false));
       container.appendChild(handle);
@@ -3436,11 +3570,11 @@ export class OmniSudokuApp {
 
     topBar.querySelector('[data-preset="minimal"]')?.addEventListener('click', () => {
       this.setPanelPreset('minimal');
-      if (isMobileModal) this.buildWorkbenchPanels(container, true);
+      if (isMobileModal) this.buildWorkbenchPanels(container, true, onCloseModal);
     });
     topBar.querySelector('[data-preset="expanded"]')?.addEventListener('click', () => {
       this.setPanelPreset('expanded');
-      if (isMobileModal) this.buildWorkbenchPanels(container, true);
+      if (isMobileModal) this.buildWorkbenchPanels(container, true, onCloseModal);
     });
     topBar.querySelector('#wb-top-undo')?.addEventListener('click', () => this.undo());
     topBar.querySelector('#wb-top-redo')?.addEventListener('click', () => this.redo());
@@ -3479,7 +3613,7 @@ export class OmniSudokuApp {
     }
 
     const rerenderHost = (): void => {
-      if (isMobileModal) this.buildWorkbenchPanels(container, true);
+      if (isMobileModal) this.buildWorkbenchPanels(container, true, onCloseModal);
       else this.renderWorkbench();
     };
 
@@ -3520,7 +3654,7 @@ export class OmniSudokuApp {
       id: 'cellColor',
       icon: iconSvg('palette'),
       title: '整格涂色',
-      buildBody: (body) => this.buildCellColorTile(body, rerenderHost),
+      buildBody: (body) => this.buildCellColorTile(body, rerenderHost, onCloseModal),
     });
 
     modules.push({
@@ -3534,7 +3668,7 @@ export class OmniSudokuApp {
       id: 'drawing',
       icon: iconSvg('drawing'),
       title: '画链 / 标线',
-      buildBody: (body) => this.buildDrawingTile(body, rerenderHost),
+      buildBody: (body) => this.buildDrawingTile(body, rerenderHost, onCloseModal),
     });
 
     modules.push({
@@ -3575,7 +3709,7 @@ export class OmniSudokuApp {
         `;
         head.addEventListener('click', () => {
           this.toggleToolPanel(mod.id);
-          if (isMobileModal) this.buildWorkbenchPanels(container, true);
+          if (isMobileModal) this.buildWorkbenchPanels(container, true, onCloseModal);
         });
 
         const body = document.createElement('div');
@@ -3605,7 +3739,7 @@ export class OmniSudokuApp {
         `;
         chip.addEventListener('click', () => {
           this.toggleToolPanel(mod.id);
-          if (isMobileModal) this.buildWorkbenchPanels(container, true);
+          if (isMobileModal) this.buildWorkbenchPanels(container, true, onCloseModal);
         });
         tray.appendChild(chip);
       }
@@ -3784,7 +3918,11 @@ export class OmniSudokuApp {
     body.appendChild(clearBtn);
   }
 
-  private buildCellColorTile(body: HTMLElement, rerender: () => void): void {
+  private buildCellColorTile(
+    body: HTMLElement,
+    rerender: () => void,
+    onCloseModal?: () => void
+  ): void {
     const modeSeg = document.createElement('div');
     modeSeg.className = 'tile-seg-2';
     modeSeg.innerHTML = `
@@ -3825,8 +3963,10 @@ export class OmniSudokuApp {
       <button type="button" class="wb-mini-btn" id="col-clr-all">清全</button>
     `;
     actions.querySelector('#col-brush')?.addEventListener('click', () => {
-      this.setEntryMode(this.entryMode === 'color' ? 'value' : 'color');
-      rerender();
+      const activating = this.entryMode !== 'color';
+      this.setEntryMode(activating ? 'color' : 'value');
+      if (activating && onCloseModal) onCloseModal();
+      else rerender();
     });
     actions.querySelector('#col-clr-sel')?.addEventListener('click', () => {
       this.clearCellColors('selected');
@@ -3903,7 +4043,11 @@ export class OmniSudokuApp {
     body.appendChild(actions);
   }
 
-  private buildDrawingTile(body: HTMLElement, rerender: () => void): void {
+  private buildDrawingTile(
+    body: HTMLElement,
+    rerender: () => void,
+    onCloseModal?: () => void
+  ): void {
     const toolsRow = document.createElement('div');
     toolsRow.className = 'draw-tool-grid compact';
     for (const t of DRAW_TOOLS) {
@@ -3912,8 +4056,10 @@ export class OmniSudokuApp {
       btn.className = `draw-tool-btn${this.activeDrawTool === t.id ? ' active' : ''}`;
       btn.innerHTML = `<span class="dt-ico">${t.icon}</span><span class="dt-lbl">${t.label}</span>`;
       btn.addEventListener('click', () => {
+        const activating = this.activeDrawTool !== t.id;
         this.setDrawTool(t.id);
-        rerender();
+        if (activating && onCloseModal) onCloseModal();
+        else rerender();
       });
       toolsRow.appendChild(btn);
     }
@@ -4500,12 +4646,12 @@ export class OmniSudokuApp {
   private openMobileToolboxModal(): void {
     const body = document.createElement('div');
     body.className = 'mobile-toolbox-body';
-    this.buildWorkbenchPanels(body, true);
-    this.modals.openCustom({
+    const close = this.modals.openCustom({
       title: '专业数独工具箱',
       subtitle: '所有模块均可单独展开或收起，状态自动记忆',
       body,
     });
+    this.buildWorkbenchPanels(body, true, close);
   }
 
   private openRuleModal(): void {

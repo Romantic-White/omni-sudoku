@@ -903,7 +903,7 @@ button:disabled {
   display: none;
   position: absolute;
   bottom: 12px;
-  left: 50%;
+  left: calc(50% + var(--float-hud-shift, 0px));
   transform: translateX(-50%);
   z-index: 20;
   pointer-events: none;
@@ -919,6 +919,10 @@ button:disabled {
 .board-status-overlay.bso-mobile-only,
 .board-status-overlay.bso-portrait-only {
   display: none;
+}
+
+.board-status-overlay.bso-desktop-only.visible {
+  display: flex;
 }
 
 .board-viewport.has-canvas-hud .board-status-overlay {
@@ -1037,7 +1041,7 @@ button:disabled {
 .canvas-hud-bar {
   display: none;
   position: absolute;
-  left: 50%;
+  left: calc(50% + var(--float-hud-shift, 0px));
   bottom: 8px;
   transform: translateX(-50%);
   z-index: 25;
@@ -1057,7 +1061,7 @@ button:disabled {
 }
 
 .chud-mobile-only {
-  display: none;
+  display: none !important;
 }
 
 .chud-btn {
@@ -1133,34 +1137,31 @@ button:disabled {
   box-shadow: 0 0 0 1.5px var(--bg-panel);
 }
 
-/* Full-Viewport Floating Workbench Layout (auto for Giant variants, toggleable for any) */
+/* Full-Viewport Floating Workbench Layout (TRUE full-width unclipped canvas underneath fixed floating window!) */
 .workspace-layout.is-floating-layout {
   grid-template-columns: 1fr;
   max-width: 100%;
-  padding: 6px 12px 8px;
+  width: 100%;
+  padding: 4px 10px 6px;
 }
 
-@media (min-width: 1024px) {
-  .workspace-layout.is-floating-layout:not(:has(.right-panel.is-minimized)) {
-    padding-right: clamp(388px, 32vw, 428px);
-  }
+.workspace-layout.is-floating-layout .center-stage,
+.workspace-layout.is-floating-layout .board-viewport {
+  width: 100%;
+  height: 100%;
 }
 
 .workspace-layout.is-floating-layout .board-with-rulers,
 .workspace-layout.is-floating-layout .board-with-rulers.hide-rulers {
-  --board-dim: min(calc(100vw - 140px), 640px, calc(100dvh - 150px));
+  --board-dim: min(calc(100vw - 140px), 680px, calc(100dvh - 150px));
 }
 
 .workspace-layout.is-floating-layout .board-with-rulers.is-composite-grid {
-  --board-dim: min(calc(100vw - 120px), 636px, calc(100dvh - 144px));
+  --board-dim: min(calc(100vw - 110px), 680px, calc(100dvh - 142px));
 }
 
 .workspace-layout.is-floating-layout .board-with-rulers.hide-rulers.hide-margins {
-  --board-dim: min(calc(100vw - 48px), 680px, calc(100dvh - 118px));
-}
-
-.workspace-layout.is-floating-layout .stage-footer-row {
-  max-width: 760px;
+  --board-dim: min(calc(100vw - 48px), 720px, calc(100dvh - 118px));
 }
 
 /* Draggable Collapsible Floating Tool Window (sudokupad.app style, right-edge anchored by default) */
@@ -5674,7 +5675,22 @@ html.large-font .nk-digit { font-size: 27px; }
     justify-content: center;
   }
 
-  .board-frame-wrap { flex: 0 1 auto; width: 100%; }
+  .board-frame-wrap {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .board-viewport {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
 
   .board-with-rulers {
     --ruler-size: 13px;
@@ -5726,8 +5742,12 @@ html.large-font .nk-digit { font-size: 27px; }
   .board-status-overlay.bso-portrait-only.visible {
     display: flex;
   }
+  .board-status-overlay.bso-desktop-only {
+    display: none !important;
+  }
   .board-status-overlay {
     bottom: 8px;
+    left: 50%;
   }
   .board-viewport.has-canvas-hud .board-status-overlay {
     bottom: 62px;
@@ -5740,8 +5760,8 @@ html.large-font .nk-digit { font-size: 27px; }
 
   /* Mobile Giant Canvas HUD Bar: Mini-Compass Navigator with ZERO horizontal overflow! */
   .chud-desktop-only { display: none !important; }
-  .chud-mobile-only { display: inline-flex; }
-  .chud-mini-compass.chud-mobile-only { display: block; }
+  .chud-mobile-only { display: inline-flex !important; }
+  .chud-mini-compass.chud-mobile-only { display: block !important; }
   .board-viewport.has-canvas-hud { padding-bottom: 56px; }
   .board-viewport.has-canvas-hud .board-with-rulers.is-composite-grid {
     --board-dim: min(calc(100vw - 54px), 332px, calc(100dvh - 348px));
@@ -5944,8 +5964,12 @@ html.large-font .nk-digit { font-size: 27px; }
   .board-status-overlay.bso-mobile-only.visible {
     display: flex;
   }
-  .board-status-overlay.bso-portrait-only {
+  .board-status-overlay.bso-portrait-only,
+  .board-status-overlay.bso-desktop-only {
     display: none !important;
+  }
+  .board-status-overlay {
+    left: 50%;
   }
   .board-viewport.has-canvas-hud .board-status-overlay {
     bottom: 54px;
@@ -5963,6 +5987,17 @@ html.large-font .nk-digit { font-size: 27px; }
     flex: 1;
     min-height: 0;
     width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .board-viewport {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .board-with-rulers {
@@ -6000,9 +6035,10 @@ html.large-font .nk-digit { font-size: 27px; }
   }
 
   .chud-desktop-only { display: none !important; }
-  .chud-mobile-only { display: inline-flex; }
-  .chud-mini-compass.chud-mobile-only { display: block; width: 36px; height: 36px; }
+  .chud-mobile-only { display: inline-flex !important; }
+  .chud-mini-compass.chud-mobile-only { display: block !important; width: 36px; height: 36px; }
   .canvas-hud-bar {
+    left: 50%;
     max-width: calc(100% - 8px);
     overflow: visible;
     padding: 3px 7px;
@@ -6284,21 +6320,23 @@ html.large-font .nk-digit { font-size: 27px; }
     --board-dim: min(calc(100vw - 620px), 810px, calc(100dvh - 122px));
   }
 
-  .workspace-layout.is-floating-layout:not(:has(.right-panel.is-minimized)) {
-    padding-right: clamp(404px, 31vw, 444px);
+  .workspace-layout.is-floating-layout {
+    grid-template-columns: 1fr;
+    max-width: 100%;
+    padding: 4px 12px 6px;
   }
 
   .workspace-layout.is-floating-layout .board-with-rulers,
   .workspace-layout.is-floating-layout .board-with-rulers.hide-rulers {
-    --board-dim: min(calc(100vw - 470px), 820px, calc(100dvh - 134px));
+    --board-dim: min(calc(100vw - 140px), 840px, calc(100dvh - 134px));
   }
 
   .workspace-layout.is-floating-layout .board-with-rulers.is-composite-grid {
-    --board-dim: min(calc(100vw - 486px), 820px, calc(100dvh - 144px));
+    --board-dim: min(calc(100vw - 110px), 840px, calc(100dvh - 138px));
   }
 
   .workspace-layout.is-floating-layout .board-with-rulers.hide-rulers.hide-margins {
-    --board-dim: min(calc(100vw - 456px), 840px, calc(100dvh - 116px));
+    --board-dim: min(calc(100vw - 60px), 860px, calc(100dvh - 114px));
   }
 }
 
@@ -6417,17 +6455,19 @@ html.large-font .nk-digit { font-size: 27px; }
     right: 10px;
   }
 
-  .workspace-layout.is-floating-layout:not(:has(.right-panel.is-minimized)) {
-    padding-right: clamp(354px, 36vw, 404px);
+  .workspace-layout.is-floating-layout {
+    grid-template-columns: 1fr;
+    max-width: 100%;
+    padding: 4px 10px 6px;
   }
 
   .workspace-layout.is-floating-layout .board-with-rulers,
   .workspace-layout.is-floating-layout .board-with-rulers.hide-rulers {
-    --board-dim: min(calc(100vw - 462px), 564px, calc(100dvh - 144px));
+    --board-dim: min(calc(100vw - 120px), 640px, calc(100dvh - 142px));
   }
 
   .workspace-layout.is-floating-layout .board-with-rulers.is-composite-grid {
-    --board-dim: min(calc(100vw - 446px), 570px, calc(100dvh - 150px));
+    --board-dim: min(calc(100vw - 96px), 640px, calc(100dvh - 142px));
   }
 }
 
