@@ -509,27 +509,34 @@ export class OmniSudokuApp {
     this.renderStatusOverlay();
   }
 
+  private async handleFullscreenToggle(): Promise<void> {
+    const res = await toggleFullscreen();
+    this.updateFullscreenButtons();
+    if (res === 'unsupported') {
+      this.modals.toast('当前内置浏览器不支持全屏，请用系统 Edge/Chrome 打开或添加到主屏幕', 'info', 3000);
+    }
+  }
+
   private updateFullscreenButtons(): void {
-    const supported = isFullscreenSupported();
-    const active = supported && isFullscreen();
+    const active = isFullscreen();
     const ico = iconSvg(active ? 'exitFullscreen' : 'fullscreen');
     const label = active ? '退出全屏' : '进入全屏';
 
     if (this.fsBtnDesktopEl) {
-      this.fsBtnDesktopEl.classList.toggle('hidden-fs', !supported);
+      this.fsBtnDesktopEl.classList.remove('hidden-fs');
       this.fsBtnDesktopEl.classList.toggle('active', active);
       this.fsBtnDesktopEl.setAttribute('aria-label', label);
       this.fsBtnDesktopEl.innerHTML = `${ico}<span>${active ? '退出' : '全屏'}</span>`;
     }
     if (this.fsBtnMobileEl) {
-      this.fsBtnMobileEl.classList.toggle('hidden-fs', !supported);
+      this.fsBtnMobileEl.classList.remove('hidden-fs');
       this.fsBtnMobileEl.classList.toggle('active', active);
       this.fsBtnMobileEl.setAttribute('aria-label', label);
       this.fsBtnMobileEl.innerHTML = ico;
     }
     const lFs = this.landscapePanelEl?.querySelector('#lp-fs') as HTMLButtonElement | null;
     if (lFs) {
-      lFs.classList.toggle('hidden-fs', !supported);
+      lFs.classList.remove('hidden-fs');
       lFs.classList.toggle('active', active);
       lFs.setAttribute('aria-label', label);
       lFs.innerHTML = ico;
@@ -734,8 +741,8 @@ export class OmniSudokuApp {
 
     this.pauseBtnDesktopEl.addEventListener('click', () => this.togglePause());
     this.pauseBtnMobileEl.addEventListener('click', () => this.togglePause());
-    this.fsBtnDesktopEl.addEventListener('click', () => void toggleFullscreen());
-    this.fsBtnMobileEl.addEventListener('click', () => void toggleFullscreen());
+    this.fsBtnDesktopEl.addEventListener('click', () => void this.handleFullscreenToggle());
+    this.fsBtnMobileEl.addEventListener('click', () => void this.handleFullscreenToggle());
     this.updateFullscreenButtons();
 
     this.bindCanvasPanZoom();
@@ -4617,11 +4624,11 @@ export class OmniSudokuApp {
       <span class="lph-right">
         <span class="lph-timer">${formatDuration(this.session.elapsedSeconds)}</span>
         <button type="button" class="lph-pause" id="lp-pause" aria-label="暂停或继续">${iconSvg(this.paused ? 'play' : 'pause')}</button>
-        <button type="button" class="lph-pause${fsSupported ? '' : ' hidden-fs'}${fsActive ? ' active' : ''}" id="lp-fs" aria-label="${fsActive ? '退出全屏' : '进入全屏'}">${iconSvg(fsActive ? 'exitFullscreen' : 'fullscreen')}</button>
+        <button type="button" class="lph-pause${fsActive ? ' active' : ''}" id="lp-fs" aria-label="${fsActive ? '退出全屏' : '进入全屏'}">${iconSvg(fsActive ? 'exitFullscreen' : 'fullscreen')}</button>
       </span>
     `;
     head.querySelector('#lp-pause')?.addEventListener('click', () => this.togglePause());
-    head.querySelector('#lp-fs')?.addEventListener('click', () => void toggleFullscreen());
+    head.querySelector('#lp-fs')?.addEventListener('click', () => void this.handleFullscreenToggle());
     this.landscapePanelEl.appendChild(head);
 
     const ops = document.createElement('div');

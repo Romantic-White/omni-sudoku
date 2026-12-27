@@ -29,8 +29,10 @@ export function isFullscreen(): boolean {
   return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
 }
 
-export async function toggleFullscreen(): Promise<boolean> {
-  if (!isFullscreenSupported()) return false;
+export type FullscreenToggleResult = 'entered' | 'exited' | 'unsupported';
+
+export async function toggleFullscreen(): Promise<FullscreenToggleResult> {
+  if (typeof document === 'undefined') return 'unsupported';
   const doc = document as FullscreenDocument;
   const el = document.documentElement as FullscreenElement;
   try {
@@ -40,16 +42,19 @@ export async function toggleFullscreen(): Promise<boolean> {
       } else if (typeof doc.webkitExitFullscreen === 'function') {
         await doc.webkitExitFullscreen();
       }
-      return false;
+      return 'exited';
     }
     if (typeof el.requestFullscreen === 'function') {
-      await el.requestFullscreen();
-    } else if (typeof el.webkitRequestFullscreen === 'function') {
-      await el.webkitRequestFullscreen();
+      await el.requestFullscreen({ navigationUI: 'hide' }).catch(() => el.requestFullscreen());
+      return isFullscreen() ? 'entered' : 'unsupported';
     }
-    return true;
+    if (typeof el.webkitRequestFullscreen === 'function') {
+      await el.webkitRequestFullscreen();
+      return isFullscreen() ? 'entered' : 'unsupported';
+    }
+    return 'unsupported';
   } catch {
-    return isFullscreen();
+    return isFullscreen() ? 'entered' : 'unsupported';
   }
 }
 
