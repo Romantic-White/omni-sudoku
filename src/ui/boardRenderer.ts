@@ -249,6 +249,7 @@ export class BoardRenderer {
   private panModeActive = false;
   private isPointerDown = false;
   private activeTouchIds = new Set<number>();
+  private suppressTouchUntilRelease = false;
   private lastDragCell = -1;
   private dragLinkFrom = -1;
   private dragLinkHover = -1;
@@ -544,17 +545,26 @@ export class BoardRenderer {
     return { gy, gx, key: `${gy},${gx}` };
   }
 
+  /** Immediately cancels any active cell/chain/edge drag (e.g. when 2-finger pinch or pan mode starts). */
+  public cancelActiveDrag(suppressTouch = false): void {
+    this.isPointerDown = false;
+    this.lastDragCell = -1;
+    this.dragLinkFrom = -1;
+    this.dragLinkHover = -1;
+    this.lastEdgeKey = '';
+    this.clearDragLinkPreview();
+    if (suppressTouch) {
+      this.suppressTouchUntilRelease = true;
+    }
+  }
+
   private bindBoardPointers(): void {
     this.boardStageEl.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') {
         this.activeTouchIds.add(e.pointerId);
-        if (this.activeTouchIds.size >= 2) {
-          // 2-finger pinch-zoom/pan cancels 1-finger cell drag cleanly
-          this.isPointerDown = false;
-          this.lastDragCell = -1;
-          this.dragLinkFrom = -1;
-          this.dragLinkHover = -1;
-          this.clearDragLinkPreview();
+        if (this.activeTouchIds.size >= 2 || this.suppressTouchUntilRelease) {
+          // 2-finger pinch-zoom/pan cancels 1-finger cell drag cleanly until all fingers lift
+          this.cancelActiveDrag(true);
           return;
         }
       }
@@ -614,7 +624,7 @@ export class BoardRenderer {
 
     // Track active drag on window so fast mouse & mobile 1-finger touch drags across sibling cells never drop!
     window.addEventListener('pointermove', (e) => {
-      if (!this.isPointerDown || this.activeTouchIds.size >= 2) return;
+      if (!this.isPointerDown || this.panModeActive || this.activeTouchIds.size >= 2 || this.suppressTouchUntilRelease) return;
       if (this.activeDrawTool === 'joint-note') return;
 
       if (this.activeDrawTool === 'edge-wall') {
@@ -652,6 +662,9 @@ export class BoardRenderer {
     const endDrag = (e: PointerEvent): void => {
       if (e.pointerType === 'touch') {
         this.activeTouchIds.delete(e.pointerId);
+        if (this.activeTouchIds.size === 0) {
+          this.suppressTouchUntilRelease = false;
+        }
       }
       if (
         this.activeDrawTool &&
@@ -1106,8 +1119,8 @@ export class BoardRenderer {
       btn.addEventListener('pointerdown', (e) => {
         if (e.pointerType === 'touch') {
           this.activeTouchIds.add(e.pointerId);
-          if (this.activeTouchIds.size >= 2) {
-            this.isPointerDown = false;
+          if (this.activeTouchIds.size >= 2 || this.suppressTouchUntilRelease) {
+            this.cancelActiveDrag(true);
             return;
           }
         }

@@ -884,6 +884,7 @@ button:disabled {
   position: relative;
   overflow: hidden;
   border-radius: 14px;
+  touch-action: none;
 }
 
 .board-viewport.is-pan-mode {
@@ -892,6 +893,11 @@ button:disabled {
 
 .board-viewport.is-dragging-pan {
   cursor: grabbing;
+}
+
+.board-viewport.is-dragging-pan .board-canvas-transform {
+  transition: none;
+  will-change: transform;
 }
 
 .board-canvas-transform {
@@ -6002,6 +6008,7 @@ html.large-font .nk-digit { font-size: 27px; }
   }
   .canvas-hud-bar .chud-btn { padding: 4px 7px; font-size: 11px; min-height: 28px; flex-shrink: 0; }
   .canvas-hud-bar .chud-zoom-btn { padding: 4px 8px; font-size: 13px; }
+  .canvas-hud-bar .chud-hand-mobile { padding: 4px 7px; min-width: 30px; min-height: 28px; }
   .canvas-hud-bar .chud-pct { font-size: 10.5px; min-width: 32px; flex-shrink: 0; }
   .canvas-hud-bar .chud-sep { height: 20px; margin: 0 1px; flex-shrink: 0; }
 
@@ -6526,6 +6533,7 @@ html.large-font .nk-digit { font-size: 27px; }
     border-radius: 13px;
   }
   .canvas-hud-bar .chud-btn { padding: 3px 7px; font-size: 10.5px; min-height: 26px; flex-shrink: 0; }
+  .canvas-hud-bar .chud-hand-mobile { padding: 3px 6px; min-width: 28px; min-height: 26px; }
   .canvas-hud-bar .chud-pct { font-size: 10px; min-width: 30px; flex-shrink: 0; }
   .canvas-hud-bar .chud-sep { height: 18px; margin: 0 1px; flex-shrink: 0; }
 

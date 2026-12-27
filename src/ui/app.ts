@@ -342,6 +342,8 @@ export class OmniSudokuApp {
   private spacePanHeld = false;
   private spaceDownDidPan = false;
   private isCanvasPanning = false;
+  private isPinching = false;
+  private wasMultiTouchGesture = false;
   private panStartX = 0;
   private panStartY = 0;
   private panOriginX = 0;
@@ -776,7 +778,7 @@ export class OmniSudokuApp {
     this.boardTransformEl.style.transform = `translate(${this.canvasPanX.toFixed(1)}px, ${this.canvasPanY.toFixed(1)}px) scale(${this.canvasZoom.toFixed(3)})`;
     const isPanningNow = this.panHandMode || this.spacePanHeld;
     this.boardViewportEl.classList.toggle('is-pan-mode', isPanningNow);
-    this.boardViewportEl.classList.toggle('is-dragging-pan', this.isCanvasPanning);
+    this.boardViewportEl.classList.toggle('is-dragging-pan', this.isCanvasPanning || this.isPinching);
   }
 
   private resetCanvasView(): void {
@@ -836,6 +838,9 @@ export class OmniSudokuApp {
 
   private togglePanHandMode(force?: boolean): void {
     this.panHandMode = force !== undefined ? force : !this.panHandMode;
+    if (this.panHandMode) {
+      this.boardRenderer.cancelActiveDrag(false);
+    }
     soundEngine.tap();
     this.applyCanvasTransform();
     this.renderCanvasHud();
@@ -935,8 +940,11 @@ export class OmniSudokuApp {
 
       if (e.pointerType === 'touch') {
         this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (this.activeTouchPointers.size === 2) {
-          const pts = Array.from(this.activeTouchPointers.values());
+        if (this.activeTouchPointers.size >= 2) {
+          this.boardRenderer.cancelActiveDrag(true);
+          this.wasMultiTouchGesture = true;
+          this.isPinching = true;
+          const pts = Array.from(this.activeTouchPointers.values()).slice(0, 2);
           this.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
           this.pinchStartZoom = this.canvasZoom;
           this.pinchStartMidX = (pts[0].x + pts[1].x) / 2;
@@ -945,8 +953,10 @@ export class OmniSudokuApp {
           this.pinchOriginPanY = this.canvasPanY;
           this.isCanvasPanning = false;
           this.normalDragStartCell = -1;
+          this.applyCanvasTransform();
           return;
         }
+        if (this.wasMultiTouchGesture) return;
       }
 
       const isGiant = Boolean(VARIANT_MAP[this.session?.puzzle.variant]?.isGiant);
@@ -962,13 +972,13 @@ export class OmniSudokuApp {
         !tgt.closest('.ruler-btn') &&
         !tgt.closest('.ruler-corner-btn');
 
-      // Pan methods: empty-backdrop left-drag, Space+left-drag, middle-mouse drag, ✋ hand mode, or optional right-drag
+      // Pan methods: empty-backdrop left-drag, Space+left-drag, middle-mouse drag, ✋ hand mode (desktop + mobile), or optional right-drag
       const allowRightPan = Boolean(this.store.preferences.allowRightDragPan) && e.button === 2;
       const wantsPan =
         onEmptyBackdrop ||
         e.button === 1 ||
         allowRightPan ||
-        (e.button === 0 && (this.panHandMode || this.spacePanHeld));
+        ((e.button === 0 || e.pointerType === 'touch') && (this.panHandMode || this.spacePanHeld));
 
       if (wantsPan) {
         e.preventDefault();
@@ -984,8 +994,8 @@ export class OmniSudokuApp {
     window.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch' && this.activeTouchPointers.has(e.pointerId)) {
         this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (this.activeTouchPointers.size === 2 && this.pinchStartDist > 0) {
-          const pts = Array.from(this.activeTouchPointers.values());
+        if (this.activeTouchPointers.size >= 2 && this.pinchStartDist > 0) {
+          const pts = Array.from(this.activeTouchPointers.values()).slice(0, 2);
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           const midX = (pts[0].x + pts[1].x) / 2;
           const midY = (pts[0].y + pts[1].y) / 2;
@@ -994,9 +1004,11 @@ export class OmniSudokuApp {
           this.canvasPanX = this.pinchOriginPanX + (midX - this.pinchStartMidX);
           this.canvasPanY = this.pinchOriginPanY + (midY - this.pinchStartMidY);
           this.applyCanvasTransform();
-          this.renderCanvasHud();
+          const pctEl = this.canvasHudEl.querySelector('.chud-pct');
+          if (pctEl) pctEl.textContent = `${Math.round(this.canvasZoom * 100)}%`;
           return;
         }
+        if (this.wasMultiTouchGesture) return;
       }
 
       if (this.isCanvasPanning) {
@@ -1008,8 +1020,18 @@ export class OmniSudokuApp {
     });
 
     const stopPan = (e: PointerEvent): void => {
+      const wasTouch = e.pointerType === 'touch';
       this.activeTouchPointers.delete(e.pointerId);
-      if (this.activeTouchPointers.size < 2) this.pinchStartDist = 0;
+      const finishedPinch = this.isPinching && this.activeTouchPointers.size < 2;
+      if (finishedPinch) {
+        this.pinchStartDist = 0;
+        this.isPinching = false;
+        this.applyCanvasTransform();
+        this.renderCanvasHud();
+      }
+      if (wasTouch && this.activeTouchPointers.size === 0) {
+        this.wasMultiTouchGesture = false;
+      }
       if (this.isCanvasPanning) {
         this.isCanvasPanning = false;
         this.applyCanvasTransform();
@@ -1284,6 +1306,7 @@ export class OmniSudokuApp {
       <button type="button" class="chud-btn chud-zoom-btn" id="chud-zoom-out" aria-label="缩小画布">−</button>
       <span class="chud-pct">${pct}%</span>
       <button type="button" class="chud-btn chud-zoom-btn" id="chud-zoom-in" aria-label="放大画布">+</button>
+      <button type="button" class="chud-btn chud-hand-mobile chud-mobile-only${this.panHandMode ? ' active' : ''}" id="chud-hand-mobile" aria-label="${this.panHandMode ? '关闭拖动模式' : '单指拖动画布'}">${iconSvg('hand')}</button>
       ${cycleBtnHtml}
       ${mobileStatusHtml}
       <button type="button" class="chud-btn chud-desktop-only" id="chud-reset">${iconSvg('center')}<span>居中</span></button>
@@ -1313,6 +1336,7 @@ export class OmniSudokuApp {
     this.canvasHudEl.querySelector('#chud-zoom-in')?.addEventListener('click', () => this.adjustCanvasZoom(0.18));
     this.canvasHudEl.querySelector('#chud-reset')?.addEventListener('click', () => this.resetCanvasView());
     this.canvasHudEl.querySelector('#chud-hand')?.addEventListener('click', () => this.togglePanHandMode());
+    this.canvasHudEl.querySelector('#chud-hand-mobile')?.addEventListener('click', () => this.togglePanHandMode());
     this.canvasHudEl.querySelector('#chud-float')?.addEventListener('click', () => this.toggleFloatingTools());
   }
 
