@@ -28,7 +28,9 @@ export type OmniIconName =
   | 'center'
   | 'hand'
   | 'pencil'
-  | 'close';
+  | 'close'
+  | 'fullscreen'
+  | 'exitFullscreen';
 
 const ICON_PATHS: Record<OmniIconName, string> = {
   undo: '<path d="M9 7H4v5"/><path d="M4 12a8 8 0 1 1 2.3 5.6"/>',
@@ -65,6 +67,10 @@ const ICON_PATHS: Record<OmniIconName, string> = {
   hand: '<path d="M18 11.5V7.8a1.3 1.3 0 0 0-2.6 0v3.2"/><path d="M15.4 10.5V6.3a1.3 1.3 0 0 0-2.6 0v4.2"/><path d="M12.8 10.5V5.5a1.3 1.3 0 0 0-2.6 0v6"/><path d="M10.2 11.5V7.8a1.3 1.3 0 0 0-2.6 0v6.2l-1.5-1.5a1.4 1.4 0 0 0-2 2l3.8 4.4A4.5 4.5 0 0 0 11.3 20.5h2.2A4.5 4.5 0 0 0 18 16v-4.5Z"/>',
   pencil: '<path d="m14.5 5.5 4 4L9 19H5v-4l9.5-9.5Z"/>',
   close: '<path d="M6 6l12 12"/><path d="M18 6 6 18"/>',
+  fullscreen:
+    '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9"/><path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9"/><path d="M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
+  exitFullscreen:
+    '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4"/><path d="M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4"/><path d="M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20"/><path d="M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
 };
 
 export function iconSvg(name: OmniIconName, extraClass: string = ''): string {

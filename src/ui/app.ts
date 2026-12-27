@@ -66,17 +66,62 @@ import {
   type ParseSaveResult,
 } from '../data/transfer.ts';
 import { soundEngine } from '../utils/audio.ts';
+import {
+  isFullscreen,
+  isFullscreenSupported,
+  onFullscreenChange,
+  toggleFullscreen,
+} from '../utils/fullscreen.ts';
 import { formatDuration, renderRecordPosterDataUrl } from '../utils/poster.ts';
 import { BoardRenderer, type ActiveMarginNote } from './boardRenderer.ts';
-import { iconSvg } from './icons.ts';
+import { iconSvg, type OmniIconName } from './icons.ts';
 import { ModalManager } from './modals.ts';
 import { renderVariantRuleSheet } from './ruleSheet.ts';
 
 const MAX_MARGIN_NOTE_LEN = 18;
 const ZOOM_MIN = 0.45;
 const ZOOM_MAX = 2.6;
+const MOBILE_DOCK_TOOLS_KEY = 'omni_sudoku_mobile_dock_tools_v1';
 
-type LandscapeTabId = 'keypad' | 'highlight' | 'drawing' | 'calc45';
+type LandscapeTabId = 'keypad' | 'marks' | 'highlight' | 'drawing' | 'calc45';
+type MobileExtraToolId = 'marks' | 'draw' | 'calc' | 'highlight';
+
+const MOBILE_EXTRA_TOOLS: ReadonlyArray<{
+  id: MobileExtraToolId;
+  label: string;
+  title: string;
+  icon: OmniIconName;
+  desc: string;
+}> = [
+  {
+    id: 'marks',
+    label: '符号',
+    title: '快速符号',
+    icon: 'marks',
+    desc: '在格内印上 ○ × □ ◇ / ★ 推理符号，支持四色切换',
+  },
+  {
+    id: 'draw',
+    label: '标线',
+    title: '画链 / 标线',
+    icon: 'drawing',
+    desc: '直接在可见盘面绘制实箭、虚箭、强弱链与格边墙',
+  },
+  {
+    id: 'calc',
+    label: '计算',
+    title: '实时计算',
+    icon: 'calc',
+    desc: '边选格边统计求和、自定义差值与凑数拆分组合',
+  },
+  {
+    id: 'highlight',
+    label: '高亮',
+    title: '数字高亮',
+    icon: 'highlight',
+    desc: '点击数字开关全局相同数字与候选数高亮',
+  },
+];
 
 const CELL_SWATCHES = [
   { id: 1, name: '天青蓝' },
@@ -322,6 +367,9 @@ export class OmniSudokuApp {
 
   private landscapeTab: LandscapeTabId = 'keypad';
   private landscapeInputMode: 'value' | 'center' | 'joint' | 'color' = 'value';
+  private pinnedMobileTools: MobileExtraToolId[] = [];
+  private activeMobileExtraTool: MobileExtraToolId | null = null;
+  private mobileCalcComboTab = false;
 
   // Cached DOM references
   private workspaceEl!: HTMLElement;
@@ -330,6 +378,8 @@ export class OmniSudokuApp {
   private canvasHudEl!: HTMLElement;
   private statusOverlayEl!: HTMLElement;
   private desktopFloatBtnEl!: HTMLButtonElement;
+  private fsBtnDesktopEl!: HTMLButtonElement;
+  private fsBtnMobileEl!: HTMLButtonElement;
   private dropdownWrapEl!: HTMLElement;
   private dropdownTriggerEl!: HTMLButtonElement;
   private dropdownPanelEl!: HTMLElement;
@@ -356,11 +406,13 @@ export class OmniSudokuApp {
       for (const id of ALL_TOOL_PANEL_IDS) this.store.preferences.toolPanels[id] = true;
       saveStore(this.store);
     }
+    this.pinnedMobileTools = this.loadPinnedMobileTools();
     soundEngine.setEnabled(this.store.preferences.soundEnabled);
     this.modals = new ModalManager(document.body);
 
     this.applyAppearance();
     this.buildShell();
+    onFullscreenChange(() => this.updateFullscreenButtons());
     this.loadOrStartVariant(
       this.store.preferences.lastVariant,
       this.store.preferences.lastDifficulty,
@@ -369,6 +421,117 @@ export class OmniSudokuApp {
     this.bindKeyboard();
     this.bindGlobalClickClose();
     this.startTimer();
+  }
+
+  private loadPinnedMobileTools(): MobileExtraToolId[] {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const raw = localStorage.getItem(MOBILE_DOCK_TOOLS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const valid = new Set<string>(MOBILE_EXTRA_TOOLS.map((t) => t.id));
+      const picked = new Set<MobileExtraToolId>();
+      for (const item of parsed) {
+        if (typeof item === 'string' && valid.has(item)) {
+          picked.add(item as MobileExtraToolId);
+        }
+      }
+      return MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((id) => picked.has(id));
+    } catch {
+      return [];
+    }
+  }
+
+  private savePinnedMobileTools(): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(MOBILE_DOCK_TOOLS_KEY, JSON.stringify(this.pinnedMobileTools));
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
+  }
+
+  private togglePinMobileTool(id: MobileExtraToolId): void {
+    const has = this.pinnedMobileTools.includes(id);
+    if (has) {
+      this.pinnedMobileTools = this.pinnedMobileTools.filter((t) => t !== id);
+      if (this.activeMobileExtraTool === id) {
+        this.activeMobileExtraTool = null;
+        if (id === 'highlight') this.mobileHighlightMode = false;
+        if (id === 'draw' && this.activeDrawTool && this.activeDrawTool !== 'joint-note') {
+          this.activeDrawTool = null;
+        }
+      }
+    } else {
+      const next = new Set<MobileExtraToolId>([...this.pinnedMobileTools, id]);
+      this.pinnedMobileTools = MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((t) => next.has(t));
+    }
+    this.savePinnedMobileTools();
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderMobileDock();
+    this.renderStatusOverlay();
+  }
+
+  private activateMobileExtraTool(id: MobileExtraToolId): void {
+    if (!this.pinnedMobileTools.includes(id)) {
+      const next = new Set<MobileExtraToolId>([...this.pinnedMobileTools, id]);
+      this.pinnedMobileTools = MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((t) => next.has(t));
+      this.savePinnedMobileTools();
+    }
+    this.activeMobileExtraTool = id;
+    this.activeMarginNote = null;
+    this.activeEdgeScratchKey = null;
+    if (this.activeJointKey) {
+      this.boardRenderer.commitActiveJointEditor();
+      this.activeJointKey = null;
+    }
+    if (id === 'highlight') {
+      this.mobileHighlightMode = true;
+      if (this.activeDrawTool) this.activeDrawTool = null;
+    } else {
+      this.mobileHighlightMode = false;
+      if (id === 'draw') {
+        if (!this.activeDrawTool || this.activeDrawTool === 'joint-note') {
+          this.activeDrawTool = 'solid-arrow';
+        }
+      } else if (this.activeDrawTool) {
+        this.activeDrawTool = null;
+      }
+    }
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusOverlay();
+  }
+
+  private updateFullscreenButtons(): void {
+    const supported = isFullscreenSupported();
+    const active = supported && isFullscreen();
+    const ico = iconSvg(active ? 'exitFullscreen' : 'fullscreen');
+    const label = active ? '退出全屏' : '进入全屏';
+
+    if (this.fsBtnDesktopEl) {
+      this.fsBtnDesktopEl.classList.toggle('hidden-fs', !supported);
+      this.fsBtnDesktopEl.classList.toggle('active', active);
+      this.fsBtnDesktopEl.setAttribute('aria-label', label);
+      this.fsBtnDesktopEl.innerHTML = `${ico}<span>${active ? '退出' : '全屏'}</span>`;
+    }
+    if (this.fsBtnMobileEl) {
+      this.fsBtnMobileEl.classList.toggle('hidden-fs', !supported);
+      this.fsBtnMobileEl.classList.toggle('active', active);
+      this.fsBtnMobileEl.setAttribute('aria-label', label);
+      this.fsBtnMobileEl.innerHTML = ico;
+    }
+    const lFs = this.landscapePanelEl?.querySelector('#lp-fs') as HTMLButtonElement | null;
+    if (lFs) {
+      lFs.classList.toggle('hidden-fs', !supported);
+      lFs.classList.toggle('active', active);
+      lFs.setAttribute('aria-label', label);
+      lFs.innerHTML = ico;
+    }
   }
 
   private applyAppearance(): void {
@@ -426,6 +589,7 @@ export class OmniSudokuApp {
             <button type="button" class="omni-pill-btn" id="desktop-rank-btn">极速榜</button>
             <button type="button" class="omni-pill-btn" id="desktop-save-btn">存档</button>
             <button type="button" class="omni-pill-btn" id="desktop-settings-btn">设置</button>
+            <button type="button" class="omni-pill-btn" id="desktop-fs-btn" aria-label="进入全屏">${iconSvg('fullscreen')}<span>全屏</span></button>
           </div>
         </header>
 
@@ -445,6 +609,7 @@ export class OmniSudokuApp {
             <button type="button" class="omni-icon-btn sm" id="mobile-assist-btn" aria-label="辅助功能">${iconSvg('assist')}</button>
             <button type="button" class="omni-icon-btn sm" id="mobile-rank-btn" aria-label="极速记录榜">${iconSvg('trophy')}</button>
             <button type="button" class="omni-icon-btn sm" id="mobile-settings-btn" aria-label="偏好设置">${iconSvg('settings')}</button>
+            <button type="button" class="omni-icon-btn sm" id="mobile-fs-btn" aria-label="进入全屏">${iconSvg('fullscreen')}</button>
           </div>
         </header>
 
@@ -488,6 +653,8 @@ export class OmniSudokuApp {
     this.canvasHudEl = this.q('#canvas-hud-bar');
     this.statusOverlayEl = this.q('#board-status-overlay');
     this.desktopFloatBtnEl = this.q('#desktop-float-btn') as HTMLButtonElement;
+    this.fsBtnDesktopEl = this.q('#desktop-fs-btn') as HTMLButtonElement;
+    this.fsBtnMobileEl = this.q('#mobile-fs-btn') as HTMLButtonElement;
     this.dropdownWrapEl = this.q('#variant-dropdown-wrap');
     this.dropdownTriggerEl = this.q('#variant-dropdown-trigger') as HTMLButtonElement;
     this.dropdownPanelEl = this.q('#variant-dropdown-panel');
@@ -556,6 +723,9 @@ export class OmniSudokuApp {
 
     this.pauseBtnDesktopEl.addEventListener('click', () => this.togglePause());
     this.pauseBtnMobileEl.addEventListener('click', () => this.togglePause());
+    this.fsBtnDesktopEl.addEventListener('click', () => void toggleFullscreen());
+    this.fsBtnMobileEl.addEventListener('click', () => void toggleFullscreen());
+    this.updateFullscreenButtons();
 
     this.bindCanvasPanZoom();
     this.bindFloatingDrag();
@@ -1285,6 +1455,7 @@ export class OmniSudokuApp {
     soundEngine.tap();
     this.renderBoard();
     this.renderWorkbench();
+    this.renderMobileDock();
     this.renderStatusOverlay();
   }
 
@@ -2010,6 +2181,7 @@ export class OmniSudokuApp {
     this.entryMode = normalized;
     this.landscapeInputMode = normalized === 'color' ? 'color' : normalized === 'center' ? 'center' : 'value';
     this.mobileHighlightMode = false;
+    this.activeMobileExtraTool = null;
     this.activeMarginNote = null;
     this.activeEdgeScratchKey = null;
     if (this.activeDrawTool === 'joint-note') {
@@ -3293,8 +3465,8 @@ export class OmniSudokuApp {
     el.innerHTML = '';
     el.className = 'board-status-overlay';
 
-    // 1. Mobile global highlight mode
-    if (this.mobileHighlightMode) {
+    // 1. Mobile global highlight mode (via quick button or pinned '高亮' dock tab)
+    if (this.mobileHighlightMode || this.activeMobileExtraTool === 'highlight') {
       el.classList.add('visible', 'bso-mobile-only');
       el.innerHTML = `
         <div class="bso-pill bso-tone-hl">
@@ -3313,6 +3485,7 @@ export class OmniSudokuApp {
       });
       el.querySelector('#bso-exit-hl')?.addEventListener('click', () => {
         this.mobileHighlightMode = false;
+        if (this.activeMobileExtraTool === 'highlight') this.activeMobileExtraTool = null;
         soundEngine.tap();
         this.renderMobileDock();
         this.renderStatusOverlay();
@@ -3360,9 +3533,9 @@ export class OmniSudokuApp {
     }
 
     // 4. Color mode overlay:
-    //    - Mobile portrait: inline 9-color palette + 单色/叠色 + 清全 (0px board jump!)
+    //    - Mobile portrait (only when not on an extra inline dock tool): inline 9-color palette + 单色/叠色 + 清全
     //    - Desktop: compact brush indicator with 1-click exit
-    if (this.entryMode === 'color') {
+    if (this.entryMode === 'color' && this.activeMobileExtraTool === null) {
       const isPortraitMobile = window.innerWidth < 1024 && window.innerHeight > window.innerWidth;
       if (isPortraitMobile) {
         el.classList.add('visible', 'bso-portrait-only');
@@ -4297,9 +4470,10 @@ export class OmniSudokuApp {
     const canRedo = this.session.redoStack.length > 0;
     const vMeta = VARIANT_MAP[this.session.puzzle.variant];
 
-    // 1. Far-Right Vertical Icon Rail (6 clean, non-redundant top-level tools)
+    // 1. Far-Right Vertical Icon Rail (7 clean, non-redundant top-level tools including 符号)
     const railItems: Array<{ id: LandscapeTabId; icon: string; label: string }> = [
       { id: 'keypad', icon: iconSvg('keypad'), label: '键盘' },
+      { id: 'marks', icon: iconSvg('marks'), label: '符号' },
       { id: 'highlight', icon: iconSvg('highlight'), label: '高亮' },
       { id: 'drawing', icon: iconSvg('drawing'), label: '标线' },
       { id: 'calc45', icon: iconSvg('calc'), label: '计算' },
@@ -4337,6 +4511,8 @@ export class OmniSudokuApp {
     // 2. Compact Landscape Active Panel
     this.landscapePanelEl.innerHTML = '';
 
+    const fsSupported = isFullscreenSupported();
+    const fsActive = fsSupported && isFullscreen();
     const head = document.createElement('div');
     head.className = 'lpanel-head';
     head.innerHTML = `
@@ -4344,9 +4520,11 @@ export class OmniSudokuApp {
       <span class="lph-right">
         <span class="lph-timer">${formatDuration(this.session.elapsedSeconds)}</span>
         <button type="button" class="lph-pause" id="lp-pause" aria-label="暂停或继续">${iconSvg(this.paused ? 'play' : 'pause')}</button>
+        <button type="button" class="lph-pause${fsSupported ? '' : ' hidden-fs'}${fsActive ? ' active' : ''}" id="lp-fs" aria-label="${fsActive ? '退出全屏' : '进入全屏'}">${iconSvg(fsActive ? 'exitFullscreen' : 'fullscreen')}</button>
       </span>
     `;
     head.querySelector('#lp-pause')?.addEventListener('click', () => this.togglePause());
+    head.querySelector('#lp-fs')?.addEventListener('click', () => void toggleFullscreen());
     this.landscapePanelEl.appendChild(head);
 
     const ops = document.createElement('div');
@@ -4370,6 +4548,8 @@ export class OmniSudokuApp {
     const rerender = () => this.renderLandscapeControls();
     if (this.landscapeTab === 'keypad') {
       this.buildLandscapeDigitPad(body, maxD, rerender);
+    } else if (this.landscapeTab === 'marks') {
+      this.buildQuickMarksTile(body, rerender);
     } else if (this.landscapeTab === 'highlight') {
       this.buildHighlightTile(body, maxD, rerender);
     } else if (this.landscapeTab === 'drawing') {
@@ -4492,22 +4672,28 @@ export class OmniSudokuApp {
   }
 
   private renderMobileDock(): void {
-    const modes: Array<{ id: EntryMode | 'joint'; label: string }> = [
+    const coreModes: Array<{ id: EntryMode | 'joint'; label: string }> = [
       { id: 'value', label: '数字' },
       { id: 'center', label: '候选' },
       { id: 'joint', label: '边角' },
       { id: 'color', label: '涂色' },
     ];
     const jointOn = this.activeDrawTool === 'joint-note';
+    const hasPinned = this.pinnedMobileTools.length > 0;
     this.modeSwitchMobileEl.innerHTML = '';
-    for (const m of modes) {
+    this.modeSwitchMobileEl.classList.toggle('is-scrollable', hasPinned);
+
+    for (const m of coreModes) {
       const btn = document.createElement('button');
       btn.type = 'button';
       const active =
-        !this.mobileHighlightMode && (m.id === 'joint' ? jointOn : !jointOn && this.entryMode === m.id);
+        this.activeMobileExtraTool === null &&
+        !this.mobileHighlightMode &&
+        (m.id === 'joint' ? jointOn : !jointOn && this.entryMode === m.id);
       btn.className = `mode-tab${active ? ' active' : ''}`;
       btn.textContent = m.label;
       btn.addEventListener('click', () => {
+        this.activeMobileExtraTool = null;
         this.mobileHighlightMode = false;
         this.landscapeInputMode = m.id === 'corner' ? 'center' : m.id;
         if (m.id === 'joint') this.setDrawTool('joint-note');
@@ -4516,10 +4702,23 @@ export class OmniSudokuApp {
       this.modeSwitchMobileEl.appendChild(btn);
     }
 
+    for (const toolId of this.pinnedMobileTools) {
+      const meta = MOBILE_EXTRA_TOOLS.find((t) => t.id === toolId);
+      if (!meta) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = this.activeMobileExtraTool === toolId;
+      btn.className = `mode-tab is-pinned-extra${active ? ' active' : ''}`;
+      btn.textContent = meta.label;
+      btn.addEventListener('click', () => this.activateMobileExtraTool(toolId));
+      this.modeSwitchMobileEl.appendChild(btn);
+    }
+
     const canUndo = this.session.undoStack.length > 0;
     const canRedo = this.session.redoStack.length > 0;
     const hintPending = this.activeHint !== null;
     const hlCount = this.highlightedDigits.size;
+    const hlActive = this.mobileHighlightMode || this.activeMobileExtraTool === 'highlight';
 
     this.toolRowMobileEl.innerHTML = '';
     const mobileTools: Array<{
@@ -4535,9 +4734,20 @@ export class OmniSudokuApp {
       {
         label: hlCount > 0 ? `高亮(${hlCount})` : '高亮',
         icon: iconSvg('highlight'),
-        highlight: this.mobileHighlightMode || hlCount > 0,
+        highlight: hlActive || hlCount > 0,
         onClick: () => {
-          this.mobileHighlightMode = !this.mobileHighlightMode;
+          if (this.pinnedMobileTools.includes('highlight')) {
+            if (this.activeMobileExtraTool === 'highlight') {
+              this.activeMobileExtraTool = null;
+              this.mobileHighlightMode = false;
+            } else {
+              this.activateMobileExtraTool('highlight');
+              return;
+            }
+          } else {
+            this.activeMobileExtraTool = null;
+            this.mobileHighlightMode = !this.mobileHighlightMode;
+          }
           soundEngine.tap();
           this.renderMobileDock();
           this.renderStatusOverlay();
@@ -4546,7 +4756,7 @@ export class OmniSudokuApp {
       {
         label: hintPending ? '填提示' : '工具箱',
         icon: hintPending ? iconSvg('check') : iconSvg('toolbox'),
-        highlight: hintPending || (this.activeDrawTool !== null && this.activeDrawTool !== 'joint-note'),
+        highlight: hintPending || this.activeMobileExtraTool !== null,
         onClick: () => (hintPending ? this.handleHintAction() : this.openMobileToolboxModal()),
       },
     ];
@@ -4561,6 +4771,33 @@ export class OmniSudokuApp {
     }
 
     const maxD = getPuzzleMaxDigit(this.session.puzzle);
+    this.numpadMobileEl.innerHTML = '';
+    this.numpadMobileEl.dataset.size = String(maxD);
+
+    // Non-blocking inline tool panels swap cleanly into the fixed-height keypad slot (0px board jump!)
+    if (this.activeMobileExtraTool === 'marks') {
+      this.numpadMobileEl.classList.remove('is-hl-mode');
+      this.numpadMobileEl.classList.add('is-inline-tool');
+      this.renderMobileInlineMarks(this.numpadMobileEl);
+      return;
+    }
+    if (this.activeMobileExtraTool === 'draw') {
+      this.numpadMobileEl.classList.remove('is-hl-mode');
+      this.numpadMobileEl.classList.add('is-inline-tool');
+      this.renderMobileInlineDraw(this.numpadMobileEl);
+      return;
+    }
+    if (this.activeMobileExtraTool === 'calc') {
+      this.numpadMobileEl.classList.remove('is-hl-mode');
+      this.numpadMobileEl.classList.add('is-inline-tool');
+      this.renderMobileInlineCalc(this.numpadMobileEl, maxD);
+      return;
+    }
+
+    this.numpadMobileEl.classList.remove('is-inline-tool');
+    const isHlPad = this.mobileHighlightMode || this.activeMobileExtraTool === 'highlight';
+    this.numpadMobileEl.classList.toggle('is-hl-mode', isHlPad);
+
     const active = this.session.puzzle.activeCells;
     const totalExpectedPerSymbol = this.session.puzzle.subgrids
       ? Math.round(
@@ -4573,9 +4810,7 @@ export class OmniSudokuApp {
       const v = this.session.values[i];
       if (v >= 1 && v <= maxD) placed[v]++;
     }
-    this.numpadMobileEl.innerHTML = '';
-    this.numpadMobileEl.dataset.size = String(maxD);
-    this.numpadMobileEl.classList.toggle('is-hl-mode', this.mobileHighlightMode);
+
     for (let d = 1; d <= maxD; d++) {
       const rem = totalExpectedPerSymbol - placed[d];
       const remCls = rem < 0 ? 'nk-rem rem-over' : rem === 0 ? 'nk-rem rem-zero' : 'nk-rem';
@@ -4583,20 +4818,20 @@ export class OmniSudokuApp {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `num-key${
-        this.mobileHighlightMode && isHlOn
+        isHlPad && isHlOn
           ? ' is-hl-on'
-          : rem < 0
+          : !isHlPad && rem < 0
             ? ' over-placed'
-            : rem === 0
+            : !isHlPad && rem === 0
               ? ' zero-rem'
               : ''
       }`;
       btn.innerHTML = `
         <span class="nk-digit">${formatSymbol(d)}</span>
-        <span class="${remCls}">${rem}</span>
+        <span class="${remCls}">${isHlPad ? (isHlOn ? '已亮' : '高亮') : rem}</span>
       `;
       btn.addEventListener('click', () => {
-        if (this.mobileHighlightMode) {
+        if (isHlPad) {
           if (this.highlightedDigits.has(d)) this.highlightedDigits.delete(d);
           else this.highlightedDigits.add(d);
           soundEngine.tap();
@@ -4615,18 +4850,18 @@ export class OmniSudokuApp {
       this.numpadMobileEl.appendChild(btn);
     }
 
-    // 5 + 4 Two-Row Numeric Keypad (Row 1: 1-5, Row 2: 6-9 + ⌫ 擦除) for all 9-symbol variants!
+    // 5 + 4 Two-Row Numeric Keypad (Row 1: 1-5, Row 2: 6-9 + ⌫ 擦除 / 清亮) for all 9-symbol variants!
     if (maxD === 9) {
       const eraseKey = document.createElement('button');
       eraseKey.type = 'button';
       eraseKey.className = 'num-key erase-key';
-      eraseKey.setAttribute('aria-label', this.mobileHighlightMode ? '清除高亮' : '擦除');
+      eraseKey.setAttribute('aria-label', isHlPad ? '清除高亮' : '擦除');
       eraseKey.innerHTML = `
-        <span class="nk-erase-ico">${iconSvg(this.mobileHighlightMode ? 'close' : 'erase')}</span>
-        <span class="nk-rem">${this.mobileHighlightMode ? '清亮' : '擦除'}</span>
+        <span class="nk-erase-ico">${iconSvg(isHlPad ? 'close' : 'erase')}</span>
+        <span class="nk-rem">${isHlPad ? '清亮' : '擦除'}</span>
       `;
       eraseKey.addEventListener('click', () => {
-        if (this.mobileHighlightMode) {
+        if (isHlPad) {
           this.highlightedDigits.clear();
           soundEngine.erase();
           this.renderBoard();
@@ -4641,17 +4876,326 @@ export class OmniSudokuApp {
     }
   }
 
+  private renderMobileInlineMarks(host: HTMLElement): void {
+    const wrap = document.createElement('div');
+    wrap.className = 'mob-inline-wrap';
+
+    const row1 = document.createElement('div');
+    row1.className = 'mob-inline-symbols';
+    for (const m of QUICK_MARKS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mob-sym-btn ink-text-${this.activeMarkColor}`;
+      btn.setAttribute('aria-label', m.label);
+      btn.innerHTML = `<span class="mk-sym">${m.icon}</span>`;
+      btn.addEventListener('click', () => {
+        this.stampQuickMark(m.id);
+        this.renderMobileDock();
+      });
+      row1.appendChild(btn);
+    }
+    wrap.appendChild(row1);
+
+    const row2 = document.createElement('div');
+    row2.className = 'mob-inline-ctrl';
+    const dots = document.createElement('div');
+    dots.className = 'ink-dots';
+    for (const c of INK_COLORS) {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = `ink-dot ink-${c.id}${this.activeMarkColor === c.id ? ' active' : ''}`;
+      dot.setAttribute('aria-label', c.name);
+      dot.addEventListener('click', () => {
+        this.activeMarkColor = c.id;
+        soundEngine.tap();
+        this.renderWorkbench();
+        this.renderMobileDock();
+      });
+      dots.appendChild(dot);
+    }
+    row2.appendChild(dots);
+
+    const acts = document.createElement('div');
+    acts.className = 'mob-inline-acts';
+    const clrSel = document.createElement('button');
+    clrSel.type = 'button';
+    clrSel.className = 'mob-act-pill';
+    clrSel.textContent = '清本格';
+    clrSel.addEventListener('click', () => {
+      this.clearSelectedQuickMarks();
+      this.renderMobileDock();
+    });
+    const clrAll = document.createElement('button');
+    clrAll.type = 'button';
+    clrAll.className = 'mob-act-pill';
+    clrAll.textContent = '清全盘';
+    clrAll.disabled = Object.keys(this.session.cellMarks).length === 0;
+    clrAll.addEventListener('click', () => {
+      this.clearAllQuickMarks();
+      this.renderMobileDock();
+    });
+    acts.appendChild(clrSel);
+    acts.appendChild(clrAll);
+    row2.appendChild(acts);
+
+    wrap.appendChild(row2);
+    host.appendChild(wrap);
+  }
+
+  private renderMobileInlineDraw(host: HTMLElement): void {
+    const wrap = document.createElement('div');
+    wrap.className = 'mob-inline-wrap';
+
+    const row1 = document.createElement('div');
+    row1.className = 'mob-inline-draw-row';
+    for (const t of DRAW_TOOLS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mob-draw-btn${this.activeDrawTool === t.id ? ' active' : ''}`;
+      btn.innerHTML = `<span class="dt-ico">${t.icon}</span><span class="dt-lbl">${t.label}</span>`;
+      btn.addEventListener('click', () => {
+        this.setDrawTool(t.id);
+      });
+      row1.appendChild(btn);
+    }
+    wrap.appendChild(row1);
+
+    const row2 = document.createElement('div');
+    row2.className = 'mob-inline-ctrl';
+    const dots = document.createElement('div');
+    dots.className = 'ink-dots';
+    for (const c of INK_COLORS) {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = `ink-dot ink-${c.id}${this.activeDrawColor === c.id ? ' active' : ''}`;
+      dot.setAttribute('aria-label', c.name);
+      dot.addEventListener('click', () => {
+        this.activeDrawColor = c.id;
+        soundEngine.tap();
+        this.renderBoard();
+        this.renderWorkbench();
+        this.renderMobileDock();
+      });
+      dots.appendChild(dot);
+    }
+    row2.appendChild(dots);
+
+    const acts = document.createElement('div');
+    acts.className = 'mob-inline-acts';
+    if (this.activeDrawTool && this.activeDrawTool !== 'joint-note') {
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'mob-act-pill active';
+      stopBtn.textContent = '暂停画笔';
+      stopBtn.addEventListener('click', () => this.setDrawTool(null));
+      acts.appendChild(stopBtn);
+    }
+    const clrAll = document.createElement('button');
+    clrAll.type = 'button';
+    clrAll.className = 'mob-act-pill';
+    clrAll.textContent = '清空标线';
+    clrAll.disabled = this.session.links.length === 0 && this.session.edgeWalls.length === 0;
+    clrAll.addEventListener('click', () => {
+      this.clearAllDrawingAnnotations();
+      this.renderMobileDock();
+    });
+    acts.appendChild(clrAll);
+    row2.appendChild(acts);
+
+    wrap.appendChild(row2);
+    host.appendChild(wrap);
+  }
+
+  private renderMobileInlineCalc(host: HTMLElement, maxD: number): void {
+    const { values } = this.session;
+    const refCells =
+      this.pinnedCells.size > 0
+        ? Array.from(this.pinnedCells)
+        : this.focusedCell >= 0
+          ? [this.focusedCell]
+          : [];
+    let filledSum = 0;
+    let filledCount = 0;
+    for (const c of refCells) {
+      const v = values[c];
+      if (v > 0) {
+        filledSum += v;
+        filledCount++;
+      }
+    }
+    const emptySelected = Math.max(0, refCells.length - filledCount);
+
+    const computeDiff = (raw: string): { text: string; tone: string } => {
+      const t = raw.trim();
+      if (!t) return { text: '—', tone: '' };
+      const num = Number(t);
+      if (!Number.isFinite(num)) return { text: '—', tone: '' };
+      const diff = num - filledSum;
+      return { text: String(diff), tone: diff < 0 ? ' warn' : diff === 0 ? ' ok' : '' };
+    };
+    const initDiff = computeDiff(this.calcMinuend);
+    const defCnt =
+      this.calcComboCount ||
+      (emptySelected >= 2 && emptySelected <= maxD ? String(emptySelected) : '2');
+    const defSum =
+      this.calcComboSum ||
+      (this.calcMinuend.trim() && Number.isFinite(Number(this.calcMinuend))
+        ? String(Math.max(0, Number(this.calcMinuend) - filledSum))
+        : '');
+
+    const wrap = document.createElement('div');
+    wrap.className = 'mob-inline-wrap mob-inline-calc';
+    wrap.innerHTML = `
+      <div class="mob-calc-top">
+        <span class="mob-calc-meta">已选 <strong>${refCells.length}</strong> 格 · 填 <strong>${filledCount}</strong></span>
+        <span class="calc-sum-pill sm">求和 <strong class="calc-accent">${filledSum}</strong></span>
+        <div class="mob-calc-tabs">
+          <button type="button" class="mob-calc-tab${!this.mobileCalcComboTab ? ' active' : ''}" data-ct="diff">差值</button>
+          <button type="button" class="mob-calc-tab${this.mobileCalcComboTab ? ' active' : ''}" data-ct="combo">凑数</button>
+        </div>
+      </div>
+      ${
+        !this.mobileCalcComboTab
+          ? `<div class="mob-calc-diff">
+              <span class="calc-diff-lbl">差值</span>
+              <input type="text" inputmode="numeric" maxlength="4" class="calc-minuend-input sm" id="m-calc-minuend" placeholder="输入数" value="${this.calcMinuend}" />
+              <span class="calc-op">− <strong>${filledSum}</strong> =</span>
+              <strong class="calc-accent calc-diff-res${initDiff.tone}" id="m-calc-diff-res">${initDiff.text}</strong>
+            </div>`
+          : `<div class="mob-calc-combo">
+              <input type="text" inputmode="numeric" maxlength="2" class="calc-mini-inp sm" id="m-calc-cnt" placeholder="格" aria-label="格数" value="${defCnt}" />
+              <span class="mob-calc-x">格凑</span>
+              <input type="text" inputmode="numeric" maxlength="3" class="calc-mini-inp sm" id="m-calc-sum" placeholder="和" aria-label="目标和" value="${defSum}" />
+              <div class="mob-calc-pills" id="m-calc-pills"></div>
+            </div>`
+      }
+    `;
+
+    wrap.querySelectorAll('.mob-calc-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.mobileCalcComboTab = (btn as HTMLElement).dataset.ct === 'combo';
+        soundEngine.tap();
+        this.renderMobileDock();
+      });
+    });
+
+    if (!this.mobileCalcComboTab) {
+      const inp = wrap.querySelector('#m-calc-minuend') as HTMLInputElement | null;
+      const resEl = wrap.querySelector('#m-calc-diff-res') as HTMLElement | null;
+      inp?.addEventListener('input', () => {
+        const cleaned = inp.value.replace(/[^\d-]/g, '').slice(0, 4);
+        if (inp.value !== cleaned) inp.value = cleaned;
+        this.calcMinuend = cleaned;
+        if (resEl) {
+          const next = computeDiff(cleaned);
+          resEl.textContent = next.text;
+          resEl.className = `calc-accent calc-diff-res${next.tone}`;
+        }
+      });
+    } else {
+      const cntInp = wrap.querySelector('#m-calc-cnt') as HTMLInputElement | null;
+      const sumInp = wrap.querySelector('#m-calc-sum') as HTMLInputElement | null;
+      const listEl = wrap.querySelector('#m-calc-pills') as HTMLElement | null;
+      const renderPills = (): void => {
+        if (!listEl) return;
+        const cVal = Number(cntInp?.value.trim() || 0);
+        const sVal = Number(sumInp?.value.trim() || 0);
+        if (!Number.isInteger(cVal) || cVal < 1 || cVal > Math.min(9, maxD) || !Number.isInteger(sVal) || sVal < 1) {
+          listEl.innerHTML = '<span class="cci-empty">输格数与和</span>';
+          return;
+        }
+        const combos = getKillerCombinations(cVal, sVal, Math.min(9, maxD));
+        if (combos.length === 0) {
+          listEl.innerHTML = '<span class="cci-empty">无组合</span>';
+          return;
+        }
+        listEl.innerHTML = '';
+        for (const combo of combos) {
+          const label = combo.join('+');
+          const key = `${cVal}:${sVal}:${label}`;
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.className = `combo-pill xs${this.calcComboStruck.has(key) ? ' eliminated' : ''}`;
+          pill.textContent = label;
+          pill.addEventListener('click', () => {
+            if (this.calcComboStruck.has(key)) this.calcComboStruck.delete(key);
+            else this.calcComboStruck.add(key);
+            soundEngine.tap();
+            renderPills();
+          });
+          listEl.appendChild(pill);
+        }
+      };
+      cntInp?.addEventListener('input', () => {
+        const cleaned = cntInp.value.replace(/[^\d]/g, '').slice(0, 2);
+        if (cntInp.value !== cleaned) cntInp.value = cleaned;
+        this.calcComboCount = cleaned;
+        renderPills();
+      });
+      sumInp?.addEventListener('input', () => {
+        const cleaned = sumInp.value.replace(/[^\d]/g, '').slice(0, 3);
+        if (sumInp.value !== cleaned) sumInp.value = cleaned;
+        this.calcComboSum = cleaned;
+        renderPills();
+      });
+      renderPills();
+    }
+
+    host.appendChild(wrap);
+  }
+
   // ==================== MODALS ====================
 
   private openMobileToolboxModal(): void {
     const body = document.createElement('div');
-    body.className = 'mobile-toolbox-body';
-    const close = this.modals.openCustom({
-      title: '专业数独工具箱',
-      subtitle: '所有模块均可单独展开或收起，状态自动记忆',
+    body.className = 'mobile-dock-customizer';
+
+    let closeModal: () => void = () => {};
+
+    const renderList = (): void => {
+      body.innerHTML = '';
+      for (const tool of MOBILE_EXTRA_TOOLS) {
+        const pinned = this.pinnedMobileTools.includes(tool.id);
+        const card = document.createElement('div');
+        card.className = `mdc-item${pinned ? ' is-pinned' : ''}`;
+        card.innerHTML = `
+          <div class="mdc-info">
+            <span class="mdc-ico">${iconSvg(tool.icon)}</span>
+            <div class="mdc-text">
+              <div class="mdc-title">${tool.title}</div>
+              <div class="mdc-desc">${tool.desc}</div>
+            </div>
+          </div>
+          <div class="mdc-actions">
+            <button type="button" class="mdc-pin-btn${pinned ? ' active' : ''}" data-pin="${tool.id}">
+              ${pinned ? `${iconSvg('check')}<span>已添加</span>` : '+ 添加到底部'}
+            </button>
+            <button type="button" class="mdc-use-btn" data-use="${tool.id}">立即使用</button>
+          </div>
+        `;
+        card.querySelector('[data-pin]')?.addEventListener('click', () => {
+          this.togglePinMobileTool(tool.id);
+          renderList();
+        });
+        card.querySelector('[data-use]')?.addEventListener('click', () => {
+          closeModal();
+          this.activateMobileExtraTool(tool.id);
+        });
+        body.appendChild(card);
+      }
+
+      const footNote = document.createElement('p');
+      footNote.className = 'mdc-footnote';
+      footNote.textContent = '已添加的工具会固定在棋盘下方「数字 / 候选 / 边角 / 涂色」右侧，点按即在原地切换，绝不遮挡棋盘。';
+      body.appendChild(footNote);
+    };
+
+    closeModal = this.modals.openCustom({
+      title: '定制底部工具栏',
+      subtitle: '选择需要常驻的推理工具，边看盘面边操作',
       body,
     });
-    this.buildWorkbenchPanels(body, true, close);
+    renderList();
   }
 
   private openRuleModal(): void {
