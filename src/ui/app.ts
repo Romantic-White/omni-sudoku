@@ -4184,7 +4184,7 @@ export class OmniSudokuApp {
         <span>选择难度</span>
         <span class="rail-hint">当前：${safeDiffName(curDiff)}</span>
       </div>
-      <div class="diff-row" id="dd-diff-row"></div>
+      <div class="qp-seg cols-5 dd-diff-seg" id="dd-diff-row"></div>
 
       <div class="dd-section-label">
         <span>提醒与查错模式</span>
@@ -4276,7 +4276,7 @@ export class OmniSudokuApp {
     for (const d of DIFFICULTIES) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `diff-chip${curDiff === d.id ? ' active' : ''}`;
+      btn.className = `qp-seg-btn${curDiff === d.id ? ' active' : ''}`;
       btn.textContent = d.name;
       btn.addEventListener('click', () => void this.selectDifficulty(d.id));
       diffRow.appendChild(btn);
@@ -6117,7 +6117,7 @@ export class OmniSudokuApp {
         <div class="drawer-categories" id="dr-variants"></div>
 
         <div class="drawer-label">选择难度并开新局（当前：${safeDiffName(selectedDiff)}）</div>
-        <div class="diff-row drawer-diff" id="dr-diffs"></div>
+        <div class="qp-seg cols-5 drawer-diff" id="dr-diffs"></div>
 
         <div class="drawer-label">提醒与查错模式（当前：${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).label}）</div>
         <div class="qp-seg cols-4 dd-err-seg" id="dr-err-seg">
@@ -6206,7 +6206,7 @@ export class OmniSudokuApp {
       for (const d of DIFFICULTIES) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `diff-chip${selectedDiff === d.id ? ' active' : ''}`;
+        btn.className = `qp-seg-btn${selectedDiff === d.id ? ' active' : ''}`;
         btn.textContent = d.name;
         btn.addEventListener('click', () => {
           selectedDiff = d.id;

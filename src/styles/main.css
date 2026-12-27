@@ -831,24 +831,36 @@ button:disabled {
   background: #fff;
 }
 
-/* Difficulty Row (Strict 1-row 5-column across desktop & 360px mobile) */
+/* Difficulty Row (Identical segmented trough to .qp-seg for legacy compatibility) */
 .diff-row {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 5px;
+  gap: 3px;
+  background: var(--bg-subtle);
+  padding: 3px;
+  border-radius: 10px;
 }
 
 .diff-chip {
-  padding: 7px 2px;
-  border-radius: 9px;
+  padding: 6px 2px;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
   text-align: center;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-soft);
+  background: transparent;
   color: var(--ink-secondary);
-  transition: all 0.14s;
+  transition: background-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.diff-chip:hover {
+  color: var(--ink-primary);
+}
+
+.diff-chip.active {
+  background: var(--bg-elevated);
+  color: var(--accent);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.08);
 }
 
 .dd-mode-desc {
@@ -856,17 +868,6 @@ button:disabled {
   font-size: 11px;
   line-height: 1.3;
   color: var(--ink-muted);
-}
-
-.diff-chip:hover {
-  border-color: var(--accent);
-  color: var(--ink-primary);
-}
-
-.diff-chip.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 /* Timer Pill */
@@ -6176,23 +6177,32 @@ html.large-font .nk-digit { font-size: 27px; }
     display: flex;
     align-items: center;
     gap: 6px;
+    width: 100%;
     min-width: 0;
   }
-  .entry-mode-tabs.compact { flex: 1; padding: 2px; grid-template-columns: repeat(4, 1fr); min-width: 0; }
-  .entry-mode-tabs.compact .mode-tab { min-height: 36px; padding: 0 4px; font-size: 12px; white-space: nowrap; }
-  .entry-mode-tabs.compact.is-scrollable {
+  .entry-mode-tabs.compact {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 3px;
+    padding: 2.5px;
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    gap: 2px;
   }
-  .entry-mode-tabs.compact.is-scrollable::-webkit-scrollbar { display: none; }
-  .entry-mode-tabs.compact.is-scrollable .mode-tab {
-    flex: 1 0 auto;
+  .entry-mode-tabs.compact::-webkit-scrollbar { display: none; }
+  .entry-mode-tabs.compact .mode-tab {
+    flex: 1 0 0%;
     min-width: 48px;
-    padding: 0 7px;
+    min-height: 36px;
+    padding: 0 6px;
+    font-size: 12px;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .mobile-undo-redo {
@@ -7480,7 +7490,7 @@ html.large-font .nk-digit { font-size: 27px; }
 }
 
 .home-mode-btn {
-  height: 27px;
+  height: 28px;
   padding: 0 11px;
   border-radius: 7px;
   font-size: 12px;
@@ -7553,8 +7563,9 @@ html.large-font .nk-digit { font-size: 27px; }
   height: 28px;
   padding: 0 11px;
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
   color: var(--ink-secondary);
   transition: background-color 0.12s, color 0.12s, box-shadow 0.12s;
 }
@@ -8172,6 +8183,7 @@ html.large-font .nk-digit { font-size: 27px; }
   }
 
   .home-diff-btn {
+    height: 27px;
     padding: 0 2px;
     font-size: 11.5px;
     white-space: nowrap;
@@ -8199,7 +8211,7 @@ html.large-font .nk-digit { font-size: 27px; }
   }
 
   .home-mode-btn {
-    height: 26px;
+    height: 27px;
     padding: 0 2px;
     font-size: 11.5px;
   }
@@ -8449,17 +8461,32 @@ html.large-font .nk-digit { font-size: 27px; }
   padding: 1px 5.5px;
 }
 
-/* 4-Tier Error Check Segmented Bar, Strict Submit Pill & Minimal Mobile Toolbox Quick Row */
+/* 4-Tier & 5-Tier Unified Segmented Control Bar, Strict Submit Pill & Minimal Mobile Toolbox */
 .qp-seg.cols-4 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
 }
 
-.qp-seg.cols-4 .qp-seg-btn {
-  padding: 5px 2px;
-  font-size: 11px;
+.qp-seg.cols-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.qp-seg.cols-4 .qp-seg-btn,
+.qp-seg.cols-5 .qp-seg-btn {
+  padding: 6px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
   white-space: nowrap;
+  text-align: center;
+  transition: background-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.qp-seg .qp-seg-btn:hover:not(.active) {
+  color: var(--ink-primary);
 }
 
 .bso-pill.bso-tone-submit {
