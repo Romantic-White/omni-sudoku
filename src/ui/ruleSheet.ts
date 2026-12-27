@@ -1677,11 +1677,53 @@ const RULE_SPECS: Record<VariantId, VariantRuleSpec> = {
   },
 };
 
+function splitRuleClauses(html: string): string[] {
+  const trimmed = html.trim();
+  if (!trimmed.includes('；')) return [trimmed];
+  return trimmed
+    .split('；')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .map((part) => (/[。！？]$/.test(part) ? part : `${part}。`));
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function formatTipHtml(tip: string): string {
+  const escaped = escapeHtml(tip);
+  return escaped
+    .replace(/「([^」]+)」/g, '<span class="rk-pill tone-blue">「$1」</span>')
+    .replace(
+      /(\{[0-9,，\-~]+\}|\[[^\]]+\]|(?:≥|≤|≠|=|±)\s*\d+(?:[~～\-−]\d+)?|\d+\s*[×xX]\s*\d+|\d+\s*[~～]\s*\d+|\b\d+(?:\+\d+)+\b|\b\d+(?:-\d+)+\b)/g,
+      '<span class="rk-tip-num">$1</span>'
+    );
+}
+
+function splitTipBullets(tips: [string, string]): string[] {
+  const out: string[] = [];
+  for (const tip of tips) {
+    const parts = tip
+      .split('；')
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+    for (const part of parts) {
+      out.push(/[。！？!]$/.test(part) ? part : `${part}。`);
+    }
+  }
+  return out;
+}
+
 export function renderVariantRuleSheet(variant: VariantId): HTMLElement {
   const v = VARIANT_MAP[variant];
   const spec = RULE_SPECS[variant];
   const el = document.createElement('div');
   el.className = 'rule-sheet';
+  const tipBullets = splitTipBullets(spec.tips);
 
   el.innerHTML = `
     <div class="rule-sheet-header">
@@ -1698,16 +1740,21 @@ export function renderVariantRuleSheet(variant: VariantId): HTMLElement {
       <div class="rule-sec-title">核心规则</div>
       <div class="rule-cards-list">
         ${spec.cards
-          .map(
-            (c) => `
+          .map((c) => {
+            const clauses = splitRuleClauses(c.html);
+            const bodyHtml =
+              clauses.length > 1
+                ? `<ul class="rci-bullets">${clauses.map((cl) => `<li>${cl}</li>`).join('')}</ul>`
+                : `<div class="rci-text">${clauses[0]}</div>`;
+            return `
           <div class="rule-card-item">
             <span class="rci-icon">${c.icon}</span>
             <div class="rci-body">
               <div class="rci-label">${c.label}</div>
-              <div class="rci-text">${c.html}</div>
+              ${bodyHtml}
             </div>
-          </div>`
-          )
+          </div>`;
+          })
           .join('')}
       </div>
     </section>
@@ -1721,10 +1768,14 @@ export function renderVariantRuleSheet(variant: VariantId): HTMLElement {
     </section>
 
     <section class="rule-section">
-      <div class="rule-sec-title">解题思路</div>
+      <div class="rule-sec-title">推演要点</div>
       <ul class="rule-strategy-list">
-        <li>${spec.tips[0]}</li>
-        <li>${spec.tips[1]}</li>
+        ${tipBullets
+          .map(
+            (tip, idx) =>
+              `<li class="rule-strategy-item"><span class="rsi-idx">${idx + 1}</span><span class="rsi-text">${formatTipHtml(tip)}</span></li>`
+          )
+          .join('')}
       </ul>
     </section>
   `;
