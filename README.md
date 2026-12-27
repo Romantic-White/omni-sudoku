@@ -36,4 +36,8 @@ npm run build    # TypeScript 类型检查 + Vite 生产构建
 npm run verify   # 40 变体 × 4 难度（160 盘）独立数学校验 + 40 变体负向冲突检测 + 存档校验
 ```
 
-[MIT License](./LICENSE) · `v0.2.3 · by Romantic-White`
+## 版权声明
+
+本仓库仅用于在线试玩展示；游戏名称、玩法、文本、美术与代码版权归开发者所有，未经许可请勿用于商业用途。
+
+Copyright © 2026 Romantic-White. All Rights Reserved. · `v0.2.3 · by Romantic-White`
