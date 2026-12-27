@@ -7431,13 +7431,90 @@ html.large-font .nk-digit { font-size: 27px; }
 
 .home-picker-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 8px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border-soft);
   flex-shrink: 0;
+}
+
+.home-picker-top-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.home-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.home-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.home-mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+.home-mode-btn {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition: background-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.home-mode-btn:hover {
+  color: var(--ink-primary);
+}
+
+.home-mode-btn.active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 6px var(--accent-ring);
+}
+
+.home-mode-btn.tone-strict.active {
+  background: #14532d;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(20, 83, 45, 0.34);
+}
+
+.home-mode-btn.tone-pure.active {
+  background: #1f7a54;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(31, 122, 84, 0.32);
+}
+
+.home-mode-btn.tone-warn.active {
+  background: #b46d16;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(180, 109, 22, 0.32);
+}
+
+.home-mode-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .home-diff-group {
@@ -7901,6 +7978,11 @@ html.large-font .nk-digit { font-size: 27px; }
     padding-bottom: 8px;
   }
 
+  .home-picker-top-controls {
+    width: 100%;
+    gap: 6px;
+  }
+
   .home-diff-group {
     width: 100%;
     gap: 6px;
@@ -7919,6 +8001,38 @@ html.large-font .nk-digit { font-size: 27px; }
     padding: 0 2px;
     font-size: 11.5px;
     white-space: nowrap;
+  }
+
+  .home-mode-row {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .home-mode-group {
+    width: 100%;
+    gap: 6px;
+    justify-content: space-between;
+  }
+
+  .home-mode-pills {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    padding: 2.5px;
+  }
+
+  .home-mode-btn {
+    height: 26px;
+    padding: 0 2px;
+    font-size: 11.5px;
+  }
+
+  .home-mode-hint {
+    font-size: 11px;
+    padding-left: 30px;
   }
 
   .home-picker-right {
@@ -8071,6 +8185,18 @@ html.large-font .nk-digit { font-size: 27px; }
   white-space: nowrap;
 }
 
+.audit-pill.tone-strict {
+  background: rgba(20, 83, 45, 0.16);
+  color: #14532d;
+  border: 1px solid rgba(20, 83, 45, 0.42);
+}
+
+[data-theme='night'] .audit-pill.tone-strict {
+  background: rgba(16, 185, 129, 0.22);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.48);
+}
+
 .audit-pill.tone-pure {
   background: rgba(30, 135, 85, 0.13);
   color: #166c44;
@@ -8089,7 +8215,19 @@ html.large-font .nk-digit { font-size: 27px; }
   border: 1px solid rgba(184, 74, 57, 0.34);
 }
 
-[data-theme='night'] .audit-pill.tone-pure {
+[data-theme='night'] .audit-pill.tone-strict {
+  background: rgba(20, 83, 45, 0.16);
+  color: #14532d;
+  border: 1px solid rgba(20, 83, 45, 0.42);
+}
+
+[data-theme='night'] .audit-pill.tone-strict {
+  background: rgba(16, 185, 129, 0.22);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.48);
+}
+
+.audit-pill.tone-pure {
   background: rgba(52, 211, 153, 0.16);
   color: #6ee7b7;
   border-color: rgba(52, 211, 153, 0.36);
@@ -8177,6 +8315,36 @@ html.large-font .nk-digit { font-size: 27px; }
 
 .mdc-quick-row .omni-btn {
   flex: 1;
+}
+
+.setting-subhint {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.tile-num-key.is-strict-key .tnk-d {
+  font-size: 18px;
+}
+
+.num-key.is-strict-key .nk-digit {
+  font-size: 24px;
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .home-mode-row {
+    gap: 4px 10px;
+  }
+
+  .home-mode-btn {
+    height: 23px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .home-mode-hint {
+    font-size: 10.5px;
+  }
 }
 
 /* Home Screen Mobile Landscape Responsive (<= 540px height, e.g. 844×390) */

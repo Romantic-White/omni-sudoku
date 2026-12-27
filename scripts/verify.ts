@@ -779,9 +779,9 @@ const auditStrict = auditRunIntegrity({
 });
 assert(
   auditStrict.isPureHardcore &&
-    auditStrict.honorTag === '极致硬核 · 零提示盲解' &&
-    auditStrict.errorCheckLabel === '完全关闭（交卷）',
-  'Strict zero-assist run must earn ultra hardcore blind-solve tag'
+    auditStrict.honorTag === '硬核 · 零辅助盲解' &&
+    auditStrict.errorCheckLabel === '硬核',
+  'Strict zero-assist run must earn 硬核 · 零辅助盲解'
 );
 
 const auditPure = auditRunIntegrity({
@@ -792,9 +792,9 @@ const auditPure = auditRunIntegrity({
 });
 assert(
   auditPure.isPureHardcore &&
-    auditPure.honorTag === '纯硬核 · 零辅助推理' &&
-    auditPure.errorCheckLabel === '无查错（含绿波）',
-  'Pure hardcore run must pass auditRunIntegrity'
+    auditPure.honorTag === '中核 · 零辅助推理' &&
+    auditPure.errorCheckLabel === '中核',
+  'Off zero-assist run must earn 中核 · 零辅助推理'
 );
 
 const auditConflict = auditRunIntegrity({
@@ -805,11 +805,10 @@ const auditConflict = auditRunIntegrity({
 });
 assert(
   !auditConflict.isPureHardcore &&
-    !auditConflict.honorTag.includes('纯硬核') &&
-    !auditConflict.honorTag.includes('极致硬核') &&
-    !auditConflict.honorTag.includes('零提示纯推理') &&
-    auditConflict.assistBadges.some((b) => b.label === '规则冲突'),
-  'Conflict error-check run MUST NOT receive pure hardcore tag'
+    auditConflict.honorTag === '轻核 · 零提示通关' &&
+    !auditConflict.honorTag.includes('零辅助') &&
+    auditConflict.assistBadges.some((b) => b.label === '轻核'),
+  'Conflict error-check run MUST earn 轻核 and NOT 零辅助'
 );
 
 const auditAutoCand = auditRunIntegrity({
@@ -820,10 +819,11 @@ const auditAutoCand = auditRunIntegrity({
 });
 assert(
   !auditAutoCand.isPureHardcore &&
-    !auditAutoCand.honorTag.includes('纯硬核') &&
-    !auditAutoCand.honorTag.includes('极致硬核') &&
+    auditAutoCand.honorTag === '硬核 · 自动候选' &&
+    !auditAutoCand.honorTag.includes('零辅助') &&
+    auditAutoCand.assistBadges.some((b) => b.label === '硬核') &&
     auditAutoCand.assistBadges.some((b) => b.label === '自动候选'),
-  'Auto-candidates run MUST NOT receive pure hardcore tag even in strict mode'
+  'Auto-candidates run MUST NOT receive 零辅助 even in 硬核 mode'
 );
 
 const auditSolutionAndBm = auditRunIntegrity({
@@ -834,11 +834,11 @@ const auditSolutionAndBm = auditRunIntegrity({
 });
 assert(
   !auditSolutionAndBm.isPureHardcore &&
-    auditSolutionAndBm.assistBadges.some((b) => b.label === '终盘标错') &&
+    auditSolutionAndBm.assistBadges.some((b) => b.label === '无核') &&
     auditSolutionAndBm.assistBadges.some((b) => b.label === '自动候选') &&
     auditSolutionAndBm.assistBadges.some((b) => b.label === '提示 ×2') &&
     auditSolutionAndBm.assistBadges.some((b) => b.label === '快照回档'),
-  'All used assists + peak solution tier must be explicitly badged'
+  'All used assists + peak 无核 tier must be explicitly badged'
 );
 
 // 3b. Verify 100% deterministic puzzle base reconstruction across diverse variants (including grandmaster!)

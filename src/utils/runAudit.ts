@@ -7,13 +7,34 @@ export const ERROR_CHECK_RANK: Record<ErrorCheckMode, number> = {
   solution: 3,
 };
 
+export interface ErrorCheckTierMeta {
+  id: ErrorCheckMode;
+  label: string;
+  desc: string;
+  tone: AssistBadge['tone'];
+}
+
+export const ERROR_CHECK_TIERS: readonly ErrorCheckTierMeta[] = [
+  { id: 'strict', label: '硬核', desc: '零提示 · 隐剩余数 · 填满后交卷判对错', tone: 'strict' },
+  { id: 'off', label: '中核', desc: '无查错 · 保留成行绿波与剩余数', tone: 'pure' },
+  { id: 'conflict', label: '轻核', desc: '仅标规则冲突与冲突候选', tone: 'warn' },
+  { id: 'solution', label: '无核', desc: '比对终盘实时标错', tone: 'assist' },
+] as const;
+
+export const ERROR_CHECK_TIER_MAP: Record<ErrorCheckMode, ErrorCheckTierMeta> = {
+  strict: ERROR_CHECK_TIERS[0],
+  off: ERROR_CHECK_TIERS[1],
+  conflict: ERROR_CHECK_TIERS[2],
+  solution: ERROR_CHECK_TIERS[3],
+};
+
 export function maxErrorCheckMode(a: ErrorCheckMode, b: ErrorCheckMode): ErrorCheckMode {
   return ERROR_CHECK_RANK[b] > ERROR_CHECK_RANK[a] ? b : a;
 }
 
 export interface AssistBadge {
   label: string;
-  tone: 'pure' | 'warn' | 'assist';
+  tone: 'strict' | 'pure' | 'warn' | 'assist';
 }
 
 export interface RunAuditInput {
@@ -34,8 +55,8 @@ export interface RunAuditResult {
 /**
  * Single source of truth for auditing run integrity across Victory Modal,
  * Top 50 Leaderboard, and exported 1080x720 PNG Posters.
- * NEVER grants "极致硬核" / "纯硬核" / "零提示纯推理" unless peakErrorCheckMode is
- * 'strict' or 'off' AND zero hints, zero auto-candidates, and zero bookmark restores were used.
+ * Tiers: 硬核 (strict, 0) < 中核 (off, 1) < 轻核 (conflict, 2) < 无核 (solution, 3).
+ * NEVER grants "零辅助" / "纯推理" unless zero hints, zero auto-candidates, and zero bookmark restores were used.
  */
 export function auditRunIntegrity(rec: RunAuditInput): RunAuditResult {
   const hints = Math.max(0, Math.floor(rec.hintsUsed || 0));
@@ -47,25 +68,13 @@ export function auditRunIntegrity(rec: RunAuditInput): RunAuditResult {
   let errorCheckLabel: string;
   let tierTone: AssistBadge['tone'];
 
-  if (peak === 'strict') {
-    errorCheckTier = 'strict';
-    errorCheckLabel = '完全关闭（交卷）';
-    tierTone = 'pure';
-  } else if (peak === 'off') {
-    errorCheckTier = 'off';
-    errorCheckLabel = '无查错（含绿波）';
-    tierTone = 'pure';
-  } else if (peak === 'conflict') {
-    errorCheckTier = 'conflict';
-    errorCheckLabel = '规则冲突';
-    tierTone = 'warn';
-  } else if (peak === 'solution') {
-    errorCheckTier = 'solution';
-    errorCheckLabel = '终盘标错';
-    tierTone = 'assist';
+  if (peak && ERROR_CHECK_TIER_MAP[peak]) {
+    errorCheckTier = peak;
+    errorCheckLabel = ERROR_CHECK_TIER_MAP[peak].label;
+    tierTone = ERROR_CHECK_TIER_MAP[peak].tone;
   } else {
     errorCheckTier = 'legacy';
-    errorCheckLabel = '查错: 旧版未记';
+    errorCheckLabel = '旧版';
     tierTone = 'warn';
   }
 
@@ -88,16 +97,15 @@ export function auditRunIntegrity(rec: RunAuditInput): RunAuditResult {
   const isPureHardcore = (peak === 'strict' || peak === 'off') && hints === 0 && !usedAuto && !usedBm;
 
   let honorTag: string;
-  if (isPureHardcore) {
-    honorTag = peak === 'strict' ? '极致硬核 · 零提示盲解' : '纯硬核 · 零辅助推理';
-  } else if (peak === undefined) {
+  if (peak === undefined) {
     honorTag = hints === 0 ? '旧版纪录 · 零提示' : `旧版纪录 · 提示 ×${hints}`;
   } else if (usedAssistNames.length === 0) {
-    honorTag = peak === 'conflict' ? '规则冲突 · 零提示' : '终盘标错 · 零提示';
+    if (peak === 'strict') honorTag = '硬核 · 零辅助盲解';
+    else if (peak === 'off') honorTag = '中核 · 零辅助推理';
+    else if (peak === 'conflict') honorTag = '轻核 · 零提示通关';
+    else honorTag = '无核 · 零提示通关';
   } else {
-    const prefix =
-      peak === 'solution' ? '终盘标错' : peak === 'conflict' ? '规则冲突' : '辅助通关';
-    honorTag = `${prefix} · ${usedAssistNames.join(' + ')}`;
+    honorTag = `${errorCheckLabel} · ${usedAssistNames.join(' + ')}`;
   }
 
   return {

@@ -73,7 +73,12 @@ import {
   toggleFullscreen,
 } from '../utils/fullscreen.ts';
 import { formatDuration, renderRecordPosterDataUrl } from '../utils/poster.ts';
-import { auditRunIntegrity, maxErrorCheckMode } from '../utils/runAudit.ts';
+import {
+  auditRunIntegrity,
+  ERROR_CHECK_TIER_MAP,
+  ERROR_CHECK_TIERS,
+  maxErrorCheckMode,
+} from '../utils/runAudit.ts';
 import { BoardRenderer, type ActiveMarginNote } from './boardRenderer.ts';
 import { iconSvg, type OmniIconName } from './icons.ts';
 import { ModalManager } from './modals.ts';
@@ -568,6 +573,8 @@ export class OmniSudokuApp {
     }
 
     const curTheme = this.store.preferences.theme;
+    const curErrMode = this.store.preferences.errorCheckMode;
+    const curErrMeta = ERROR_CHECK_TIER_MAP[curErrMode] ?? ERROR_CHECK_TIER_MAP.conflict;
     const fsActive = isFullscreen();
 
     this.homeScreenEl.innerHTML = `
@@ -599,27 +606,44 @@ export class OmniSudokuApp {
 
         <section class="home-picker-section" aria-label="选择数独">
           <div class="home-picker-bar">
-            <div class="home-diff-group" role="group" aria-label="选择难度">
-              <span class="hpb-label">难度</span>
-              <div class="home-diff-pills" id="home-diff-pills">
-                ${DIFFICULTIES.map(
-                  (d) => `
-                  <button type="button" class="home-diff-btn${this.homeSelectedDiff === d.id ? ' active' : ''}" data-diff="${d.id}">
-                    ${d.name}
-                  </button>`
-                ).join('')}
+            <div class="home-picker-top-controls">
+              <div class="home-diff-group" role="group" aria-label="选择难度">
+                <span class="hpb-label">难度</span>
+                <div class="home-diff-pills" id="home-diff-pills">
+                  ${DIFFICULTIES.map(
+                    (d) => `
+                    <button type="button" class="home-diff-btn${this.homeSelectedDiff === d.id ? ' active' : ''}" data-diff="${d.id}">
+                      ${d.name}
+                    </button>`
+                  ).join('')}
+                </div>
+              </div>
+
+              <div class="home-picker-right">
+                <button type="button" class="home-daily-btn${dailyDone ? ' is-done' : ''}" id="home-daily-btn">
+                  <span class="hdb-star">✦</span>
+                  <span class="hdb-text">每日精选 · ${VARIANT_MAP[dailySpec.variant].shortName}</span>
+                  <span class="hdb-badge">${dailyDone ? '已打卡' : safeDiffName(dailySpec.difficulty)}</span>
+                </button>
+                <button type="button" class="home-expand-btn" id="home-toggle-all-cats">
+                  ${allCatsOpen ? '折叠其余' : '展开全部'}
+                </button>
               </div>
             </div>
 
-            <div class="home-picker-right">
-              <button type="button" class="home-daily-btn${dailyDone ? ' is-done' : ''}" id="home-daily-btn">
-                <span class="hdb-star">✦</span>
-                <span class="hdb-text">每日精选 · ${VARIANT_MAP[dailySpec.variant].shortName}</span>
-                <span class="hdb-badge">${dailyDone ? '已打卡' : safeDiffName(dailySpec.difficulty)}</span>
-              </button>
-              <button type="button" class="home-expand-btn" id="home-toggle-all-cats">
-                ${allCatsOpen ? '折叠其余' : '展开全部'}
-              </button>
+            <div class="home-mode-row" role="group" aria-label="选择提醒模式">
+              <div class="home-mode-group">
+                <span class="hpb-label">模式</span>
+                <div class="home-mode-pills" id="home-mode-pills">
+                  ${ERROR_CHECK_TIERS.map(
+                    (t) => `
+                    <button type="button" class="home-mode-btn tone-${t.tone}${curErrMode === t.id ? ' active' : ''}" data-err-mode="${t.id}">
+                      ${t.label}
+                    </button>`
+                  ).join('')}
+                </div>
+              </div>
+              <span class="home-mode-hint">${curErrMeta.desc}</span>
             </div>
           </div>
 
@@ -751,6 +775,17 @@ export class OmniSudokuApp {
         this.homeSelectedDiff = d;
         this.homeDiffTouched = true;
         this.store.preferences.lastDifficulty = d;
+        saveStore(this.store);
+        soundEngine.tap();
+        this.renderHomeScreen();
+      });
+    });
+
+    this.homeScreenEl.querySelectorAll<HTMLButtonElement>('[data-err-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.errMode as ErrorCheckMode;
+        if (!mode || mode === this.store.preferences.errorCheckMode) return;
+        this.store.preferences.errorCheckMode = mode;
         saveStore(this.store);
         soundEngine.tap();
         this.renderHomeScreen();
@@ -1928,12 +1963,12 @@ export class OmniSudokuApp {
             </div>`
           : ''
       }
-      <div class="assist-sub-label">实时查错档位</div>
+      <div class="assist-sub-label">提醒与查错模式</div>
       <div class="qp-seg cols-4" id="as-err-seg">
-        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'strict' ? ' active' : ''}" data-mode="strict">完全关闭</button>
-        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">无查错</button>
-        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">规则冲突</button>
-        <button type="button" class="qp-seg-btn${prefs.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">终盘标错</button>
+        ${ERROR_CHECK_TIERS.map(
+          (t) =>
+            `<button type="button" class="qp-seg-btn${prefs.errorCheckMode === t.id ? ' active' : ''}" data-mode="${t.id}">${t.label}</button>`
+        ).join('')}
       </div>
       <div class="assist-sub-label">快捷显示与清理</div>
       <div class="tile-action-bar cols-2">
@@ -1973,7 +2008,10 @@ export class OmniSudokuApp {
         saveStore(this.store);
         soundEngine.tap();
         this.renderBoard();
+        this.renderWorkbench();
+        this.renderMobileDock();
         this.renderStatusOverlay();
+        if (this.inHomeScreen) this.renderHomeScreen();
         rerenderSelf();
       });
     });
@@ -4617,6 +4655,7 @@ export class OmniSudokuApp {
       if (v >= 1 && v <= maxD) placed[v]++;
     }
 
+    const hideRem = this.store.preferences.errorCheckMode === 'strict';
     const pad = document.createElement('div');
     pad.className = `tile-pad-3x3 pad-max-${maxD}`;
     for (let d = 1; d <= maxD; d++) {
@@ -4624,8 +4663,13 @@ export class OmniSudokuApp {
       const remCls = rem < 0 ? 'tnk-r rem-over' : rem === 0 ? 'tnk-r rem-zero' : 'tnk-r';
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `tile-num-key${rem < 0 ? ' over-placed' : rem === 0 ? ' zero-rem' : ''}`;
-      btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span><span class="${remCls}">${rem}</span>`;
+      if (hideRem) {
+        btn.className = 'tile-num-key is-strict-key';
+        btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span>`;
+      } else {
+        btn.className = `tile-num-key${rem < 0 ? ' over-placed' : rem === 0 ? ' zero-rem' : ''}`;
+        btn.innerHTML = `<span class="tnk-d">${formatSymbol(d)}</span><span class="${remCls}">${rem}</span>`;
+      }
       btn.addEventListener('click', () => this.handleDigitAction(d, 'value'));
       pad.appendChild(btn);
     }
@@ -5444,25 +5488,31 @@ export class OmniSudokuApp {
       if (v >= 1 && v <= maxD) placed[v]++;
     }
 
+    const hideRem = !isHlPad && this.store.preferences.errorCheckMode === 'strict';
     for (let d = 1; d <= maxD; d++) {
       const rem = totalExpectedPerSymbol - placed[d];
       const remCls = rem < 0 ? 'nk-rem rem-over' : rem === 0 ? 'nk-rem rem-zero' : 'nk-rem';
       const isHlOn = this.highlightedDigits.has(d);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `num-key${
-        isHlPad && isHlOn
-          ? ' is-hl-on'
-          : !isHlPad && rem < 0
-            ? ' over-placed'
-            : !isHlPad && rem === 0
-              ? ' zero-rem'
-              : ''
-      }`;
-      btn.innerHTML = `
-        <span class="nk-digit">${formatSymbol(d)}</span>
-        <span class="${remCls}">${isHlPad ? (isHlOn ? '已亮' : '高亮') : rem}</span>
-      `;
+      if (hideRem) {
+        btn.className = 'num-key is-strict-key';
+        btn.innerHTML = `<span class="nk-digit">${formatSymbol(d)}</span>`;
+      } else {
+        btn.className = `num-key${
+          isHlPad && isHlOn
+            ? ' is-hl-on'
+            : !isHlPad && rem < 0
+              ? ' over-placed'
+              : !isHlPad && rem === 0
+                ? ' zero-rem'
+                : ''
+        }`;
+        btn.innerHTML = `
+          <span class="nk-digit">${formatSymbol(d)}</span>
+          <span class="${remCls}">${isHlPad ? (isHlOn ? '已亮' : '高亮') : rem}</span>
+        `;
+      }
       btn.addEventListener('click', () => {
         if (isHlPad) {
           if (this.highlightedDigits.has(d)) this.highlightedDigits.delete(d);
@@ -6093,13 +6143,14 @@ export class OmniSudokuApp {
         </div>
 
         <div class="setting-group">
-          <div class="setting-label">实时查错档位（本局最高档位将诚实记录至榜单）</div>
+          <div class="setting-label">提醒与查错模式（本局最高档位将诚实记录至榜单）</div>
           <div class="qp-seg cols-4" id="st-err-seg">
-            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'strict' ? ' active' : ''}" data-mode="strict">完全关闭</button>
-            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'off' ? ' active' : ''}" data-mode="off">无查错</button>
-            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'conflict' ? ' active' : ''}" data-mode="conflict">规则冲突</button>
-            <button type="button" class="qp-seg-btn${p.errorCheckMode === 'solution' ? ' active' : ''}" data-mode="solution">终盘标错</button>
+            ${ERROR_CHECK_TIERS.map(
+              (t) =>
+                `<button type="button" class="qp-seg-btn${p.errorCheckMode === t.id ? ' active' : ''}" data-mode="${t.id}">${t.label}</button>`
+            ).join('')}
           </div>
+          <div class="setting-subhint">${(ERROR_CHECK_TIER_MAP[p.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).desc}</div>
         </div>
 
         <div class="setting-switches">
@@ -6165,12 +6216,16 @@ export class OmniSudokuApp {
         btn.addEventListener('click', () => {
           const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
           this.store.preferences.errorCheckMode = nextMode;
-          this.syncSessionPeakErrorCheck(nextMode);
+          if (!this.inHomeScreen) {
+            this.syncSessionPeakErrorCheck(nextMode);
+          }
           saveStore(this.store);
           soundEngine.tap();
           this.renderBoard();
           this.renderWorkbench();
+          this.renderMobileDock();
           this.renderStatusOverlay();
+          if (this.inHomeScreen) this.renderHomeScreen();
           renderSettings();
         });
       });
