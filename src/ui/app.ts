@@ -81,7 +81,7 @@ import { renderVariantRuleSheet } from './ruleSheet.ts';
 const MAX_MARGIN_NOTE_LEN = 18;
 const ZOOM_MIN = 0.45;
 const ZOOM_MAX = 2.6;
-const MOBILE_DOCK_TOOLS_KEY = 'omni_sudoku_mobile_dock_tools_v1';
+const MOBILE_DOCK_TOOLS_KEY = 'omni_sudoku_mobile_dock_tools_v2';
 
 type LandscapeTabId = 'keypad' | 'marks' | 'highlight' | 'drawing' | 'calc45';
 type MobileExtraToolId = 'marks' | 'draw' | 'calc' | 'highlight';
@@ -394,7 +394,9 @@ export class OmniSudokuApp {
   private landscapeRailEl!: HTMLElement;
   private numpadMobileEl!: HTMLElement;
   private modeSwitchMobileEl!: HTMLElement;
-  private toolRowMobileEl!: HTMLElement;
+  private mobileUndoBtnEl!: HTMLButtonElement;
+  private mobileRedoBtnEl!: HTMLButtonElement;
+  private mobileToolboxBtnEl!: HTMLButtonElement;
   private pauseBtnDesktopEl!: HTMLButtonElement;
   private pauseBtnMobileEl!: HTMLButtonElement;
 
@@ -425,11 +427,11 @@ export class OmniSudokuApp {
 
   private loadPinnedMobileTools(): MobileExtraToolId[] {
     try {
-      if (typeof localStorage === 'undefined') return [];
+      if (typeof localStorage === 'undefined') return ['highlight'];
       const raw = localStorage.getItem(MOBILE_DOCK_TOOLS_KEY);
-      if (!raw) return [];
+      if (!raw) return ['highlight'];
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
+      if (!Array.isArray(parsed)) return ['highlight'];
       const valid = new Set<string>(MOBILE_EXTRA_TOOLS.map((t) => t.id));
       const picked = new Set<MobileExtraToolId>();
       for (const item of parsed) {
@@ -439,7 +441,7 @@ export class OmniSudokuApp {
       }
       return MOBILE_EXTRA_TOOLS.map((t) => t.id).filter((id) => picked.has(id));
     } catch {
-      return [];
+      return ['highlight'];
     }
   }
 
@@ -605,6 +607,7 @@ export class OmniSudokuApp {
             <button type="button" class="omni-icon-btn sm" id="mobile-pause-btn" aria-label="暂停或继续">${iconSvg('pause')}</button>
           </div>
           <div class="mobile-top-actions">
+            <button type="button" class="omni-icon-btn sm" id="mobile-toolbox-btn" aria-label="工具箱">${iconSvg('toolbox')}</button>
             <button type="button" class="omni-icon-btn sm" id="mobile-rule-btn" aria-label="玩法规则">${iconSvg('help')}</button>
             <button type="button" class="omni-icon-btn sm" id="mobile-assist-btn" aria-label="辅助功能">${iconSvg('assist')}</button>
             <button type="button" class="omni-icon-btn sm" id="mobile-rank-btn" aria-label="极速记录榜">${iconSvg('trophy')}</button>
@@ -635,12 +638,15 @@ export class OmniSudokuApp {
           <nav class="landscape-rail" id="landscape-rail" aria-label="横屏工具栏"></nav>
         </div>
 
-        <!-- Mobile Portrait Bottom Dock -->
+        <!-- Mobile Portrait Bottom Dock (Compact 3-Row: Mode+Undo/Redo Header + 2-Row Keypad/Tool) -->
         <section class="mobile-dock">
-          <div class="mobile-mode-row">
+          <div class="mobile-dock-top-row">
             <div class="entry-mode-tabs compact" id="mobile-entry-modes"></div>
+            <div class="mobile-undo-redo">
+              <button type="button" class="mobile-ur-btn" id="mob-undo" aria-label="撤销">${iconSvg('undo')}</button>
+              <button type="button" class="mobile-ur-btn" id="mob-redo" aria-label="重做">${iconSvg('redo')}</button>
+            </div>
           </div>
-          <div class="mobile-tool-row" id="mobile-tool-row"></div>
           <div class="mobile-numpad" id="mobile-numpad"></div>
         </section>
       </div>
@@ -669,7 +675,9 @@ export class OmniSudokuApp {
     this.landscapeRailEl = this.q('#landscape-rail');
     this.numpadMobileEl = this.q('#mobile-numpad');
     this.modeSwitchMobileEl = this.q('#mobile-entry-modes');
-    this.toolRowMobileEl = this.q('#mobile-tool-row');
+    this.mobileUndoBtnEl = this.q('#mob-undo') as HTMLButtonElement;
+    this.mobileRedoBtnEl = this.q('#mob-redo') as HTMLButtonElement;
+    this.mobileToolboxBtnEl = this.q('#mobile-toolbox-btn') as HTMLButtonElement;
     this.pauseBtnDesktopEl = this.q('#desktop-pause-btn') as HTMLButtonElement;
     this.pauseBtnMobileEl = this.q('#mobile-pause-btn') as HTMLButtonElement;
 
@@ -716,6 +724,9 @@ export class OmniSudokuApp {
     this.q('#desktop-settings-btn').addEventListener('click', () => this.openSettingsModal());
 
     this.mobileVariantBtnEl.addEventListener('click', () => this.openVariantDrawerModal());
+    this.mobileToolboxBtnEl.addEventListener('click', () => this.openMobileToolboxModal());
+    this.mobileUndoBtnEl.addEventListener('click', () => this.undo());
+    this.mobileRedoBtnEl.addEventListener('click', () => this.redo());
     this.q('#mobile-rule-btn').addEventListener('click', () => this.openRuleModal());
     this.q('#mobile-assist-btn').addEventListener('click', () => this.openAssistModal());
     this.q('#mobile-rank-btn').addEventListener('click', () => this.openLeaderboardModal());
@@ -1196,7 +1207,7 @@ export class OmniSudokuApp {
         !tgt.closest('.num-key') &&
         !tgt.closest('#wb-top-erase') &&
         !tgt.closest('#lp-erase') &&
-        !tgt.closest('.mobile-tool-btn')
+        !tgt.closest('.mobile-ur-btn')
       ) {
         this.boardRenderer.commitActiveJointEditor();
       }
@@ -1210,7 +1221,7 @@ export class OmniSudokuApp {
         !tgt.closest('.num-key') &&
         !tgt.closest('#wb-top-erase') &&
         !tgt.closest('#lp-erase') &&
-        !tgt.closest('.mobile-tool-btn')
+        !tgt.closest('.mobile-ur-btn')
       ) {
         this.activeMarginNote = null;
         this.activeEdgeScratchKey = null;
@@ -4716,59 +4727,12 @@ export class OmniSudokuApp {
 
     const canUndo = this.session.undoStack.length > 0;
     const canRedo = this.session.redoStack.length > 0;
-    const hintPending = this.activeHint !== null;
-    const hlCount = this.highlightedDigits.size;
-    const hlActive = this.mobileHighlightMode || this.activeMobileExtraTool === 'highlight';
-
-    this.toolRowMobileEl.innerHTML = '';
-    const mobileTools: Array<{
-      label: string;
-      icon: string;
-      disabled?: boolean;
-      highlight?: boolean;
-      onClick: () => void;
-    }> = [
-      { label: '撤销', icon: iconSvg('undo'), disabled: !canUndo, onClick: () => this.undo() },
-      { label: '重做', icon: iconSvg('redo'), disabled: !canRedo, onClick: () => this.redo() },
-      { label: '擦除', icon: iconSvg('erase'), onClick: () => this.eraseSelected() },
-      {
-        label: hlCount > 0 ? `高亮(${hlCount})` : '高亮',
-        icon: iconSvg('highlight'),
-        highlight: hlActive || hlCount > 0,
-        onClick: () => {
-          if (this.pinnedMobileTools.includes('highlight')) {
-            if (this.activeMobileExtraTool === 'highlight') {
-              this.activeMobileExtraTool = null;
-              this.mobileHighlightMode = false;
-            } else {
-              this.activateMobileExtraTool('highlight');
-              return;
-            }
-          } else {
-            this.activeMobileExtraTool = null;
-            this.mobileHighlightMode = !this.mobileHighlightMode;
-          }
-          soundEngine.tap();
-          this.renderMobileDock();
-          this.renderStatusOverlay();
-        },
-      },
-      {
-        label: hintPending ? '填提示' : '工具箱',
-        icon: hintPending ? iconSvg('check') : iconSvg('toolbox'),
-        highlight: hintPending || this.activeMobileExtraTool !== null,
-        onClick: () => (hintPending ? this.handleHintAction() : this.openMobileToolboxModal()),
-      },
-    ];
-    for (const t of mobileTools) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `mobile-tool-btn${t.highlight ? ' active' : ''}`;
-      if (t.disabled) btn.disabled = true;
-      btn.innerHTML = `<span class="mtb-ico">${t.icon}</span><small>${t.label}</small>`;
-      btn.addEventListener('click', t.onClick);
-      this.toolRowMobileEl.appendChild(btn);
-    }
+    this.mobileUndoBtnEl.disabled = !canUndo;
+    this.mobileRedoBtnEl.disabled = !canRedo;
+    this.mobileToolboxBtnEl.classList.toggle(
+      'active',
+      this.activeMobileExtraTool !== null && this.activeMobileExtraTool !== 'highlight'
+    );
 
     const maxD = getPuzzleMaxDigit(this.session.puzzle);
     this.numpadMobileEl.innerHTML = '';
@@ -4850,30 +4814,28 @@ export class OmniSudokuApp {
       this.numpadMobileEl.appendChild(btn);
     }
 
-    // 5 + 4 Two-Row Numeric Keypad (Row 1: 1-5, Row 2: 6-9 + ⌫ 擦除 / 清亮) for all 9-symbol variants!
-    if (maxD === 9) {
-      const eraseKey = document.createElement('button');
-      eraseKey.type = 'button';
-      eraseKey.className = 'num-key erase-key';
-      eraseKey.setAttribute('aria-label', isHlPad ? '清除高亮' : '擦除');
-      eraseKey.innerHTML = `
-        <span class="nk-erase-ico">${iconSvg(isHlPad ? 'close' : 'erase')}</span>
-        <span class="nk-rem">${isHlPad ? '清亮' : '擦除'}</span>
-      `;
-      eraseKey.addEventListener('click', () => {
-        if (isHlPad) {
-          this.highlightedDigits.clear();
-          soundEngine.erase();
-          this.renderBoard();
-          this.renderWorkbench();
-          this.renderMobileDock();
-          this.renderStatusOverlay();
-          return;
-        }
-        this.eraseSelected();
-      });
-      this.numpadMobileEl.appendChild(eraseKey);
-    }
+    // Single Erase / Clear-Highlight key built cleanly into EVERY keypad size (4x4, 6x6, 9x9, 12x12)!
+    const eraseKey = document.createElement('button');
+    eraseKey.type = 'button';
+    eraseKey.className = `num-key erase-key${maxD === 12 ? ' span-2' : ''}`;
+    eraseKey.setAttribute('aria-label', isHlPad ? '清除高亮' : '擦除');
+    eraseKey.innerHTML = `
+      <span class="nk-erase-ico">${iconSvg(isHlPad ? 'close' : 'erase')}</span>
+      <span class="nk-rem">${isHlPad ? '清亮' : '擦除'}</span>
+    `;
+    eraseKey.addEventListener('click', () => {
+      if (isHlPad) {
+        this.highlightedDigits.clear();
+        soundEngine.erase();
+        this.renderBoard();
+        this.renderWorkbench();
+        this.renderMobileDock();
+        this.renderStatusOverlay();
+        return;
+      }
+      this.eraseSelected();
+    });
+    this.numpadMobileEl.appendChild(eraseKey);
   }
 
   private renderMobileInlineMarks(host: HTMLElement): void {

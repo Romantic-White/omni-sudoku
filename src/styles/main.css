@@ -5745,9 +5745,9 @@ html.large-font .nk-digit { font-size: 27px; }
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 5px;
-    min-height: calc(46px + env(safe-area-inset-top, 0px));
-    padding: max(4px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 4px max(8px, env(safe-area-inset-left, 0px));
+    gap: 4px;
+    min-height: calc(44px + env(safe-area-inset-top, 0px));
+    padding: max(4px, env(safe-area-inset-top, 0px)) max(6px, env(safe-area-inset-right, 0px)) 4px max(6px, env(safe-area-inset-left, 0px));
     background: var(--bg-panel);
     border-bottom: 1px solid var(--border-soft);
     flex-shrink: 0;
@@ -5756,24 +5756,36 @@ html.large-font .nk-digit { font-size: 27px; }
   .mobile-variant-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    height: 36px;
-    padding: 0 8px;
-    border-radius: 9px;
+    gap: 3px;
+    height: 32px;
+    padding: 0 6px;
+    border-radius: 8px;
     background: var(--bg-elevated);
     border: 1px solid var(--border-soft);
-    max-width: 138px;
+    max-width: 124px;
     min-width: 0;
+    flex-shrink: 1;
   }
 
-  .mvt-name { font-size: 12.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mvt-diff { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
-  .mvt-caret { font-size: 10px; color: var(--ink-muted); flex-shrink: 0; }
+  .mvt-name { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mvt-diff { font-size: 9.5px; font-weight: 700; padding: 1px 4px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
+  .mvt-caret { font-size: 9.5px; color: var(--ink-muted); flex-shrink: 0; }
 
-  .mobile-timer-wrap { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
-  .mobile-timer-wrap .timer-display { font-size: 12px; }
-  .mobile-top-actions { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
-  .mobile-topbar .omni-icon-btn.sm { width: 30px; height: 32px; border-radius: 8px; font-size: 13px; }
+  .mobile-timer-wrap { display: inline-flex; align-items: center; gap: 2.5px; flex-shrink: 0; }
+  .mobile-timer-wrap .timer-display { font-size: 11.5px; }
+  .mobile-top-actions { display: flex; align-items: center; gap: 2.5px; flex-shrink: 0; }
+  .mobile-topbar .omni-icon-btn.sm { width: 28px; height: 32px; border-radius: 8px; font-size: 13px; }
+  .mobile-topbar .omni-icon-btn.sm.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  @media (max-width: 375px) {
+    .mobile-topbar { gap: 3px; padding-left: max(5px, env(safe-area-inset-left, 0px)); padding-right: max(5px, env(safe-area-inset-right, 0px)); }
+    .mobile-variant-trigger { max-width: 108px; padding: 0 5px; }
+    .mobile-top-actions { gap: 2px; }
+    .mobile-topbar .omni-icon-btn.sm { width: 26px; height: 30px; font-size: 12px; }
+  }
 
   .workspace-layout {
     display: flex;
@@ -5815,7 +5827,7 @@ html.large-font .nk-digit { font-size: 27px; }
     --margin-w: 22px;
     --margin-h: 19px;
     --sky-size: 13px;
-    --board-dim: min(calc(100vw - 82px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 342px, calc(100dvh - 322px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    --board-dim: min(calc(100vw - 82px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 352px, calc(100dvh - 278px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
     gap: 5px;
     padding: 4px;
   }
@@ -5823,13 +5835,13 @@ html.large-font .nk-digit { font-size: 27px; }
   .board-with-rulers.hide-rulers {
     --margin-w: 23px;
     --margin-h: 19px;
-    --board-dim: min(calc(100vw - 68px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 356px, calc(100dvh - 308px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    --board-dim: min(calc(100vw - 68px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 366px, calc(100dvh - 264px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   }
 
   .board-with-rulers.is-composite-grid {
     --margin-w: 17px;
     --margin-h: 15px;
-    --board-dim: min(calc(100vw - 54px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 344px, calc(100dvh - 304px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    --board-dim: min(calc(100vw - 54px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 354px, calc(100dvh - 260px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
     gap: 3px;
   }
 
@@ -5838,11 +5850,11 @@ html.large-font .nk-digit { font-size: 27px; }
   }
 
   .board-with-rulers.hide-margins {
-    --board-dim: min(calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 392px, calc(100dvh - 280px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    --board-dim: min(calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 400px, calc(100dvh - 236px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   }
 
   .board-with-rulers.hide-rulers.hide-margins {
-    --board-dim: min(calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 408px, calc(100dvh - 266px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    --board-dim: min(calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 414px, calc(100dvh - 222px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   }
 
   .sky-clue { font-size: 9.5px; width: 13px; height: 13px; }
@@ -5882,12 +5894,12 @@ html.large-font .nk-digit { font-size: 27px; }
   .chud-mini-compass.chud-mobile-only { display: block !important; }
   .board-viewport.has-canvas-hud { padding-bottom: 56px; }
   .board-viewport.has-canvas-hud .board-with-rulers.is-composite-grid {
-    --board-dim: min(calc(100vw - 54px), 332px, calc(100dvh - 348px));
+    --board-dim: min(calc(100vw - 54px), 344px, calc(100dvh - 304px));
   }
   .board-viewport.has-canvas-hud .board-with-rulers.is-mega12-grid {
     --margin-w: 20px;
     --margin-h: 18px;
-    --board-dim: min(calc(100vw - 58px), 336px, calc(100dvh - 348px));
+    --board-dim: min(calc(100vw - 58px), 348px, calc(100dvh - 304px));
   }
   .canvas-hud-bar {
     max-width: calc(100% - 10px);
@@ -5990,7 +6002,12 @@ html.large-font .nk-digit { font-size: 27px; }
     flex-shrink: 0;
   }
 
-  .mobile-mode-row { display: flex; align-items: center; gap: 4px; }
+  .mobile-dock-top-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   .entry-mode-tabs.compact { flex: 1; padding: 2px; grid-template-columns: repeat(4, 1fr); min-width: 0; }
   .entry-mode-tabs.compact .mode-tab { min-height: 36px; padding: 0 4px; font-size: 12px; white-space: nowrap; }
   .entry-mode-tabs.compact.is-scrollable {
@@ -5999,13 +6016,39 @@ html.large-font .nk-digit { font-size: 27px; }
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    gap: 3px;
+    gap: 2px;
   }
   .entry-mode-tabs.compact.is-scrollable::-webkit-scrollbar { display: none; }
   .entry-mode-tabs.compact.is-scrollable .mode-tab {
     flex: 1 0 auto;
-    min-width: 52px;
-    padding: 0 9px;
+    min-width: 48px;
+    padding: 0 7px;
+  }
+
+  .mobile-undo-redo {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .mobile-ur-btn {
+    width: 34px;
+    height: 36px;
+    border-radius: 9px;
+    display: inline-grid;
+    place-items: center;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-soft);
+    color: var(--ink-primary);
+    font-size: 15px;
+    transition: all 0.12s ease;
+  }
+
+  .mobile-ur-btn:active:not(:disabled) {
+    transform: scale(0.95);
+    border-color: var(--accent);
+    color: var(--accent);
   }
 
   /* Non-blocking Inline Tool Panels inside the 2-row keypad slot (0px board jump!) */
@@ -6218,13 +6261,14 @@ html.large-font .nk-digit { font-size: 27px; }
   .mobile-tool-btn.active .mtb-ico,
   .mobile-tool-btn.active small { color: var(--accent); }
 
-  /* 5 + 4 Two-Row Numeric Keypad (>= 44px touch targets!) */
+  /* 5 + 4 Two-Row Numeric Keypad (>= 44px touch targets, single Erase key on all grid sizes!) */
   .mobile-numpad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-  .mobile-numpad[data-size='4'] { grid-template-columns: repeat(4, 1fr); gap: 7px; }
-  .mobile-numpad[data-size='6'] { grid-template-columns: repeat(6, 1fr); gap: 6px; }
-  .mobile-numpad[data-size='12'] { grid-template-columns: repeat(6, 1fr); gap: 5px; }
+  .mobile-numpad[data-size='4'] { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .mobile-numpad[data-size='6'] { grid-template-columns: repeat(7, 1fr); gap: 5px; }
+  .mobile-numpad[data-size='12'] { grid-template-columns: repeat(7, 1fr); gap: 5px; }
   .mobile-numpad[data-size='12'] .num-key { min-height: 44px; padding: 3px 1px; }
   .mobile-numpad[data-size='12'] .nk-digit { font-size: 16px; }
+  .mobile-numpad .num-key.span-2 { grid-column: span 2; }
   .mobile-numpad .num-key { padding: 4px 2px; border-radius: 10px; min-height: 45px; gap: 1px; }
   .mobile-numpad .nk-digit { font-size: 19px; font-weight: 700; }
   .mobile-numpad .nk-rem { font-size: 11px; color: var(--rem-ink); font-variant-numeric: tabular-nums; }
@@ -6923,8 +6967,7 @@ html.large-font .nk-digit { font-size: 27px; }
     gap: 7px;
   }
 
-  .mobile-mode-row,
-  .mobile-tool-row,
+  .mobile-dock-top-row,
   .mobile-numpad {
     width: 100%;
     max-width: 660px;
@@ -6932,17 +6975,14 @@ html.large-font .nk-digit { font-size: 27px; }
   }
 
   .entry-mode-tabs.compact .mode-tab {
-    height: 34px;
+    height: 36px;
     font-size: 13px;
   }
 
-  .mobile-tool-btn {
-    height: 36px;
-    font-size: 14px;
-  }
-
-  .mobile-tool-btn small {
-    font-size: 12px;
+  .mobile-ur-btn {
+    width: 38px;
+    height: 38px;
+    font-size: 16px;
   }
 
   .mobile-numpad {
