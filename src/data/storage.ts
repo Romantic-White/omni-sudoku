@@ -676,7 +676,12 @@ export function loadStore(): PersistedStore {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createEmptyStore();
     const parsed = JSON.parse(raw);
-    return sanitizeStore(parsed) ?? createEmptyStore();
+    const loaded = sanitizeStore(parsed) ?? createEmptyStore();
+    if (loaded.preferences.toolPreset === 'recommended') {
+      loaded.preferences.toolPreset = 'expanded';
+      for (const id of ALL_TOOL_PANEL_IDS) loaded.preferences.toolPanels[id] = true;
+    }
+    return loaded;
   } catch {
     return createEmptyStore();
   }
