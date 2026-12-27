@@ -569,7 +569,7 @@ export class OmniSudokuApp {
       night: '深色夜览',
     };
 
-    // Level-1 Minimalist Landing Page (Title + 3 Buttons ONLY + Bottom-Right Author Signature)
+    // Level-1 Minimalist Landing Page (Title + 3 Buttons: Levels / Settings / Theme + Bottom-Right Author Signature)
     if (this.homeSubView === 'landing') {
       this.homeScreenEl.classList.add('is-landing');
       this.homeScreenEl.classList.remove('is-levels');
@@ -751,27 +751,12 @@ export class OmniSudokuApp {
 
         <footer class="home-footer">
           <div class="home-footer-controls">
-            <div class="home-theme-switch" role="group" aria-label="切换主题">
-              <button type="button" class="home-theme-pill${curTheme === 'paper' ? ' active' : ''}" data-theme-pick="paper">
-                <span class="htp-dot dot-paper"></span><span>温润宣纸</span>
-              </button>
-              <button type="button" class="home-theme-pill${curTheme === 'bamboo' ? ' active' : ''}" data-theme-pick="bamboo">
-                <span class="htp-dot dot-bamboo"></span><span>静谧青竹</span>
-              </button>
-              <button type="button" class="home-theme-pill${curTheme === 'night' ? ' active' : ''}" data-theme-pick="night">
-                <span class="htp-dot dot-night"></span><span>深色夜览</span>
-              </button>
-            </div>
-
             <div class="home-util-btns">
               <button type="button" class="home-ctrl-btn home-settings-btn" id="home-settings-btn">
                 ${iconSvg('settings')}<span>设置</span>
               </button>
               <button type="button" class="home-ctrl-btn subtle" id="home-rank-btn">
                 ${iconSvg('trophy')}<span>极速榜</span>
-              </button>
-              <button type="button" class="home-ctrl-btn subtle" id="home-save-btn">
-                <span>存档</span>
               </button>
               <button type="button" class="home-ctrl-btn subtle${fsActive ? ' active' : ''}" id="home-fs-btn" aria-label="${fsActive ? '退出全屏' : '进入全屏'}">
                 ${iconSvg(fsActive ? 'exitFullscreen' : 'fullscreen')}<span>${fsActive ? '退出' : '全屏'}</span>
@@ -922,19 +907,8 @@ export class OmniSudokuApp {
       this.openSettingsModal();
     });
 
-    this.homeScreenEl.querySelectorAll<HTMLButtonElement>('[data-theme-pick]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const t = btn.dataset.themePick as ThemeId;
-        if (t) this.setTheme(t, true);
-      });
-    });
-
     this.homeScreenEl.querySelector('#home-rank-btn')?.addEventListener('click', () => {
       this.openLeaderboardModal();
-    });
-
-    this.homeScreenEl.querySelector('#home-save-btn')?.addEventListener('click', () => {
-      this.openSaveTransferModal();
     });
 
     this.homeScreenEl.querySelector('#home-fs-btn')?.addEventListener('click', () => {
@@ -1176,9 +1150,7 @@ export class OmniSudokuApp {
               <button type="button" class="omni-pill-btn" id="desktop-assist-btn" aria-haspopup="true" aria-expanded="false">辅助 ▾</button>
               <div class="assist-dropdown-panel" id="assist-dropdown-panel" role="menu"></div>
             </div>
-            <button type="button" class="omni-pill-btn" id="desktop-theme-btn">主题</button>
             <button type="button" class="omni-pill-btn" id="desktop-rank-btn">极速榜</button>
-            <button type="button" class="omni-pill-btn" id="desktop-save-btn">存档</button>
             <button type="button" class="omni-pill-btn" id="desktop-settings-btn">设置</button>
             <button type="button" class="omni-pill-btn" id="desktop-fs-btn" aria-label="进入全屏">${iconSvg('fullscreen')}<span>全屏</span></button>
           </div>
@@ -1313,9 +1285,7 @@ export class OmniSudokuApp {
     });
     this.q('#desktop-restart-btn').addEventListener('click', () => void this.promptRestartCurrent());
     this.q('#stage-rule-btn').addEventListener('click', () => this.openRuleModal());
-    this.q('#desktop-theme-btn').addEventListener('click', () => this.cycleTheme());
     this.q('#desktop-rank-btn').addEventListener('click', () => this.openLeaderboardModal());
-    this.q('#desktop-save-btn').addEventListener('click', () => this.openSaveTransferModal());
     this.q('#desktop-settings-btn').addEventListener('click', () => this.openSettingsModal());
 
     this.mobileVariantBtnEl.addEventListener('click', () => this.openVariantDrawerModal());
@@ -3751,12 +3721,6 @@ export class OmniSudokuApp {
       };
       this.modals.toast(`已切换至「${names[theme]}」护眼主题`, 'info', 1600);
     }
-  }
-
-  private cycleTheme(): void {
-    const order: ThemeId[] = ['paper', 'bamboo', 'night'];
-    const idx = order.indexOf(this.store.preferences.theme);
-    this.setTheme(order[(idx + 1) % order.length], false);
   }
 
   // ==================== KEYBOARD HANDLING ====================
@@ -6289,14 +6253,8 @@ export class OmniSudokuApp {
         </div>
 
         <div class="setting-group">
-          <div class="setting-label">提醒与查错模式（本局最高档位将诚实记录至榜单）</div>
-          <div class="qp-seg cols-4" id="st-err-seg">
-            ${ERROR_CHECK_TIERS.map(
-              (t) =>
-                `<button type="button" class="qp-seg-btn${p.errorCheckMode === t.id ? ' active' : ''}" data-mode="${t.id}">${t.label}</button>`
-            ).join('')}
-          </div>
-          <div class="setting-subhint">${(ERROR_CHECK_TIER_MAP[p.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).desc}</div>
+          <div class="setting-label">进度存档与跨端迁移</div>
+          <button type="button" class="omni-btn ghost sm full-w-btn" id="st-open-transfer">⇄ 跨端存档导入 / 导出（OMNI2: / OMNI1: / JSON）</button>
         </div>
 
         <div class="setting-switches">
@@ -6330,10 +6288,6 @@ export class OmniSudokuApp {
           </label>
         </div>
 
-        <div class="setting-group">
-          <button type="button" class="omni-btn ghost sm full-w-btn" id="st-open-transfer">⇄ 跨端存档导入 / 导出（OMNI2: / OMNI1: / JSON）</button>
-        </div>
-
         <div class="setting-footer-note">
           万象数独 · Omni Sudoku ${APP_VERSION} · ${APP_AUTHOR}
         </div>
@@ -6354,14 +6308,6 @@ export class OmniSudokuApp {
           saveStore(this.store);
           soundEngine.tap();
           this.renderStatusOverlay();
-          renderSettings();
-        });
-      });
-
-      body.querySelectorAll('#st-err-seg .qp-seg-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const nextMode = (btn as HTMLElement).dataset.mode as ErrorCheckMode;
-          this.applyErrorCheckModeFromGame(nextMode);
           renderSettings();
         });
       });
