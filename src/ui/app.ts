@@ -5742,25 +5742,26 @@ export class OmniSudokuApp {
 
   private openSaveTransferModal(): void {
     this.persist();
-    const saveCode = exportSaveCode(this.store);
+    let saveCode = '';
     const body = document.createElement('div');
     body.className = 'transfer-modal-body';
 
     body.innerHTML = `
       <div class="transfer-section">
-        <div class="ts-title">导出全量存档（${VARIANTS.length} 变体残局 + 画链/墙/边角标/涂色 + 四边手记 + Top 50 + 设置）</div>
-        <textarea class="omni-textarea" id="tr-export-code" readonly rows="3">${saveCode}</textarea>
+        <div class="ts-title">导出精简存档（活跃残局 + 画链/墙/边角标/涂色 + 四边手记 + Top 50 + 设置）</div>
+        <div class="ts-meta" id="tr-export-meta" style="font-size:12px;color:var(--text-muted);margin:-2px 0 6px;">正在压缩生成 OMNI2: 精简存档码…</div>
+        <textarea class="omni-textarea" id="tr-export-code" readonly rows="3" placeholder="正在生成存档码…"></textarea>
         <div class="ts-actions">
-          <button type="button" class="omni-btn primary sm" id="tr-copy-btn">复制 OMNI1: 存档码</button>
-          <button type="button" class="omni-btn ghost sm" id="tr-dl-json-btn">下载 .json 备份文件</button>
+          <button type="button" class="omni-btn primary sm" id="tr-copy-btn">复制 OMNI2: 存档码</button>
+          <button type="button" class="omni-btn ghost sm" id="tr-dl-json-btn">下载 .json 完整备份</button>
         </div>
       </div>
 
       <div class="transfer-divider"></div>
 
       <div class="transfer-section">
-        <div class="ts-title">导入跨端存档（支持粘贴 OMNI1: 存档码或选择 .json 文件）</div>
-        <textarea class="omni-textarea" id="tr-import-input" rows="3" placeholder="在此粘贴 OMNI1:... 单行存档码"></textarea>
+        <div class="ts-title">导入跨端存档（支持 OMNI2: / 兼容旧版 OMNI1: 存档码或 .json 备份文件）</div>
+        <textarea class="omni-textarea" id="tr-import-input" rows="3" placeholder="在此粘贴 OMNI2:... 或旧版 OMNI1:... 单行存档码"></textarea>
         <div class="ts-actions">
           <button type="button" class="omni-btn primary sm" id="tr-verify-code-btn">核验存档码</button>
           <label class="omni-btn ghost sm file-upload-label">
@@ -5774,12 +5775,24 @@ export class OmniSudokuApp {
 
     const close = this.modals.openCustom({
       title: '跨浏览器 / 手机端存档管理',
-      subtitle: '含 FNV-1a 防篡改校验与跨游戏识别，核验确认后覆盖本地',
+      subtitle: 'OMNI2 压缩存档码（兼容 OMNI1）· 含 FNV-1a 防篡改校验与跨游戏识别',
       wide: true,
       body,
     });
 
+    const exportTextarea = body.querySelector('#tr-export-code') as HTMLTextAreaElement;
+    const exportMeta = body.querySelector('#tr-export-meta') as HTMLElement;
+    const copyBtn = body.querySelector('#tr-copy-btn') as HTMLButtonElement;
     const previewBox = body.querySelector('#tr-preview-box') as HTMLElement;
+
+    const exportReadyPromise = exportSaveCode(this.store).then((code) => {
+      saveCode = code;
+      exportTextarea.value = code;
+      const prefix = code.startsWith('OMNI2:') ? 'OMNI2:' : 'OMNI1:';
+      copyBtn.textContent = `复制 ${prefix} 存档码`;
+      exportMeta.textContent = `已生成精简存档码（共 ${code.length} 字符 · ${prefix === 'OMNI2:' ? 'deflate-raw 压缩' : '兼容模式'}）`;
+      return code;
+    });
 
     const showParseResult = (res: ParseSaveResult): void => {
       if (!res.ok) {
@@ -5824,15 +5837,16 @@ export class OmniSudokuApp {
       });
     };
 
-    body.querySelector('#tr-copy-btn')?.addEventListener('click', async () => {
+    copyBtn?.addEventListener('click', async () => {
+      const code = saveCode || (await exportReadyPromise);
+      const prefix = code.startsWith('OMNI2:') ? 'OMNI2:' : 'OMNI1:';
       try {
-        await navigator.clipboard.writeText(saveCode);
-        this.modals.toast('已复制 OMNI1: 存档码到剪贴板', 'success', 2000);
+        await navigator.clipboard.writeText(code);
+        this.modals.toast(`已复制 ${prefix} 精简存档码（共 ${code.length} 字符）`, 'success', 2200);
       } catch {
-        const ta = body.querySelector('#tr-export-code') as HTMLTextAreaElement;
-        ta.select();
+        exportTextarea.select();
         document.execCommand('copy');
-        this.modals.toast('已选中并复制存档码', 'success', 2000);
+        this.modals.toast(`已选中并复制存档码（共 ${code.length} 字符）`, 'success', 2200);
       }
     });
 
@@ -5848,17 +5862,17 @@ export class OmniSudokuApp {
       this.modals.toast('已开始下载 .json 备份文件', 'success', 2000);
     });
 
-    body.querySelector('#tr-verify-code-btn')?.addEventListener('click', () => {
+    body.querySelector('#tr-verify-code-btn')?.addEventListener('click', async () => {
       const val = (body.querySelector('#tr-import-input') as HTMLTextAreaElement).value;
-      showParseResult(parseSaveCode(val));
+      showParseResult(await parseSaveCode(val));
     });
 
     body.querySelector('#tr-file-input')?.addEventListener('change', (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => {
-        showParseResult(parseSaveJson(String(reader.result ?? '')));
+      reader.onload = async () => {
+        showParseResult(await parseSaveJson(String(reader.result ?? '')));
       };
       reader.readAsText(file);
     });

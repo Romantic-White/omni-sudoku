@@ -266,6 +266,8 @@ export interface PuzzleData {
   constraints: PuzzleConstraints;
   /** Optional daily date key YYYY-MM-DD */
   dailyDate?: string;
+  /** Deterministic PRNG seed used to generate solution & constraints */
+  seed?: string | number;
   createdAt: number;
 }
 

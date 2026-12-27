@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIFFICULTIES, VARIANTS } from '../src/core/variants.ts';
-import { generatePuzzle } from '../src/core/generator.ts';
+import { generateDeterministicBase, generatePuzzle } from '../src/core/generator.ts';
 import {
   compileContext,
   computeFogRevealed,
@@ -26,7 +26,9 @@ import {
 } from '../src/data/storage.ts';
 import {
   exportSaveCode,
+  exportSaveCodeV1,
   exportSaveJson,
+  isUntouchedEmptySession,
   parseSaveCode,
   parseSaveJson,
 } from '../src/data/transfer.ts';
@@ -757,7 +759,33 @@ assert(evaluateMarginMath('13 + 11') === 24, 'Margin math 13 + 11 must equal 24'
 assert(evaluateMarginMath('17') === null, 'Plain number should not trigger eval badge');
 console.log('  [PASS] Killer combinations & Margin quick math auto-eval verified');
 
-console.log('\n=== 3. Save / Transfer (OMNI1: + JSON + 4-Side Notes + Legacy Migration) Check ===');
+console.log('\n=== 3. Save / Transfer (OMNI2: deflate-raw + OMNI1: Compat + JSON + 4-Side Notes) Check ===');
+// 3a. Verify 100% deterministic puzzle base reconstruction across diverse variants
+for (const detVariant of [
+  'classic',
+  'samurai',
+  'killer',
+  'fog',
+  'thermo',
+  'jigsaw',
+  'sohei',
+  'mega12',
+  'whisper',
+  'skyscraper',
+  'sandwich',
+  'xsum',
+  'fortress',
+] as const) {
+  const p = generatePuzzle(detVariant, 'intermediate', { seed: `det-seed-${detVariant}` });
+  assert(p.seed === `det-seed-${detVariant}`, `Puzzle seed must be stored for ${detVariant}`);
+  const base = generateDeterministicBase(detVariant, 'intermediate', p.seed!);
+  assert(
+    JSON.stringify(base.solution) === JSON.stringify(p.solution) &&
+      JSON.stringify(base.constraints) === JSON.stringify(p.constraints),
+    `Deterministic base reconstruction mismatch for ${detVariant}`
+  );
+}
+
 const store = createEmptyStore();
 assert(store.preferences.showRulers === false, 'Default showRulers must be false');
 assert(store.preferences.showMarginNotes === true, 'Default showMarginNotes must be true');
@@ -781,6 +809,9 @@ const pKiller = generatePuzzle('killer', 'expert', { seed: 'save-test-killer' })
 const sClassic = createFreshSession(pClassic);
 const firstEmpty = sClassic.values.indexOf(0);
 sClassic.values[firstEmpty] = pClassic.solution[firstEmpty];
+const secondEmpty = sClassic.values.indexOf(0);
+sClassic.centerNotes[secondEmpty] = (1 << 2) | (1 << 5);
+sClassic.cornerNotes[secondEmpty] = 1 << 9;
 applyMultiColorToCells(sClassic, [firstEmpty], 7, true);
 applyMultiColorToCells(sClassic, [firstEmpty], 2, true); // Multi-color stack: color 2 + color 7!
 assert(sClassic.colorMasks[firstEmpty] === ((1 << 1) | (1 << 6)), 'Multi-color bitmask stacking failed');
@@ -797,26 +828,64 @@ sClassic.bottomNotes[1] = '4+7';
 sClassic.leftNotes[5] = '9';
 sClassic.rightNotes[3] = '45-17-14';
 sClassic.rightNotes[7] = '258';
+sClassic.bookmark = {
+  savedAt: 1700000000000,
+  stepCount: 4,
+  snapshot: {
+    values: sClassic.values.slice(),
+    centerNotes: sClassic.centerNotes.slice(),
+    cornerNotes: sClassic.cornerNotes.slice(),
+    colors: sClassic.colors.slice(),
+    colorMasks: sClassic.colorMasks.slice(),
+    candidateColors: { ...sClassic.candidateColors },
+    links: sClassic.links.slice(),
+    edgeWalls: sClassic.edgeWalls.slice(),
+    jointNotes: { ...sClassic.jointNotes },
+    cellMarks: { ...sClassic.cellMarks },
+    killerEliminated: {},
+  },
+};
 store.preferences.toolPanels.cellColor = true;
 store.preferences.toolPanels.drawing = true;
 store.preferences.toolPanels.calc45 = true;
 store.preferences.toolPreset = 'recommended';
 store.sessions.classic = sClassic;
-store.sessions.killer = createFreshSession(pKiller);
+
+// Active killer session (with user progress)
+const sKiller = createFreshSession(pKiller);
+const killerEmpty = sKiller.values.indexOf(0);
+sKiller.values[killerEmpty] = pKiller.solution[killerEmpty];
+sKiller.centerNotes[sKiller.values.indexOf(0)] = (1 << 1) | (1 << 4);
+store.sessions.killer = sKiller;
+
+// Active mega12 session
 const pMega12 = generatePuzzle('mega12', 'beginner', { seed: 'save-test-mega12' });
 const pSamurai = generatePuzzle('samurai', 'beginner', { seed: 'save-test-samurai' });
 const sMega12 = createFreshSession(pMega12);
 sMega12.candidateColors['0:12'] = 4;
 store.sessions.mega12 = sMega12;
+
+// Active samurai session with edgeScratchNotes & jointNotes
 const sSamurai = createFreshSession(pSamurai);
 sSamurai.edgeScratchNotes['9,3'] = '14+9';
 sSamurai.edgeScratchNotes['-1,0'] = '27';
 sSamurai.jointNotes['12,12'] = { text: '9', color: 'green' };
 store.sessions.samurai = sSamurai;
+
+// Active whisper session with inline fallback test (strip seed on purpose to verify fallback!)
 const pWhisper = generatePuzzle('whisper', 'intermediate', { seed: 'save-test-whisper' });
+delete pWhisper.seed;
+const sWhisper = createFreshSession(pWhisper);
+const whisperEmpty = sWhisper.values.indexOf(0);
+sWhisper.values[whisperEmpty] = pWhisper.solution[whisperEmpty];
+store.sessions.whisper = sWhisper;
+
+// Untouched empty sohei session (MUST be dropped in OMNI2: to keep save codes ultra-compact!)
 const pSohei = generatePuzzle('sohei', 'beginner', { seed: 'save-test-sohei' });
-store.sessions.whisper = createFreshSession(pWhisper);
-store.sessions.sohei = createFreshSession(pSohei);
+const sSoheiUntouched = createFreshSession(pSohei);
+assert(isUntouchedEmptySession(sSoheiUntouched), 'Fresh session must be detected as untouched empty');
+store.sessions.sohei = sSoheiUntouched;
+
 addCompletionRecord(store, {
   id: 'rec-1',
   variant: 'classic',
@@ -844,69 +913,108 @@ store.dailyCompleted['2026-12-25'] = {
   completedAt: Date.now(),
 };
 
-const code = exportSaveCode(store);
-assert(code.startsWith('OMNI1:'), 'Save code must start with OMNI1:');
-const decoded = parseSaveCode(code);
-assert(decoded.ok, `Save code decode failed: ${decoded.ok ? '' : decoded.error}`);
-if (decoded.ok) {
-  assert(decoded.store.preferences.theme === 'bamboo', 'Theme mismatch after roundtrip');
-  assert(decoded.store.preferences.largeFont === true, 'largeFont mismatch after roundtrip');
-  assert(decoded.store.preferences.showRulers === true, 'showRulers mismatch after roundtrip');
-  assert(decoded.store.preferences.showMarginNotes === true, 'showMarginNotes mismatch after roundtrip');
-  assert(decoded.store.preferences.allowRightDragPan === true, 'allowRightDragPan mismatch after roundtrip');
-  assert(decoded.store.preferences.toolPanels.cellColor === true, 'toolPanels.cellColor lost after roundtrip');
-  assert(decoded.store.preferences.toolPanels.drawing === true, 'toolPanels.drawing lost after roundtrip');
-  assert(decoded.store.preferences.toolPanels.calc45 === true, 'toolPanels.calc45 lost after roundtrip');
-  assert(decoded.store.preferences.toolPreset === 'recommended', 'toolPreset lost after roundtrip');
+// 3b. OMNI2: export/import roundtrip + exact OMNI1 vs OMNI2 size benchmark
+const codeV1 = exportSaveCodeV1(store);
+const codeV2 = await exportSaveCode(store);
+assert(codeV1.startsWith('OMNI1:'), 'Legacy V1 save code must start with OMNI1:');
+assert(codeV2.startsWith('OMNI2:'), 'Default V2 save code must start with OMNI2:');
+const reductionPct = ((1 - codeV2.length / codeV1.length) * 100).toFixed(1);
+console.log(
+  `  [BENCH] Multi-variant save code (Classic + Killer + Mega12 + Samurai + Whisper + untouched Sohei + Record): OMNI1=${codeV1.length} chars -> OMNI2=${codeV2.length} chars (-${reductionPct}%)`
+);
+assert(codeV2.length < codeV1.length * 0.25, `OMNI2: must be dramatically smaller than OMNI1: (${codeV2.length} vs ${codeV1.length})`);
+
+const decodedV2 = await parseSaveCode(codeV2);
+assert(decodedV2.ok, `OMNI2: Save code decode failed: ${decodedV2.ok ? '' : decodedV2.error}`);
+if (decodedV2.ok) {
+  assert(decodedV2.store.preferences.theme === 'bamboo', 'OMNI2: Theme mismatch after roundtrip');
+  assert(decodedV2.store.preferences.largeFont === true, 'OMNI2: largeFont mismatch after roundtrip');
+  assert(decodedV2.store.preferences.showRulers === true, 'OMNI2: showRulers mismatch after roundtrip');
+  assert(decodedV2.store.preferences.showMarginNotes === true, 'OMNI2: showMarginNotes mismatch after roundtrip');
+  assert(decodedV2.store.preferences.allowRightDragPan === true, 'OMNI2: allowRightDragPan mismatch after roundtrip');
+  assert(decodedV2.store.preferences.toolPanels.cellColor === true, 'OMNI2: toolPanels.cellColor lost after roundtrip');
+  assert(decodedV2.store.preferences.toolPanels.drawing === true, 'OMNI2: toolPanels.drawing lost after roundtrip');
+  assert(decodedV2.store.preferences.toolPanels.calc45 === true, 'OMNI2: toolPanels.calc45 lost after roundtrip');
+  assert(decodedV2.store.preferences.toolPreset === 'recommended', 'OMNI2: toolPreset lost after roundtrip');
   assert(
-    decoded.store.sessions.classic?.colorMasks[firstEmpty] === ((1 << 1) | (1 << 6)),
-    'Multi-color cell mask lost after roundtrip'
+    decodedV2.store.sessions.classic?.values[firstEmpty] === pClassic.solution[firstEmpty] &&
+      decodedV2.store.sessions.classic?.centerNotes[secondEmpty] === ((1 << 2) | (1 << 5)) &&
+      decodedV2.store.sessions.classic?.cornerNotes[secondEmpty] === (1 << 9),
+    'OMNI2: Sparse values/centerNotes/cornerNotes lost after roundtrip'
   );
   assert(
-    decoded.store.sessions.classic?.moveLog.length === 1 &&
-      decoded.store.records[0]?.moveLog?.length === 1,
-    'Solve replay moveLog lost after roundtrip'
+    decodedV2.store.sessions.classic?.colorMasks[firstEmpty] === ((1 << 1) | (1 << 6)) &&
+      decodedV2.store.sessions.classic?.colors[firstEmpty] === 2,
+    'OMNI2: Multi-color mask or reconstructed primary color lost after roundtrip'
   );
-  assert(decoded.store.sessions.classic?.candidateColors[`${firstEmpty}:5`] === 3, 'candidateColors lost after roundtrip');
-  assert(decoded.store.sessions.classic?.links.length === 1 && decoded.store.sessions.classic.links[0].kind === 'solid-arrow', 'links lost after roundtrip');
-  assert(decoded.store.sessions.classic?.edgeWalls.length === 1 && decoded.store.sessions.classic.edgeWalls[0].a === 4, 'edgeWalls lost after roundtrip');
+  assert(decodedV2.store.sessions.classic?.candidateColors[`${firstEmpty}:5`] === 3, 'OMNI2: candidateColors lost after roundtrip');
+  assert(decodedV2.store.sessions.classic?.links.length === 1 && decodedV2.store.sessions.classic.links[0].kind === 'solid-arrow', 'OMNI2: links lost after roundtrip');
+  assert(decodedV2.store.sessions.classic?.edgeWalls.length === 1 && decodedV2.store.sessions.classic.edgeWalls[0].a === 4, 'OMNI2: edgeWalls lost after roundtrip');
   assert(
-    decoded.store.sessions.classic?.jointNotes['0,1']?.text === '11' &&
-      decoded.store.sessions.classic?.jointNotes['0,1']?.color === 'amber' &&
-      decoded.store.sessions.classic?.jointNotes['2,2']?.text === '47' &&
-      decoded.store.sessions.classic?.jointNotes['18,17']?.text === '3',
-    'jointNotes lost after roundtrip'
+    decodedV2.store.sessions.classic?.jointNotes['0,1']?.text === '11' &&
+      decodedV2.store.sessions.classic?.jointNotes['0,1']?.color === 'amber' &&
+      decodedV2.store.sessions.classic?.jointNotes['2,2']?.text === '47' &&
+      decodedV2.store.sessions.classic?.jointNotes['18,17']?.text === '3',
+    'OMNI2: jointNotes lost after roundtrip'
   );
-  assert(decoded.store.sessions.classic?.cellMarks[12]?.symbol === 'star', 'cellMarks lost after roundtrip');
+  assert(decodedV2.store.sessions.classic?.cellMarks[12]?.symbol === 'star', 'OMNI2: cellMarks lost after roundtrip');
   assert(
-    decoded.store.sessions.classic?.topNotes[2] === '13+11' &&
-      decoded.store.sessions.classic?.bottomNotes[1] === '4+7' &&
-      decoded.store.sessions.classic?.leftNotes[5] === '9' &&
-      decoded.store.sessions.classic?.rightNotes[3] === '45-17-14' &&
-      decoded.store.sessions.classic?.rightNotes[7] === '258',
-    '4-side margin notes lost after roundtrip'
-  );
-  assert(Boolean(decoded.store.sessions.killer), 'Independent killer session lost after roundtrip');
-  assert(
-    Boolean(decoded.store.sessions.mega12) && decoded.store.sessions.mega12?.candidateColors['0:12'] === 4,
-    'Mega12 session or 12-symbol candidateColor lost after roundtrip'
+    decodedV2.store.sessions.classic?.topNotes[2] === '13+11' &&
+      decodedV2.store.sessions.classic?.bottomNotes[1] === '4+7' &&
+      decodedV2.store.sessions.classic?.leftNotes[5] === '9' &&
+      decodedV2.store.sessions.classic?.rightNotes[3] === '45-17-14' &&
+      decodedV2.store.sessions.classic?.rightNotes[7] === '258',
+    'OMNI2: 4-side margin notes lost after roundtrip'
   );
   assert(
-    Boolean(decoded.store.sessions.samurai) &&
-      decoded.store.sessions.samurai?.puzzle.size === 21 &&
-      decoded.store.sessions.samurai?.edgeScratchNotes['9,3'] === '14+9' &&
-      decoded.store.sessions.samurai?.edgeScratchNotes['-1,0'] === '27' &&
-      decoded.store.sessions.samurai?.jointNotes['12,12']?.text === '9' &&
-      decoded.store.sessions.samurai?.jointNotes['12,12']?.color === 'green',
-    'Samurai 21x21 session, edgeScratchNotes or jointNotes lost after roundtrip'
+    decodedV2.store.sessions.classic?.bookmark?.stepCount === 4 &&
+      decodedV2.store.sessions.classic?.bookmark?.snapshot.values[firstEmpty] === pClassic.solution[firstEmpty] &&
+      decodedV2.store.sessions.classic?.bookmark?.snapshot.colorMasks?.[firstEmpty] === ((1 << 1) | (1 << 6)),
+    'OMNI2: Bookmark snapshot lost after roundtrip'
   );
   assert(
-    Boolean(decoded.store.sessions.whisper?.puzzle.constraints.whispers?.length) &&
-      decoded.store.sessions.sohei?.puzzle.size === 21,
-    'New variant (whisper / sohei) session lost after roundtrip'
+    Boolean(decodedV2.store.sessions.killer) &&
+      decodedV2.store.sessions.killer?.values[killerEmpty] === pKiller.solution[killerEmpty] &&
+      JSON.stringify(decodedV2.store.sessions.killer?.puzzle.constraints) === JSON.stringify(pKiller.constraints),
+    'OMNI2: Seed-reconstructed Killer session or cages mismatch after roundtrip'
   );
-  assert(getTopRecords(decoded.store, 'classic', 'beginner', 50).length === 1, 'Top record lost after roundtrip');
-  assert(Boolean(decoded.store.dailyCompleted['2026-12-25']), 'Daily check-in lost after roundtrip');
+  assert(
+    Boolean(decodedV2.store.sessions.mega12) && decodedV2.store.sessions.mega12?.candidateColors['0:12'] === 4,
+    'OMNI2: Mega12 session or 12-symbol candidateColor lost after roundtrip'
+  );
+  assert(
+    Boolean(decodedV2.store.sessions.samurai) &&
+      decodedV2.store.sessions.samurai?.puzzle.size === 21 &&
+      JSON.stringify(decodedV2.store.sessions.samurai?.puzzle.givens) === JSON.stringify(pSamurai.givens) &&
+      decodedV2.store.sessions.samurai?.edgeScratchNotes['9,3'] === '14+9' &&
+      decodedV2.store.sessions.samurai?.edgeScratchNotes['-1,0'] === '27' &&
+      decodedV2.store.sessions.samurai?.jointNotes['12,12']?.text === '9' &&
+      decodedV2.store.sessions.samurai?.jointNotes['12,12']?.color === 'green',
+    'OMNI2: Samurai 21x21 session, givens, edgeScratchNotes or jointNotes lost after roundtrip'
+  );
+  assert(
+    Boolean(decodedV2.store.sessions.whisper?.puzzle.constraints.whispers?.length) &&
+      decodedV2.store.sessions.whisper?.values[whisperEmpty] === pWhisper.solution[whisperEmpty],
+    'OMNI2: Inline fallback (seedless whisper session) lost after roundtrip'
+  );
+  assert(
+    !decodedV2.store.sessions.sohei,
+    'OMNI2: Untouched empty sohei session should be omitted for compactness'
+  );
+  assert(getTopRecords(decodedV2.store, 'classic', 'beginner', 50).length === 1, 'OMNI2: Top record lost after roundtrip');
+  assert(Boolean(decodedV2.store.dailyCompleted['2026-12-25']), 'OMNI2: Daily check-in lost after roundtrip');
+}
+
+// 3c. Legacy OMNI1: backwards-compatible decoding check
+const decodedV1 = await parseSaveCode(codeV1);
+assert(decodedV1.ok, `Legacy OMNI1: decode failed: ${decodedV1.ok ? '' : decodedV1.error}`);
+if (decodedV1.ok) {
+  assert(
+    decodedV1.store.sessions.classic?.moveLog.length === 1 &&
+      decodedV1.store.records[0]?.moveLog?.length === 1 &&
+      decodedV1.store.sessions.sohei?.puzzle.size === 21,
+    'Legacy OMNI1: backwards-compatibility decode mismatch'
+  );
 }
 
 // Legacy save migration check (rowNotes -> rightNotes, colNotes -> bottomNotes, coloring -> cellColor + candColor)
@@ -933,7 +1041,7 @@ const legacyRawPayload = {
   records: [],
   dailyCompleted: {},
 };
-const legacyRes = parseSaveJson(JSON.stringify(legacyRawPayload));
+const legacyRes = await parseSaveJson(JSON.stringify(legacyRawPayload));
 assert(legacyRes.ok, `Legacy migration parse failed: ${legacyRes.ok ? '' : legacyRes.error}`);
 if (legacyRes.ok) {
   const migSess = legacyRes.store.sessions.classic;
@@ -955,24 +1063,58 @@ if (legacyRes.ok) {
   );
 }
 
-// Tamper check on OMNI1:
-const tamperedCode = code.slice(0, -1) + (code.endsWith('A') ? 'B' : 'A');
-const tamperedRes = parseSaveCode(tamperedCode);
-assert(!tamperedRes.ok, 'Tampered OMNI1: code MUST be rejected');
+// Tamper checks on OMNI2: and OMNI1:
+const tamperedV2 = codeV2.slice(0, -1) + (codeV2.endsWith('A') ? 'B' : 'A');
+const tamperedV2Res = await parseSaveCode(tamperedV2);
+assert(!tamperedV2Res.ok, 'Tampered OMNI2: code MUST be rejected');
 
-// Cross-game check on OMNI1:
-const crossRes = parseSaveCode('CHESS1:12345678:eyJhcHAiOiJjaGVzcyJ9');
-assert(!crossRes.ok, 'Cross-game code MUST be rejected');
+const tamperedV1 = codeV1.slice(0, -1) + (codeV1.endsWith('A') ? 'B' : 'A');
+const tamperedV1Res = await parseSaveCode(tamperedV1);
+assert(!tamperedV1Res.ok, 'Tampered OMNI1: code MUST be rejected');
 
-// JSON export/import + tamper check
+// Cross-game rejection checks (CHESS1:, PRISM1:, PRISM2:, AURA1:, AURA2:)
+for (const foreign of [
+  'CHESS1:12345678:eyJhcHAiOiJjaGVzcyJ9',
+  'PRISM1:12345678:eyJhcHAiOiJwcmlzbSJ9',
+  'PRISM2:12345678:eyJhcHAiOiJwcmlzbSJ9',
+  'AURA1:12345678:eyJhcHAiOiJhdXJhIn0',
+  'AURA2:12345678:eyJhcHAiOiJhdXJhIn0',
+]) {
+  const crossRes = await parseSaveCode(foreign);
+  assert(!crossRes.ok, `Cross-game code ${foreign.slice(0, 7)} MUST be rejected`);
+}
+
+// JSON export/import (preserves full moveLog!) + tamper check
 const jsonText = exportSaveJson(store);
-const jsonOk = parseSaveJson(jsonText);
-assert(jsonOk.ok, `JSON save import failed: ${jsonOk.ok ? '' : jsonOk.error}`);
+const jsonOk = await parseSaveJson(jsonText);
+assert(
+  jsonOk.ok &&
+    jsonOk.store.sessions.classic?.moveLog.length === 1 &&
+    jsonOk.store.records[0]?.moveLog?.length === 1,
+  `JSON save import failed or lost moveLog: ${jsonOk.ok ? '' : jsonOk.error}`
+);
+const jsonV2FileRes = await parseSaveJson(codeV2);
+assert(jsonV2FileRes.ok, 'parseSaveJson must also accept OMNI2: single-line text files');
 const tamperedJson = jsonText.replace('"bamboo"', '"night"');
-const jsonTamperRes = parseSaveJson(tamperedJson);
+const jsonTamperRes = await parseSaveJson(tamperedJson);
 assert(!jsonTamperRes.ok, 'Tampered JSON save MUST be rejected');
-const foreignJsonRes = parseSaveJson(JSON.stringify({ app: 'other-game', schemaVersion: 1 }));
+const foreignJsonRes = await parseSaveJson(JSON.stringify({ app: 'other-game', schemaVersion: 1 }));
 assert(!foreignJsonRes.ok, 'Foreign game JSON MUST be rejected');
+
+// Single-session benchmark (typical Classic + 10 moves)
+const singleStore = createEmptyStore();
+const sSingle = createFreshSession(pClassic);
+for (let k = 0; k < 10; k++) {
+  const idx = sSingle.values.indexOf(0);
+  if (idx >= 0) sSingle.values[idx] = pClassic.solution[idx];
+}
+singleStore.sessions.classic = sSingle;
+const singleV1 = exportSaveCodeV1(singleStore);
+const singleV2 = await exportSaveCode(singleStore);
+const singlePct = ((1 - singleV2.length / singleV1.length) * 100).toFixed(1);
+console.log(
+  `  [BENCH] Single Classic session (10 moves): OMNI1=${singleV1.length} chars -> OMNI2=${singleV2.length} chars (-${singlePct}%)`
+);
 
 // Verify 4-layer non-destructive erase (values -> active mode -> notes -> colors/marks)
 const eraseTestSess = createFreshSession(pClassic);
@@ -1004,7 +1146,7 @@ assert(
   er4.layer === 'visual' && eraseTestSess.colorMasks[eCell] === 0 && !eraseTestSess.cellMarks[eCell],
   'Layer 4 erase must clear colors and quick marks'
 );
-console.log('  [PASS] OMNI1: & JSON roundtrip, multi-color split, 4-layer erase, tamper & cross-game rejection all verified');
+console.log('  [PASS] OMNI2: (deflate-raw) & OMNI1: compat & JSON roundtrip, multi-color split, 4-layer erase, tamper & cross-game rejection all verified');
 
 console.log('\n=== 4. Zero Native Dialog / HTML title Attribute Audit ===');
 function walkFiles(dir: string): string[] {

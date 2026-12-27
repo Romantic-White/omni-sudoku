@@ -2,9 +2,11 @@ import type {
   ArrowSpec,
   Difficulty,
   GreaterSign,
+  GridSize,
   KillerCage,
   KropkiDot,
   LittleKillerClue,
+  MaxDigit,
   PuzzleConstraints,
   PuzzleData,
   QuadrupleClue,
@@ -1566,17 +1568,45 @@ function carveClues(
   return puzzle;
 }
 
-export function generatePuzzle(
+export interface DeterministicPuzzleBase {
+  size: GridSize;
+  maxDigit: MaxDigit;
+  boxRows: 2 | 3;
+  boxCols: 2 | 3 | 4;
+  activeCells?: boolean[];
+  subgrids?: SubgridSpec[];
+  solution: number[];
+  constraints: PuzzleConstraints;
+}
+
+export function getVariantGridSpec(variant: VariantId): {
+  size: GridSize;
+  maxDigit: MaxDigit;
+  boxRows: 2 | 3;
+  boxCols: 2 | 3 | 4;
+  activeCells?: boolean[];
+  subgrids?: SubgridSpec[];
+} {
+  const meta = VARIANT_MAP[variant];
+  const subgrids = getSubgridsForVariant(variant);
+  const activeCells = buildActiveMask(meta.size, subgrids);
+  return {
+    size: meta.size,
+    maxDigit: meta.maxDigit,
+    boxRows: meta.boxRows,
+    boxCols: meta.boxCols,
+    activeCells,
+    subgrids,
+  };
+}
+
+function buildBaseWithRng(
   variant: VariantId,
   difficulty: Difficulty,
-  options?: { seed?: string | number; dailyDate?: string }
-): PuzzleData {
-  const meta = VARIANT_MAP[variant];
-  const size = meta.size;
-  const maxDigit = meta.maxDigit;
-  const rng = createRng(options?.seed);
-  const subgrids = getSubgridsForVariant(variant);
-  const activeCells = buildActiveMask(size, subgrids);
+  rng: Rng
+): DeterministicPuzzleBase {
+  const spec = getVariantGridSpec(variant);
+  const { size, subgrids } = spec;
 
   let solution: number[];
   const constraints: PuzzleConstraints = {};
@@ -1669,6 +1699,39 @@ export function generatePuzzle(
     }
   }
 
+  return {
+    ...spec,
+    solution,
+    constraints,
+  };
+}
+
+/**
+ * Deterministically reconstructs solution, layout, and variant constraints from (variant, difficulty, seed)
+ * with zero wall-clock dependency (unlike clue carving).
+ */
+export function generateDeterministicBase(
+  variant: VariantId,
+  difficulty: Difficulty,
+  seed: string | number
+): DeterministicPuzzleBase {
+  const rng = createRng(seed);
+  return buildBaseWithRng(variant, difficulty, rng);
+}
+
+export function generatePuzzle(
+  variant: VariantId,
+  difficulty: Difficulty,
+  options?: { seed?: string | number; dailyDate?: string }
+): PuzzleData {
+  const seed: string | number =
+    options?.seed !== undefined
+      ? options.seed
+      : `${Date.now().toString(36)}-${Math.floor(Math.random() * 0xffffffff).toString(36)}`;
+  const rng = createRng(seed);
+  const base = buildBaseWithRng(variant, difficulty, rng);
+  const { size, maxDigit, boxRows, boxCols, activeCells, subgrids, solution, constraints } = base;
+
   const ctx = compileContext(variant, size, constraints);
   const targetGivens = TARGET_GIVENS[variant][difficulty];
   const budgetMs =
@@ -1682,14 +1745,15 @@ export function generatePuzzle(
     difficulty,
     size,
     maxDigit,
-    boxRows: meta.boxRows,
-    boxCols: meta.boxCols,
+    boxRows,
+    boxCols,
     activeCells,
     subgrids,
     givens,
     solution,
     constraints,
     dailyDate: options?.dailyDate,
+    seed,
     createdAt: Date.now(),
   };
 }
