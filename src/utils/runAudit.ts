@@ -15,10 +15,10 @@ export interface ErrorCheckTierMeta {
 }
 
 export const ERROR_CHECK_TIERS: readonly ErrorCheckTierMeta[] = [
-  { id: 'strict', label: '硬核', desc: '零提示 · 隐剩余数 · 填满后交卷判对错', tone: 'strict' },
-  { id: 'off', label: '中核', desc: '无查错 · 保留成行绿波与剩余数', tone: 'pure' },
-  { id: 'conflict', label: '轻核', desc: '仅标规则冲突与冲突候选', tone: 'warn' },
-  { id: 'solution', label: '无核', desc: '比对终盘实时标错', tone: 'assist' },
+  { id: 'strict', label: '硬核', desc: '无查错 · 无满行提醒 · 隐余数 · 手动交卷', tone: 'strict' },
+  { id: 'off', label: '中核', desc: '无查错 · 有满行/余数提醒 · 自动判胜', tone: 'pure' },
+  { id: 'conflict', label: '轻核', desc: '标规则冲突 · 有满行/余数提醒', tone: 'warn' },
+  { id: 'solution', label: '无核', desc: '直标答案错 · 有满行/余数提醒', tone: 'assist' },
 ] as const;
 
 export const ERROR_CHECK_TIER_MAP: Record<ErrorCheckMode, ErrorCheckTierMeta> = {

@@ -863,11 +863,79 @@ button:disabled {
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.08);
 }
 
+.dd-mode-label {
+  align-items: center;
+  gap: 8px;
+}
+
+.dd-mode-inline-desc {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .dd-mode-desc {
   margin-top: 4px;
   font-size: 11px;
   line-height: 1.3;
   color: var(--ink-muted);
+}
+
+.desktop-levels-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.desktop-levels-btn .omni-svg-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.drawer-levels-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: border-color 0.14s, background-color 0.14s, color 0.14s;
+}
+
+.drawer-levels-btn > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drawer-levels-btn .omni-svg-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.dr-levels-arrow {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.drawer-levels-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* Timer Pill */
@@ -7510,22 +7578,9 @@ html.large-font .nk-digit { font-size: 27px; }
   box-shadow: 0 2px 6px var(--accent-ring);
 }
 
-.home-mode-btn.tone-strict.active {
-  background: #14532d;
-  color: #fff;
-  box-shadow: 0 2px 6px rgba(20, 83, 45, 0.34);
-}
-
-.home-mode-btn.tone-pure.active {
-  background: #1f7a54;
-  color: #fff;
-  box-shadow: 0 2px 6px rgba(31, 122, 84, 0.32);
-}
-
-.home-mode-btn.tone-warn.active {
-  background: #b46d16;
-  color: #fff;
-  box-shadow: 0 2px 6px rgba(180, 109, 22, 0.32);
+[data-theme='night'] .home-mode-btn.active,
+[data-theme='night'] .home-diff-btn.active {
+  color: #14181c;
 }
 
 .home-mode-hint {

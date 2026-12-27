@@ -478,7 +478,7 @@ export class OmniSudokuApp {
     this.focusedCell = this.findFirstEditableCell();
   }
 
-  private enterHomeScreen(): void {
+  private enterHomeScreen(target: 'landing' | 'levels' = 'landing'): void {
     if (this.activeJointKey) {
       this.boardRenderer.commitActiveJointEditor();
       this.activeJointKey = null;
@@ -489,7 +489,7 @@ export class OmniSudokuApp {
       this.persist();
     }
     this.inHomeScreen = true;
-    this.homeSubView = 'landing';
+    this.homeSubView = target;
     this.homeSelectedDiff = this.store.preferences.lastDifficulty;
     this.homeDiffTouched = false;
     const curCat = VARIANT_MAP[this.session?.puzzle.variant ?? this.store.preferences.lastVariant]?.category ?? 'classic';
@@ -1147,6 +1147,10 @@ export class OmniSudokuApp {
               <span class="brand-home-chip">${iconSvg('home')}<span>主页</span></span>
             </button>
 
+            <button type="button" class="omni-pill-btn subtle desktop-levels-btn" id="desktop-levels-btn" aria-label="返回选关">
+              ${iconSvg('keypad')}<span>选关</span>
+            </button>
+
             <div class="variant-dropdown-wrap" id="variant-dropdown-wrap">
               <button type="button" class="variant-dropdown-trigger" id="variant-dropdown-trigger" aria-haspopup="true" aria-expanded="false">
                 <span class="vdt-icon">⊞</span>
@@ -1300,8 +1304,9 @@ export class OmniSudokuApp {
       this.toggleAssistMenu();
     });
 
-    this.q('#desktop-home-btn').addEventListener('click', () => this.enterHomeScreen());
-    this.q('#mobile-home-btn').addEventListener('click', () => this.enterHomeScreen());
+    this.q('#desktop-home-btn').addEventListener('click', () => this.enterHomeScreen('landing'));
+    this.q('#desktop-levels-btn').addEventListener('click', () => this.enterHomeScreen('levels'));
+    this.q('#mobile-home-btn').addEventListener('click', () => this.enterHomeScreen('landing'));
     this.q('#desktop-float-btn').addEventListener('click', () => this.toggleFloatingTools());
     this.q('#desktop-new-btn').addEventListener('click', () => {
       void this.promptNewGame(this.session.puzzle.variant, this.session.puzzle.difficulty);
@@ -4186,9 +4191,9 @@ export class OmniSudokuApp {
       </div>
       <div class="qp-seg cols-5 dd-diff-seg" id="dd-diff-row"></div>
 
-      <div class="dd-section-label">
+      <div class="dd-section-label dd-mode-label">
         <span>提醒与查错模式</span>
-        <span class="rail-hint">${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).label}</span>
+        <span class="dd-mode-inline-desc">${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).desc}</span>
       </div>
       <div class="qp-seg cols-4 dd-err-seg" id="dd-err-seg">
         ${ERROR_CHECK_TIERS.map(
@@ -4196,7 +4201,6 @@ export class OmniSudokuApp {
             `<button type="button" class="qp-seg-btn${this.store.preferences.errorCheckMode === t.id ? ' active' : ''}" data-mode="${t.id}">${t.label}</button>`
         ).join('')}
       </div>
-      <div class="dd-mode-desc">${(ERROR_CHECK_TIER_MAP[this.store.preferences.errorCheckMode] ?? ERROR_CHECK_TIER_MAP.conflict).desc}</div>
     `;
 
     this.dropdownPanelEl.querySelector('#dd-daily')?.addEventListener('click', () => {
@@ -5342,6 +5346,7 @@ export class OmniSudokuApp {
     head.innerHTML = `
       <span class="lph-left">
         <button type="button" class="lph-pause lph-home" id="lp-home" aria-label="返回主页">${iconSvg('home')}</button>
+        <button type="button" class="lph-pause lph-levels" id="lp-levels" aria-label="返回选关">${iconSvg('keypad')}</button>
         <span class="lph-title">${vMeta.shortName} · ${safeDiffName(this.session.puzzle.difficulty)}</span>
       </span>
       <span class="lph-right">
@@ -5350,7 +5355,8 @@ export class OmniSudokuApp {
         <button type="button" class="lph-pause${fsActive ? ' active' : ''}" id="lp-fs" aria-label="${fsActive ? '退出全屏' : '进入全屏'}">${iconSvg(fsActive ? 'exitFullscreen' : 'fullscreen')}</button>
       </span>
     `;
-    head.querySelector('#lp-home')?.addEventListener('click', () => this.enterHomeScreen());
+    head.querySelector('#lp-home')?.addEventListener('click', () => this.enterHomeScreen('landing'));
+    head.querySelector('#lp-levels')?.addEventListener('click', () => this.enterHomeScreen('levels'));
     head.querySelector('#lp-pause')?.addEventListener('click', () => this.togglePause());
     head.querySelector('#lp-fs')?.addEventListener('click', () => void this.handleFullscreenToggle());
     this.landscapePanelEl.appendChild(head);
@@ -6099,6 +6105,11 @@ export class OmniSudokuApp {
     const renderDrawer = (): void => {
       const allOpen = VARIANT_CATEGORIES.every((c) => drawerOpenCats.has(c.id));
       body.innerHTML = `
+        <button type="button" class="drawer-levels-btn" id="dr-levels-btn">
+          <span>${iconSvg('keypad')}<span>返回选关页面</span></span>
+          <span class="dr-levels-arrow">全部 40 玩法 →</span>
+        </button>
+
         <button type="button" class="daily-card drawer-daily${this.isDailyMode ? ' active' : ''}" id="dr-daily">
           <div class="daily-card-top">
             <span class="daily-pill">✦ 每日精选</span>
@@ -6133,6 +6144,11 @@ export class OmniSudokuApp {
           <button type="button" class="omni-btn ghost flex-1" id="dr-restart">重开本盘</button>
         </div>
       `;
+
+      body.querySelector('#dr-levels-btn')?.addEventListener('click', () => {
+        close();
+        this.enterHomeScreen('levels');
+      });
 
       body.querySelector('#dr-daily')?.addEventListener('click', () => {
         close();
