@@ -146,16 +146,27 @@ const MOBILE_EXTRA_TOOLS: ReadonlyArray<{
 ];
 
 const CELL_SWATCHES = [
-  { id: 1, name: '天青蓝' },
-  { id: 2, name: '丁香紫' },
-  { id: 3, name: '浅绯粉' },
-  { id: 4, name: '青竹绿' },
-  { id: 5, name: '暖沙棕' },
-  { id: 6, name: '珊瑚橘' },
-  { id: 7, name: '嫩芽绿' },
-  { id: 8, name: '奶油黄' },
-  { id: 9, name: '雾雅灰' },
+  { id: 1, name: '天青蓝', hex: '#99cef5', stroke: '#3b8ec9' },
+  { id: 2, name: '丁香紫', hex: '#c6b0f0', stroke: '#7c5cbf' },
+  { id: 3, name: '浅绯粉', hex: '#f2a7b8', stroke: '#c95c76' },
+  { id: 4, name: '青竹绿', hex: '#95ddb5', stroke: '#3a9d68' },
+  { id: 5, name: '暖沙棕', hex: '#dfc198', stroke: '#9f7642' },
+  { id: 6, name: '珊瑚橘', hex: '#f5b090', stroke: '#cc6c3e' },
+  { id: 7, name: '嫩芽绿', hex: '#c6e284', stroke: '#7ba12b' },
+  { id: 8, name: '奶油黄', hex: '#f5de82', stroke: '#b89422' },
+  { id: 9, name: '雾雅灰', hex: '#c6ccd4', stroke: '#6c7785' },
 ] as const;
+
+function makeBrushCursorDataUrl(fillHex: string, strokeHex: string): string {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">` +
+    `<path d="M18.6 3.2c1.1-1.1 2.9-1.1 4 0l2.2 2.2c1.1 1.1 1.1 2.9 0 4l-9.2 9.2-6.2-6.2 9.2-9.2Z" fill="#5e4d3f" stroke="#1f1a16" stroke-width="1.4" stroke-linejoin="round"/>` +
+    `<path d="M11.6 10.2l6.2 6.2-2.2 2.2-6.2-6.2 2.2-2.2Z" fill="#e6dfd5" stroke="#1f1a16" stroke-width="1.3" stroke-linejoin="round"/>` +
+    `<path d="M9.4 12.4l6.2 6.2c-1.8 3.2-4.8 4.9-10.2 5.4-1.3.1-2.1-.7-2-2 .5-5.4 2.2-8.4 6-9.6Z" fill="${fillHex}" stroke="${strokeHex}" stroke-width="1.6" stroke-linejoin="round"/>` +
+    `<circle cx="6.2" cy="21.8" r="1.3" fill="${strokeHex}"/>` +
+    `</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 3 24`;
+}
 
 const INK_COLORS: ReadonlyArray<{ id: DrawInkColor; name: string }> = [
   { id: 'red', name: '朱砂红' },
@@ -368,6 +379,16 @@ export class OmniSudokuApp {
   private isPinching = false;
   private wasMultiTouchGesture = false;
   private panStartX = 0;
+  private altHoldActive = false;
+  private restoreValueAfterJointCommit = false;
+  private lastMouseX = 0;
+  private lastMouseY = 0;
+  private tabHoldPending = false;
+  private tabHoldTimer: number | null = null;
+  private tabBrushActive = false;
+  private tabWheelOpen = false;
+  private tabBrushEraseMode = false;
+  private tabWheelEl!: HTMLElement;
   private panStartY = 0;
   private panOriginX = 0;
   private panOriginY = 0;
@@ -479,6 +500,11 @@ export class OmniSudokuApp {
   }
 
   private enterHomeScreen(target: 'landing' | 'levels' = 'landing'): void {
+    if (this.tabHoldPending || this.tabBrushActive || this.tabWheelOpen) {
+      this.endTabColorBrush();
+    }
+    this.altHoldActive = false;
+    this.restoreValueAfterJointCommit = false;
     if (this.activeJointKey) {
       this.boardRenderer.commitActiveJointEditor();
       this.activeJointKey = null;
@@ -1151,6 +1177,7 @@ export class OmniSudokuApp {
               <div class="assist-dropdown-panel" id="assist-dropdown-panel" role="menu"></div>
             </div>
             <button type="button" class="omni-pill-btn" id="desktop-rank-btn">极速榜</button>
+            <button type="button" class="omni-pill-btn" id="desktop-keys-btn" aria-label="快捷键一览">${iconSvg('keyboard')}<span>快捷键</span></button>
             <button type="button" class="omni-pill-btn" id="desktop-settings-btn">设置</button>
             <button type="button" class="omni-pill-btn" id="desktop-fs-btn" aria-label="进入全屏">${iconSvg('fullscreen')}<span>全屏</span></button>
           </div>
@@ -1211,11 +1238,15 @@ export class OmniSudokuApp {
           </div>
           <div class="mobile-numpad" id="mobile-numpad"></div>
         </section>
+
+        <!-- Floating Radial Color Wheel (Long-Press Tab on Desktop) -->
+        <div class="tab-color-wheel" id="tab-color-wheel" aria-hidden="true"></div>
       </div>
     `;
 
     // Bind DOM refs
     this.shellEl = this.q('#omni-shell');
+    this.tabWheelEl = this.q('#tab-color-wheel');
     this.homeScreenEl = this.q('#home-screen');
     this.workspaceEl = this.q('#workspace-layout');
     this.boardViewportEl = this.q('#board-viewport');
@@ -1286,6 +1317,7 @@ export class OmniSudokuApp {
     this.q('#desktop-restart-btn').addEventListener('click', () => void this.promptRestartCurrent());
     this.q('#stage-rule-btn').addEventListener('click', () => this.openRuleModal());
     this.q('#desktop-rank-btn').addEventListener('click', () => this.openLeaderboardModal());
+    this.q('#desktop-keys-btn').addEventListener('click', () => this.openShortcutsModal());
     this.q('#desktop-settings-btn').addEventListener('click', () => this.openSettingsModal());
 
     this.mobileVariantBtnEl.addEventListener('click', () => this.openVariantDrawerModal());
@@ -2379,6 +2411,10 @@ export class OmniSudokuApp {
     this.renderBoard();
     this.renderWorkbench();
     this.renderMobileDock();
+    if (this.restoreValueAfterJointCommit) {
+      this.restoreValueAfterJointCommit = false;
+      this.setEntryMode('value');
+    }
   }
 
   private handleJointNoteCancel(): void {
@@ -2386,6 +2422,10 @@ export class OmniSudokuApp {
     this.activeJointKey = null;
     soundEngine.tap();
     this.renderBoard();
+    if (this.restoreValueAfterJointCommit) {
+      this.restoreValueAfterJointCommit = false;
+      this.setEntryMode('value');
+    }
   }
 
   private toggleChainLink(from: number, to: number): void {
@@ -2950,6 +2990,27 @@ export class OmniSudokuApp {
     const isDoubleTap = cellIdx === this.lastTapCell && now - this.lastTapTime < 340;
 
     if (this.entryMode === 'color') {
+      if (this.tabBrushEraseMode) {
+        const prevMask = this.session.colorMasks[cellIdx] ?? 0;
+        this.pinnedCells.clear();
+        this.batchTargetActive = false;
+        this.focusedCell = cellIdx;
+        this.dragPaintBit = -1;
+        this.dragPaintAdd = false;
+        this.dragPaintValue = 0;
+        if (prevMask !== 0) {
+          this.pushUndo();
+          this.session.colorMasks[cellIdx] = 0;
+          this.session.colors[cellIdx] = 0;
+          soundEngine.erase();
+          this.persist();
+        }
+        this.renderBoard();
+        this.renderWorkbench();
+        this.renderMobileDock();
+        this.renderStatusOverlay();
+        return;
+      }
       if (isDoubleTap && this.lastTapPreColorMask !== 0) {
         // Restore first tap's toggle so double-tap cleanly selects all matching colored cells without erasing!
         if (this.session.undoStack.length > 0) {
@@ -3081,16 +3142,19 @@ export class OmniSudokuApp {
   private handleCellPointerEnter(cellIdx: number): void {
     if (this.paused) return;
 
-    // 1. Color brush drag painting (supports both multi-color stacking & single-color on ALL cells!)
+    // 1. Color brush drag painting (supports erase brush, multi-color stacking & single-color on ALL cells!)
     if (this.entryMode === 'color' && this.dragPaintValue !== null && this.dragPaintBit !== 0) {
       const curMask = this.session.colorMasks[cellIdx] ?? 0;
-      const nextMask = this.multiColorMode
-        ? this.dragPaintAdd
-          ? curMask | this.dragPaintBit
-          : curMask & ~this.dragPaintBit
-        : this.dragPaintAdd
-          ? this.dragPaintBit
-          : 0;
+      const nextMask =
+        this.dragPaintBit === -1
+          ? 0
+          : this.multiColorMode
+            ? this.dragPaintAdd
+              ? curMask | this.dragPaintBit
+              : curMask & ~this.dragPaintBit
+            : this.dragPaintAdd
+              ? this.dragPaintBit
+              : 0;
       if (curMask !== nextMask) {
         this.session.colorMasks[cellIdx] = nextMask;
         this.session.colors[cellIdx] = primaryColorFromMask(nextMask);
@@ -3881,8 +3945,267 @@ export class OmniSudokuApp {
     }
   }
 
+  private toggleHighlightDigit(digit: number): void {
+    if (this.highlightedDigits.has(digit)) this.highlightedDigits.delete(digit);
+    else this.highlightedDigits.add(digit);
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusOverlay();
+  }
+
+  private setTabBrushCursor(fillHex: string, strokeHex: string): void {
+    this.shellEl.style.setProperty('--tab-brush-cursor', makeBrushCursorDataUrl(fillHex, strokeHex));
+    this.shellEl.classList.add('is-tab-brush');
+  }
+
+  private clearTabBrushCursor(): void {
+    this.shellEl.classList.remove('is-tab-brush');
+    this.shellEl.style.removeProperty('--tab-brush-cursor');
+  }
+
+  private activateTabColorWheel(): void {
+    this.tabHoldPending = false;
+    this.tabHoldTimer = null;
+    if (this.inHomeScreen || this.paused || document.querySelector('.omni-modal-backdrop.open')) return;
+
+    this.tabBrushActive = true;
+    this.tabWheelOpen = true;
+    this.tabBrushEraseMode = false;
+    // Neutral paintbrush cursor before choosing a color
+    this.setTabBrushCursor('#faf6ee', '#3a322a');
+    this.renderTabColorWheel();
+    soundEngine.tap();
+  }
+
+  private renderTabColorWheel(): void {
+    const el = this.tabWheelEl;
+    if (!el) return;
+    if (!this.tabWheelOpen) {
+      el.classList.remove('open');
+      el.setAttribute('aria-hidden', 'true');
+      return;
+    }
+
+    const size = 188;
+    const cx = size / 2;
+    const cy = size / 2;
+    const outerR = 86;
+    const innerR = 32;
+    const count = CELL_SWATCHES.length;
+    const stepDeg = 360 / count;
+
+    const slicesSvg = CELL_SWATCHES.map((sw, i) => {
+      const a0 = ((-90 + i * stepDeg) * Math.PI) / 180;
+      const a1 = ((-90 + (i + 1) * stepDeg) * Math.PI) / 180;
+      const am = (a0 + a1) / 2;
+      const x0o = (cx + outerR * Math.cos(a0)).toFixed(2);
+      const y0o = (cy + outerR * Math.sin(a0)).toFixed(2);
+      const x1o = (cx + outerR * Math.cos(a1)).toFixed(2);
+      const y1o = (cy + outerR * Math.sin(a1)).toFixed(2);
+      const x1i = (cx + innerR * Math.cos(a1)).toFixed(2);
+      const y1i = (cy + innerR * Math.sin(a1)).toFixed(2);
+      const x0i = (cx + innerR * Math.cos(a0)).toFixed(2);
+      const y0i = (cy + innerR * Math.sin(a0)).toFixed(2);
+      const lx = (cx + ((outerR + innerR) / 2) * Math.cos(am)).toFixed(2);
+      const ly = (cy + ((outerR + innerR) / 2) * Math.sin(am)).toFixed(2);
+      const d = `M ${x0o} ${y0o} A ${outerR} ${outerR} 0 0 1 ${x1o} ${y1o} L ${x1i} ${y1i} A ${innerR} ${innerR} 0 0 0 ${x0i} ${y0i} Z`;
+      return `
+        <g class="tcw-slice" data-color-id="${sw.id}" data-color-name="${sw.name}">
+          <path d="${d}" fill="${sw.hex}" stroke="var(--bg-elevated)" stroke-width="2.2" />
+          <text x="${lx}" y="${ly}" class="tcw-num" text-anchor="middle" dominant-baseline="central">${sw.id}</text>
+        </g>
+      `;
+    }).join('');
+
+    const margin = size / 2 + 12;
+    const rawX = this.lastMouseX > 0 ? this.lastMouseX : window.innerWidth / 2;
+    const rawY = this.lastMouseY > 0 ? this.lastMouseY : window.innerHeight / 2;
+    const px = Math.max(margin, Math.min(window.innerWidth - margin, rawX));
+    const py = Math.max(margin, Math.min(window.innerHeight - margin, rawY));
+
+    el.style.left = `${px}px`;
+    el.style.top = `${py}px`;
+    el.innerHTML = `
+      <svg class="tcw-svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="menu" aria-label="涂色轮盘">
+        <circle cx="${cx}" cy="${cy}" r="${outerR + 3}" class="tcw-ring-bg" />
+        ${slicesSvg}
+        <g class="tcw-center" data-color-id="0" data-color-name="清除涂色">
+          <circle cx="${cx}" cy="${cy}" r="${innerR - 2}" class="tcw-hub" />
+          <text x="${cx}" y="${cy - 5}" class="tcw-hub-title" id="tcw-hub-label" text-anchor="middle" dominant-baseline="central">选色</text>
+          <text x="${cx}" y="${cy + 9}" class="tcw-hub-sub" text-anchor="middle" dominant-baseline="central">点中心清色</text>
+        </g>
+      </svg>
+    `;
+
+    const hubLabel = el.querySelector('#tcw-hub-label');
+    el.querySelectorAll<SVGGElement>('.tcw-slice, .tcw-center').forEach((node) => {
+      node.addEventListener('pointerenter', () => {
+        if (hubLabel) hubLabel.textContent = node.dataset.colorName || '选色';
+      });
+      node.addEventListener('pointerleave', () => {
+        if (hubLabel) hubLabel.textContent = '选色';
+      });
+      node.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const id = Number(node.dataset.colorId || 0);
+        this.pickTabBrushColor(id);
+      });
+    });
+
+    el.classList.add('open');
+    el.setAttribute('aria-hidden', 'false');
+  }
+
+  private pickTabBrushColor(colorId: number): void {
+    this.tabWheelOpen = false;
+    this.renderTabColorWheel();
+
+    if (colorId === 0) {
+      this.tabBrushEraseMode = true;
+      this.setTabBrushCursor('#ffffff', '#b84b36');
+    } else {
+      const sw = CELL_SWATCHES.find((s) => s.id === colorId) ?? CELL_SWATCHES[0];
+      this.tabBrushEraseMode = false;
+      this.activeCellColor = sw.id;
+      this.setTabBrushCursor(sw.hex, sw.stroke);
+    }
+
+    this.entryMode = 'color';
+    this.landscapeInputMode = 'color';
+    this.activeDrawTool = null;
+    this.activeJointKey = null;
+    soundEngine.tap();
+    this.renderBoard();
+    this.renderWorkbench();
+    this.renderMobileDock();
+    this.renderStatusOverlay();
+  }
+
+  private endTabColorBrush(): void {
+    if (this.tabHoldTimer !== null) {
+      window.clearTimeout(this.tabHoldTimer);
+      this.tabHoldTimer = null;
+    }
+    this.tabHoldPending = false;
+    if (!this.tabBrushActive && !this.tabWheelOpen) return;
+
+    this.tabBrushActive = false;
+    this.tabWheelOpen = false;
+    this.tabBrushEraseMode = false;
+    this.dragPaintValue = null;
+    this.dragPaintBit = 0;
+    this.renderTabColorWheel();
+    this.clearTabBrushCursor();
+    this.setEntryMode('value');
+  }
+
+  private activateAltJointHold(): void {
+    this.altHoldActive = true;
+    this.restoreValueAfterJointCommit = false;
+    if (this.activeDrawTool !== 'joint-note') {
+      if (this.activeJointKey) this.boardRenderer.commitActiveJointEditor();
+      this.activeDrawTool = 'joint-note';
+      this.activeJointKey = null;
+      this.candPadKind = 'joint';
+      this.landscapeInputMode = 'joint';
+      this.activeMarginNote = null;
+      this.activeEdgeScratchKey = null;
+      soundEngine.tap();
+      this.renderBoard();
+      this.renderWorkbench();
+      this.renderMobileDock();
+      this.renderStatusOverlay();
+    }
+  }
+
+  private endAltJointHold(): void {
+    if (!this.altHoldActive) return;
+    this.altHoldActive = false;
+    if (this.activeJointKey) {
+      this.restoreValueAfterJointCommit = true;
+      return;
+    }
+    this.setEntryMode('value');
+  }
+
+  private openShortcutsModal(): void {
+    const body = document.createElement('div');
+    body.className = 'shortcuts-modal-body';
+    body.innerHTML = `
+      <div class="sc-group">
+        <div class="sc-group-title">核心填写与高亮</div>
+        <div class="sc-grid">
+          <div class="sc-row"><span class="sc-keys"><kbd>1</kbd> ~ <kbd>9</kbd></span><span class="sc-desc">填入数字（十二宫另含 <kbd>A</kbd><kbd>B</kbd><kbd>C</kbd>）</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>Shift</kbd> + <kbd>1~9</kbd></span><span class="sc-desc">填入 / 清除格内候选数</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>Ctrl</kbd> + <kbd>1~9</kbd></span><span class="sc-desc">开关对应数字全局高亮</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>Backspace</kbd> / <kbd>Del</kbd></span><span class="sc-desc">逐层擦除当前格（数→候选→符号→涂色）</span></div>
+        </div>
+      </div>
+
+      <div class="sc-group">
+        <div class="sc-group-title">按住瞬切工具（松开自动恢复数字）</div>
+        <div class="sc-grid">
+          <div class="sc-row"><span class="sc-keys">按住 <kbd>Alt</kbd></span><span class="sc-desc">切换边角微标模式，松开自动恢复数字</span></div>
+          <div class="sc-row"><span class="sc-keys">长按 <kbd>Tab</kbd></span><span class="sc-desc">鼠标处弹出九色轮盘并变身小画笔，选色后点击/拖动涂色，松开恢复数字</span></div>
+        </div>
+      </div>
+
+      <div class="sc-group">
+        <div class="sc-group-title">选格、撤销与画布操作</div>
+        <div class="sc-grid">
+          <div class="sc-row"><span class="sc-keys">左键拖动 / 单击</span><span class="sc-desc">拖拽多选蓝框、双击同类全选</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>Ctrl</kbd> + <kbd>A</kbd> / <kbd>I</kbd></span><span class="sc-desc">全选 / 反选所有有效格</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></span><span class="sc-desc">撤销 / 重做</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>↑↓←→</kbd> / <kbd>WASD</kbd></span><span class="sc-desc">移动焦点格（配 <kbd>Shift</kbd> 连续框选）</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>Space</kbd> / <kbd>Esc</kbd></span><span class="sc-desc">循环切模式（巨盘按住拖动） / 退出当前工具或清选框</span></div>
+          <div class="sc-row"><span class="sc-keys"><kbd>Z</kbd> / <kbd>X</kbd> / <kbd>V</kbd> / <kbd>P</kbd></span><span class="sc-desc">数字 / 候选 / 涂色画笔 / 暂停</span></div>
+        </div>
+      </div>
+    `;
+    this.modals.openCustom({
+      title: '电脑端快捷键指南',
+      subtitle: '高效推演与按住瞬切操作一览',
+      body,
+    });
+  }
+
   private bindKeyboard(): void {
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'touch') {
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      if (this.altHoldActive) this.endAltJointHold();
+      if (this.tabHoldPending || this.tabBrushActive || this.tabWheelOpen) this.endTabColorBrush();
+      if (this.spacePanHeld) {
+        this.spacePanHeld = false;
+        this.spaceDownDidPan = false;
+        this.applyCanvasTransform();
+        this.renderBoard();
+      }
+    });
+
     window.addEventListener('keyup', (e) => {
+      if (e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') {
+        if (this.altHoldActive) {
+          e.preventDefault();
+          this.endAltJointHold();
+        }
+        return;
+      }
+      if (e.key === 'Tab' || e.code === 'Tab') {
+        if (this.tabHoldPending || this.tabBrushActive || this.tabWheelOpen) {
+          e.preventDefault();
+          this.endTabColorBrush();
+        }
+        return;
+      }
       if (e.code === 'Space' && this.spacePanHeld) {
         const didPan = this.spaceDownDidPan;
         this.spacePanHeld = false;
@@ -3914,7 +4237,34 @@ export class OmniSudokuApp {
         return;
       }
 
+      // Hold Alt -> temporary edge/corner joint-note mode; release Alt -> restore Value mode
+      if ((e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) this.activateAltJointHold();
+        return;
+      }
+
+      // Long-press Tab -> radial color wheel at mouse + paintbrush cursor; release Tab -> restore Value mode
+      if (e.key === 'Tab' || e.code === 'Tab') {
+        e.preventDefault();
+        if (!e.repeat && !this.tabHoldPending && !this.tabBrushActive) {
+          this.tabHoldPending = true;
+          this.tabHoldTimer = window.setTimeout(() => {
+            this.activateTabColorWheel();
+          }, 120);
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
+        if (this.tabHoldPending || this.tabBrushActive || this.tabWheelOpen) {
+          this.endTabColorBrush();
+          return;
+        }
+        if (this.altHoldActive) {
+          this.endAltJointHold();
+          return;
+        }
         if (this.variantMenuOpen) {
           this.toggleVariantMenu(false);
           return;
@@ -3974,12 +4324,15 @@ export class OmniSudokuApp {
       const digit = parseDigitFromKeyboardEvent(e, maxD);
       if (digit >= 1 && digit <= maxD) {
         e.preventDefault();
-        // Ctrl+Shift+1~9 = Cell Color | Shift/Ctrl/Alt+1~9 = Center Candidate (格内候选)
-        if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
-          if (digit <= 9) this.handleDigitAction(digit, 'color');
-        } else if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) {
+        // Desktop shortcuts:
+        // Ctrl + Digit -> Toggle Digit Highlight (数字高亮)
+        // Shift + Digit -> Center Candidate (格内候选)
+        // Plain Digit -> Current Entry Mode (数字)
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+          this.toggleHighlightDigit(digit);
+        } else if (e.shiftKey && !e.altKey) {
           this.handleDigitAction(digit, 'center');
-        } else {
+        } else if (!e.altKey) {
           this.handleDigitAction(digit);
         }
         return;
@@ -4582,6 +4935,7 @@ export class OmniSudokuApp {
       id: ToolPanelId;
       icon: string;
       title: string;
+      keyHint?: string;
       buildBody: (bodyEl: HTMLElement) => void;
     }
 
@@ -4592,12 +4946,14 @@ export class OmniSudokuApp {
         id: 'input',
         icon: iconSvg('keypad'),
         title: '数字',
+        keyHint: '1~9',
         buildBody: (body) => this.buildValuePadTile(body, maxD),
       });
       modules.push({
         id: 'candidates',
         icon: iconSvg('candidates'),
         title: '候选',
+        keyHint: 'Shift+数 · Alt边角',
         buildBody: (body) => this.buildCandidatePadTile(body, maxD, rerenderHost),
       });
     }
@@ -4606,6 +4962,7 @@ export class OmniSudokuApp {
       id: 'highlight',
       icon: iconSvg('highlight'),
       title: '数字高亮',
+      keyHint: 'Ctrl+数',
       buildBody: (body) => this.buildHighlightTile(body, maxD, rerenderHost),
     });
 
@@ -4613,6 +4970,7 @@ export class OmniSudokuApp {
       id: 'cellColor',
       icon: iconSvg('palette'),
       title: '整格涂色',
+      keyHint: '长按Tab',
       buildBody: (body) => this.buildCellColorTile(body, rerenderHost, onCloseModal),
     });
 
@@ -4664,7 +5022,7 @@ export class OmniSudokuApp {
         head.setAttribute('aria-expanded', 'true');
         head.innerHTML = `
           <span class="wb-sec-title"><span class="wb-sec-icon">${mod.icon}</span>${mod.title}</span>
-          <span class="wb-sec-caret">▾</span>
+          <span class="wb-head-right">${!isMobileModal && mod.keyHint ? `<span class="wb-key-hint">${mod.keyHint}</span>` : ''}<span class="wb-sec-caret">▾</span></span>
         `;
         head.addEventListener('click', () => {
           this.toggleToolPanel(mod.id);

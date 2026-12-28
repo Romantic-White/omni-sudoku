@@ -15,17 +15,17 @@ export interface ErrorCheckTierMeta {
 }
 
 export const ERROR_CHECK_TIERS: readonly ErrorCheckTierMeta[] = [
-  { id: 'strict', label: '硬核', desc: '无查错 · 无满行提醒 · 隐余数 · 手动交卷', tone: 'strict' },
-  { id: 'off', label: '中核', desc: '无查错 · 有满行/余数提醒 · 自动判胜', tone: 'pure' },
-  { id: 'conflict', label: '轻核', desc: '标规则冲突 · 有满行/余数提醒', tone: 'warn' },
   { id: 'solution', label: '无核', desc: '直标答案错 · 有满行/余数提醒', tone: 'assist' },
+  { id: 'conflict', label: '轻核', desc: '标规则冲突 · 有满行/余数提醒', tone: 'warn' },
+  { id: 'off', label: '中核', desc: '无查错 · 有满行/余数提醒 · 自动判胜', tone: 'pure' },
+  { id: 'strict', label: '硬核', desc: '无查错 · 无满行提醒 · 隐余数 · 手动交卷', tone: 'strict' },
 ] as const;
 
 export const ERROR_CHECK_TIER_MAP: Record<ErrorCheckMode, ErrorCheckTierMeta> = {
-  strict: ERROR_CHECK_TIERS[0],
-  off: ERROR_CHECK_TIERS[1],
-  conflict: ERROR_CHECK_TIERS[2],
-  solution: ERROR_CHECK_TIERS[3],
+  solution: ERROR_CHECK_TIERS[0],
+  conflict: ERROR_CHECK_TIERS[1],
+  off: ERROR_CHECK_TIERS[2],
+  strict: ERROR_CHECK_TIERS[3],
 };
 
 export function maxErrorCheckMode(a: ErrorCheckMode, b: ErrorCheckMode): ErrorCheckMode {

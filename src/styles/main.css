@@ -8717,3 +8717,174 @@ html.large-font .nk-digit { font-size: 27px; }
     font-size: 11px;
   }
 }
+
+/* ==================== DESKTOP SHORTCUTS & LONG-PRESS TAB RADIAL COLOR WHEEL ==================== */
+
+.wb-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wb-key-hint {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+.omni-shell.is-tab-brush,
+.omni-shell.is-tab-brush * {
+  cursor: var(--tab-brush-cursor), crosshair !important;
+}
+
+.tab-color-wheel {
+  position: fixed;
+  z-index: 120;
+  width: 188px;
+  height: 188px;
+  transform: translate(-50%, -50%) scale(0.86);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.11s ease, transform 0.12s cubic-bezier(0.2, 0.85, 0.3, 1);
+  filter: drop-shadow(0 10px 26px rgba(24, 18, 12, 0.22));
+  user-select: none;
+}
+
+.tab-color-wheel.open {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  pointer-events: auto;
+}
+
+.tcw-svg {
+  display: block;
+  overflow: visible;
+}
+
+.tcw-ring-bg {
+  fill: var(--bg-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.tcw-slice {
+  transition: transform 0.08s ease, filter 0.08s ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tcw-slice:hover path {
+  filter: brightness(0.95) saturate(1.18);
+  stroke: var(--accent);
+  stroke-width: 2.6;
+}
+
+.tcw-num {
+  font-size: 11px;
+  font-weight: 800;
+  fill: rgba(34, 28, 22, 0.78);
+  pointer-events: none;
+}
+
+.tcw-hub {
+  fill: var(--bg-elevated);
+  stroke: var(--border-soft);
+  stroke-width: 1.5;
+  transition: fill 0.1s ease, stroke 0.1s ease;
+}
+
+.tcw-center:hover .tcw-hub {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+
+.tcw-hub-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  fill: var(--ink-primary);
+  pointer-events: none;
+}
+
+.tcw-hub-sub {
+  font-size: 8.5px;
+  font-weight: 600;
+  fill: var(--ink-muted);
+  pointer-events: none;
+}
+
+.shortcuts-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sc-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sc-group-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+
+.sc-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  font-size: 12px;
+}
+
+.sc-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.sc-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 0 var(--border-strong);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.sc-desc {
+  color: var(--ink-secondary);
+  text-align: right;
+  line-height: 1.4;
+}
