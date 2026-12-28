@@ -5063,16 +5063,17 @@ export class OmniSudokuApp {
       container.appendChild(tray);
     }
 
-    // Minimalist quick tip when space is abundant
-    if (!isMobileModal && openMods.length <= 4) {
+    // Desktop shortcut quick reference (always visible in both 简洁模式 and 全部展开)
+    if (!isMobileModal) {
       const tip = document.createElement('div');
       tip.className = 'wb-minimal-tip';
       const panNote = vMeta.isGiant
-        ? ' · <strong>拖空白处 / 空格+左键 / 中键</strong>可平移画布'
+        ? ' · <strong>拖空白处 / 中键</strong>平移画布'
         : '';
       tip.innerHTML = `
-        <span><strong>单点</strong>选单格，<strong>拖拽</strong>即可多选，<strong>双击</strong>已填数字选同类${panNote}</span>
-        <span><kbd>1-9</kbd>填数 · <kbd>Shift+1-9</kbd>格内小字 · <kbd>Space</kbd>切模式</span>
+        <span><kbd>1-9</kbd> 填数字 · <kbd>Shift+数</kbd> 格内候选 · <kbd>Ctrl+数</kbd> 数字高亮 · <kbd>Backspace</kbd> 逐层擦除</span>
+        <span>按住 <kbd>Alt</kbd> 切边角（松开回数字） · 长按 <kbd>Tab</kbd> 呼出轮盘画笔涂色（松开回数字）</span>
+        <span><strong>单点</strong>选单格 · <strong>拖拽</strong>多选 · <strong>双击</strong>同类全选${panNote}</span>
       `;
       container.appendChild(tip);
     }
