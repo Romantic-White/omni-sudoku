@@ -1,0 +1,1 @@
+const t=-1;function c(n){return n===0?10:n}function i(n,r){const e=Math.min(n,r),o=Math.max(n,r);return 100+e*10+o}function E(n){if(n===10)return[0];if(n>=1&&n<=9)return[n];if(n>=101&&n<=189){const r=n-100;return[Math.floor(r/10),r%10]}return[]}export{t as B,c as a,E as d,i as e};
